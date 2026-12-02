@@ -2076,9 +2076,20 @@ static void sdvSpawnDiscordSparkleBurst(UIView *hostView, CGPoint origin, CGFloa
 -(void)updateSidebarChrome {
     NSInteger enabledCount = 0;
     for (NSDictionary *m in _catalog) if ([m[@"enabled"] boolValue]) enabledCount++;
-    _statusLabel.text = _library
-        ? [NSString stringWithFormat:SDVL(@"%ld active · 0%% JIT", @"%ld mod · 0%% JIT"), (long)enabledCount]
-        : @"Stardew 1.6.15 · 0% JIT";
+    const char *jitBld = getenv("GARDEN_JIT_BUILD");
+    const char *jitAct = getenv("GARDEN_JIT_ACTIVE");
+    BOOL isJitBuild = (jitBld && jitBld[0] == '1');
+    BOOL isJitOn = (jitAct && jitAct[0] == '1');
+    if (isJitBuild) {
+        _statusLabel.text = _library
+            ? [NSString stringWithFormat:(isJitOn ? SDVL(@"%ld active · ⚡ ARM64 JIT", @"%ld mod · ⚡ ARM64 JIT") : SDVL(@"%ld active · JIT Off", @"%ld mod · Chưa bật JIT")), (long)enabledCount]
+            : (isJitOn ? @"Stardew 1.6.15 · ⚡ ARM64 JIT" : @"Stardew 1.6.15 · JIT Off");
+        _statusLabel.textColor = isJitOn ? kTintGreen : kTintOrange;
+    } else {
+        _statusLabel.text = _library
+            ? [NSString stringWithFormat:SDVL(@"%ld active · 0%% JIT", @"%ld mod · 0%% JIT"), (long)enabledCount]
+            : @"Stardew 1.6.15 · 0% JIT";
+    }
 
     if (_sidebarGroupLabels.count >= 3) {
         _sidebarGroupLabels[0].text = SDVL(@"PLAY & MODS", @"CHƠI & MOD");
@@ -4714,6 +4725,7 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
     NSString *errDir = join(docs, @"ErrorLogs");
     if (_consoleSource == 1) return join(errDir, @"engine-latest.log");
     if (_consoleSource == 2) return join(errDir, @"launcher-boot.log");
+    if (_consoleSource == 3) return join(errDir, @"jit-status.log");
     return join(errDir, @"SMAPI-latest.txt");
 }
 
@@ -4900,8 +4912,12 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
 -(void)renderConsoleLogTab {
     UIStackView *ctrlBox = mkVStack(8);
 
-    UISegmentedControl *srcSeg = [[UISegmentedControl alloc] initWithItems:@[@"SMAPI Log", @"Engine Log", @"Boot Log"]];
-    srcSeg.selectedSegmentIndex = MAX(0, MIN(2, _consoleSource));
+    BOOL isJitBuild = (getenv("GARDEN_JIT_BUILD") && getenv("GARDEN_JIT_BUILD")[0] == '1');
+    NSArray<NSString *> *srcItems = isJitBuild
+        ? @[@"SMAPI", @"Engine", @"Boot", @"JIT Log"]
+        : @[@"SMAPI Log", @"Engine Log", @"Boot Log"];
+    UISegmentedControl *srcSeg = [[UISegmentedControl alloc] initWithItems:srcItems];
+    srcSeg.selectedSegmentIndex = MAX(0, MIN((NSInteger)srcItems.count - 1, _consoleSource));
     [srcSeg addTarget:self action:@selector(consoleSourceChanged:) forControlEvents:UIControlEventValueChanged];
     [ctrlBox addArrangedSubview:srcSeg];
 
@@ -5268,7 +5284,16 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
     [topRow addArrangedSubview:mkAnimatedIconBadge(@"sparkles", kTintPink, 34, SDVIconAnimSparkle)];
     UIStackView *topTxt = mkVStack(1.5);
     [topTxt addArrangedSubview:mkLabel([NSString stringWithFormat:@"%@ v%@", appNm, effVer], 15.5, UIFontWeightSemibold, kInkPrimary)];
-    [topTxt addArrangedSubview:mkLabel(@"iOS / iPadOS 14–27+ · SMAPI 4.5.2 · 0% JIT", 12, UIFontWeightRegular, kInkSecondary)];
+    BOOL isJitBuild = (getenv("GARDEN_JIT_BUILD") && getenv("GARDEN_JIT_BUILD")[0] == '1');
+    BOOL isJitActive = (getenv("GARDEN_JIT_ACTIVE") && getenv("GARDEN_JIT_ACTIVE")[0] == '1');
+    if (isJitBuild) {
+        [topTxt addArrangedSubview:mkLabel(isJitActive
+            ? @"iOS / iPadOS 16–27+ · SMAPI 4.5.2 · ⚡ ARM64 Mono JIT Active"
+            : @"iOS / iPadOS 16–27+ · SMAPI 4.5.2 · JIT Build (Attach StikDebug)", 12, UIFontWeightSemibold,
+            isJitActive ? kTintGreen : kTintOrange)];
+    } else {
+        [topTxt addArrangedSubview:mkLabel(@"iOS / iPadOS 14–27+ · SMAPI 4.5.2 · 0% JIT", 12, UIFontWeightRegular, kInkSecondary)];
+    }
     SDVAppleButton *chkUpdBtn = mkIOSButton(SDVL(@"Check Updates", @"Kiểm tra cập nhật"), @"arrow.triangle.2.circlepath", [kTintBlue colorWithAlphaComponent:0.13], kTintBlue, 12.5, UIEdgeInsetsMake(7, 11, 7, 11));
     [chkUpdBtn setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [chkUpdBtn addTarget:self action:@selector(manualCheckUpdateTapped) forControlEvents:UIControlEventTouchUpInside];

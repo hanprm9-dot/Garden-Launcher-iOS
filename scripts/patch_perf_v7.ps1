@@ -3586,6 +3586,103 @@ $vsSeq = @(
 foreach ($ins in $vsSeq) { $tkIL.InsertBefore($vsyncAnchor, $ins) }
 Write-Host "  iOS 60Hz VSync Smoothness Fix (MonoGame): Injected 1.2ms first-entry VSync snap in Game.Tick() (0% speed-up on 120Hz ProMotion)!"
 
+# 3.10 Bulletproof iOSGameView OpenGL ES Framebuffer Guard (CreateFramebuffer + LayoutSubviews + Present)
+# Prevents transient FramebufferIncompleteAttachment crashes when iOS keyboards, LiveContainer, Control Center,
+# or Split View resize/re-layout CAEAGLLayer mid-animation!
+$tGameView = $mgMod.Types | Where-Object { $_.FullName -eq "Microsoft.Xna.Framework.iOSGameView" } | Select-Object -First 1
+if (-not $tGameView) { throw "Missing Microsoft.Xna.Framework.iOSGameView in MonoGame.Framework.dll!" }
+$mCreateFb  = $tGameView.Methods | Where-Object { $_.Name -eq "CreateFramebuffer" }  | Select-Object -First 1
+$mDestroyFb = $tGameView.Methods | Where-Object { $_.Name -eq "DestroyFramebuffer" } | Select-Object -First 1
+$mLayoutSub = $tGameView.Methods | Where-Object { $_.Name -eq "LayoutSubviews" }     | Select-Object -First 1
+$mPresentFb = $tGameView.Methods | Where-Object { $_.Name -eq "Present" }            | Select-Object -First 1
+$fGameFb    = $tGameView.Fields  | Where-Object { $_.Name -eq "_framebuffer" }       | Select-Object -First 1
+if (-not ($mCreateFb -and $mDestroyFb -and $mLayoutSub -and $mPresentFb -and $fGameFb)) {
+    throw "Missing iOSGameView framebuffer methods/fields in MonoGame.Framework.dll!"
+}
+
+$refGvLayer  = ($mCreateFb.Body.Instructions | Where-Object { $_.Operand -and $_.Operand.ToString() -like "*iOSGameView::get_Layer()*" } | Select-Object -First 1).Operand
+$refGvBounds = ($mCreateFb.Body.Instructions | Where-Object { $_.Operand -and $_.Operand.ToString() -like "*CALayer::get_Bounds()*" }    | Select-Object -First 1).Operand
+$refGvSize   = ($mCreateFb.Body.Instructions | Where-Object { $_.Operand -and $_.Operand.ToString() -like "*CGRect::get_Size()*" }       | Select-Object -First 1).Operand
+$refGvWidth  = ($mCreateFb.Body.Instructions | Where-Object { $_.Operand -and $_.Operand.ToString() -like "*CGSize::get_Width()*" }      | Select-Object -First 1).Operand
+$refGvHeight = ($mCreateFb.Body.Instructions | Where-Object { $_.Operand -and $_.Operand.ToString() -like "*CGSize::get_Height()*" }     | Select-Object -First 1).Operand
+$refGvDbl    = ($mCreateFb.Body.Instructions | Where-Object { $_.Operand -and $_.Operand.ToString() -like "*NFloat::op_Implicit(*" }     | Select-Object -First 1).Operand
+
+# 3.10a CreateFramebuffer(): replace `throw new InvalidOperationException("Framebuffer was not created correctly: ...")`
+#       with `this.DestroyFramebuffer(); return;`
+$ilCf = $mCreateFb.Body.GetILProcessor()
+$fbErrStr = $mCreateFb.Body.Instructions | Where-Object { $_.OpCode.Name -eq "ldstr" -and $_.Operand -eq "Framebuffer was not created correctly: " } | Select-Object -First 1
+if ($fbErrStr) {
+    $fbThrow = $fbErrStr
+    while ($fbThrow -and $fbThrow.OpCode.Name -ne "throw") { $fbThrow = $fbThrow.Next }
+    if (-not $fbThrow) { throw "Missing throw after Framebuffer error ldstr in CreateFramebuffer!" }
+    $cfLd0 = $ilCf.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0)
+    $cfDes = $ilCf.Create([Mono.Cecil.Cil.OpCodes]::Call, $mDestroyFb)
+    $cfRet = $ilCf.Create([Mono.Cecil.Cil.OpCodes]::Ret)
+    $ilCf.InsertBefore($fbErrStr, $cfLd0)
+    $ilCf.InsertBefore($fbErrStr, $cfDes)
+    $ilCf.InsertBefore($fbErrStr, $cfRet)
+    $curIns = $fbErrStr
+    while ($true) {
+        $nxtIns = $curIns.Next
+        $ilCf.Remove($curIns)
+        if ($curIns -eq $fbThrow) { break }
+        $curIns = $nxtIns
+    }
+    Expand-ShortBranches $mCreateFb
+}
+
+# 3.10b LayoutSubviews(): skip destroying valid framebuffer when Layer.Bounds is < 16pt (transient keyboard/window pass)
+$ilLs = $mLayoutSub.Body.GetILProcessor()
+$vLsRect = New-Object Mono.Cecil.Cil.VariableDefinition($refGvBounds.ReturnType)
+$vLsSize = New-Object Mono.Cecil.Cil.VariableDefinition($refGvSize.ReturnType)
+$mLayoutSub.Body.Variables.Add($vLsRect)
+$mLayoutSub.Body.Variables.Add($vLsSize)
+$mLayoutSub.Body.InitLocals = $true
+$lsLdFb = $mLayoutSub.Body.Instructions | Where-Object { $_.OpCode.Name -eq "ldfld" -and $_.Operand -eq $fGameFb } | Select-Object -First 1
+$lsAnchor = $lsLdFb.Previous
+$lsRet = $mLayoutSub.Body.Instructions | Where-Object { $_.OpCode.Name -eq "ret" } | Select-Object -First 1
+$lsGuard = @(
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Call, $refGvLayer),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Callvirt, $refGvBounds),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Stloc, $vLsRect),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Ldloca, $vLsRect),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Call, $refGvSize),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Stloc, $vLsSize),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Ldloca, $vLsSize),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Call, $refGvWidth),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Call, $refGvDbl),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Ldc_R8, [double]16.0),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Blt_Un, $lsRet),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Ldloca, $vLsSize),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Call, $refGvHeight),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Call, $refGvDbl),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Ldc_R8, [double]16.0),
+    $ilLs.Create([Mono.Cecil.Cil.OpCodes]::Blt_Un, $lsRet)
+)
+Retarget-Branches $mLayoutSub $lsAnchor $lsGuard[0]
+foreach ($g in $lsGuard) { $ilLs.InsertBefore($lsAnchor, $g) }
+Expand-ShortBranches $mLayoutSub
+
+# 3.10c Present(): auto-recreate framebuffer if _framebuffer == 0 (gracefully skips frame if layer still transitioning)
+$ilPr = $mPresentFb.Body.GetILProcessor()
+$prMkCur = $mPresentFb.Body.Instructions | Where-Object { $_.Operand -and $_.Operand.ToString() -like "*iOSGameView::MakeCurrent()*" } | Select-Object -First 1
+$prAnchor = $prMkCur.Previous
+$prGuard = @(
+    $ilPr.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0),
+    $ilPr.Create([Mono.Cecil.Cil.OpCodes]::Ldfld, $fGameFb),
+    $ilPr.Create([Mono.Cecil.Cil.OpCodes]::Brtrue, $prAnchor),
+    $ilPr.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0),
+    $ilPr.Create([Mono.Cecil.Cil.OpCodes]::Call, $mCreateFb),
+    $ilPr.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0),
+    $ilPr.Create([Mono.Cecil.Cil.OpCodes]::Ldfld, $fGameFb),
+    $ilPr.Create([Mono.Cecil.Cil.OpCodes]::Brtrue, $prAnchor),
+    $ilPr.Create([Mono.Cecil.Cil.OpCodes]::Ret)
+)
+foreach ($g in $prGuard) { $ilPr.InsertBefore($prAnchor, $g) }
+Expand-ShortBranches $mPresentFb
+Write-Host "  iOS Framebuffer Guard Fix (MonoGame): Hardened iOSGameView (CreateFramebuffer + LayoutSubviews + Present) against transient FramebufferIncompleteAttachment crashes!"
+
 $mgAsm.Write($outMG)
 $mgAsm.Dispose()
 Verify-Assembly $outMG

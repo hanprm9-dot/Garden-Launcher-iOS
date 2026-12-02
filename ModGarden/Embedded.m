@@ -2416,7 +2416,9 @@ static UIImage *sdvLoadBootFrameworkImage(NSString *filename) {
     } else if (now - _lastTipSwitchSec >= 4.2) {
         _lastTipSwitchSec = now;
         NSArray<NSString *> *tips = @[
-            SDVL(@"SMAPI 4.5.2 · Mono Interpreter 0% JIT · Built for iOS 14–27+", @"SMAPI 4.5.2 · Mono Interpreter 0% JIT · Tương thích iOS 14–27+"),
+            (getenv("GARDEN_JIT_ACTIVE") && getenv("GARDEN_JIT_ACTIVE")[0] == '1')
+                ? SDVL(@"SMAPI 4.5.2 · ⚡ ARM64 Mono JIT Active · iOS 16–27+", @"SMAPI 4.5.2 · ⚡ ARM64 Mono JIT đang chạy · iOS 16–27+")
+                : SDVL(@"SMAPI 4.5.2 · Mono Interpreter 0% JIT · Built for iOS 14–27+", @"SMAPI 4.5.2 · Mono Interpreter 0% JIT · Tương thích iOS 14–27+"),
             SDVL(@"Tip: Gamepads, Keyboards & Mice supported — tap the screen anytime to return to touch", @"Mẹo: Hỗ trợ Tay cầm, Bàn phím & Chuột rời — chạm màn hình để về cảm ứng"),
             SDVL(@"Tip: Tap SAVE in-game to keep up to 20 instant quick-save slots anytime", @"Mẹo: Bấm SAVE trong game để tạo tối đa 20 mốc lưu nhanh bất kỳ lúc nào"),
             SDVL(@"Tip: Hit a mod issue? Open Bug Report in Mod Garden to send logs & screenshots", @"Mẹo: Gặp lỗi mod? Vào tab Báo lỗi trong Mod Garden để gửi ảnh/video & log")
@@ -2578,9 +2580,16 @@ static void sdvExtSetGardenOpen(BOOL open);
     } @catch (NSException *ex) { }
 }
 
+static inline BOOL sdvIsJitGuideMode(void) {
+    const char *jb = getenv("GARDEN_JIT_BUILD");
+    const char *ja = getenv("GARDEN_JIT_ACTIVE");
+    return (jb && jb[0] == '1' && ja && ja[0] == '0');
+}
+
 -(void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions {
     (void)session; (void)connectionOptions;
     if (![scene isKindOfClass:UIWindowScene.class]) return;
+    if (sdvIsJitGuideMode()) return;
     UIWindowScene *ws = (UIWindowScene *)scene;
     sdvBootLog("[BOOT 5] SDVSceneDelegate willConnectToSession");
 
@@ -3976,18 +3985,147 @@ static int gSdvKbState = 0; // 0=idle, 1=active, 2=submitted, 3=cancelled
 static char gSdvKbResult[1024] = {0};
 static SDVKeyboardAlertWindow *gSdvKbWindow = nil;
 
-@interface SDVKeyboardFieldDelegate : NSObject <UITextFieldDelegate>
-@property(nonatomic, copy) void (^onReturnBlock)(void);
+@interface SDVKeyboardInputVC : UIViewController <UITextFieldDelegate>
+@property(nonatomic, copy) NSString *promptTitle;
+@property(nonatomic, copy) NSString *initialText;
+@property(nonatomic, copy) void (^onDone)(BOOL submitted, NSString *text);
+@property(nonatomic, strong) UITextField *tf;
+@property(nonatomic, assign) BOOL finishedOnce;
+@property(nonatomic, assign) BOOL didFocusOnce;
 @end
-@implementation SDVKeyboardFieldDelegate
+
+@implementation SDVKeyboardInputVC
+-(BOOL)prefersStatusBarHidden { return YES; }
+-(BOOL)prefersHomeIndicatorAutoHidden { return NO; }
+-(UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return UIRectEdgeAll; }
+-(UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
+-(BOOL)shouldAutorotate { return YES; }
+
+-(NSArray<UIKeyCommand *> *)keyCommands {
+    return @[ [UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(onTapCancel)] ];
+}
+
+-(void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.52];
+
+    UIButton *backdrop = [UIButton buttonWithType:UIButtonTypeCustom];
+    backdrop.translatesAutoresizingMaskIntoConstraints = NO;
+    [backdrop addTarget:self action:@selector(onTapCancel) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:backdrop];
+
+    UIView *card = [UIView new];
+    card.backgroundColor = [UIColor colorWithRed:0.10 green:0.12 blue:0.17 alpha:0.97];
+    card.layer.cornerRadius = 18.0;
+    card.layer.borderWidth = 1.2;
+    card.layer.borderColor = [UIColor colorWithRed:0.96 green:0.71 blue:0.24 alpha:0.58].CGColor;
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:card];
+
+    UIStackView *st = [UIStackView new];
+    st.axis = UILayoutConstraintAxisVertical;
+    st.spacing = 10.0;
+    st.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:st];
+
+    UILabel *ttl = [UILabel new];
+    ttl.text = self.promptTitle.length ? self.promptTitle : SDVL(@"Enter Text", @"Nhập chữ");
+    ttl.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightBold];
+    ttl.textColor = [UIColor colorWithRed:1.0 green:0.97 blue:0.90 alpha:1.0];
+    ttl.textAlignment = NSTextAlignmentCenter;
+    [st addArrangedSubview:ttl];
+
+    UITextField *tf = [UITextField new];
+    tf.text = self.initialText ?: @"";
+    tf.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
+    tf.textColor = UIColor.whiteColor;
+    tf.backgroundColor = [UIColor colorWithRed:0.15 green:0.18 blue:0.25 alpha:1.0];
+    tf.layer.cornerRadius = 10.0;
+    tf.layer.borderWidth = 1.0;
+    tf.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.16].CGColor;
+    tf.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 1)];
+    tf.leftViewMode = UITextFieldViewModeAlways;
+    tf.autocorrectionType = UITextAutocorrectionTypeNo;
+    tf.autocapitalizationType = UITextAutocapitalizationTypeWords;
+    tf.returnKeyType = UIReturnKeyDone;
+    tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+    tf.delegate = self;
+    tf.translatesAutoresizingMaskIntoConstraints = NO;
+    [tf.heightAnchor constraintEqualToConstant:40.0].active = YES;
+    self.tf = tf;
+    [st addArrangedSubview:tf];
+
+    UIStackView *row = [UIStackView new];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.distribution = UIStackViewDistributionFillEqually;
+    row.spacing = 10.0;
+
+    UIButton *btnCancel = [UIButton buttonWithType:UIButtonTypeSystem];
+    [btnCancel setTitle:SDVL(@"Cancel", @"Huỷ") forState:UIControlStateNormal];
+    btnCancel.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
+    btnCancel.backgroundColor = [UIColor colorWithRed:0.20 green:0.24 blue:0.32 alpha:1.0];
+    [btnCancel setTitleColor:[UIColor colorWithWhite:0.90 alpha:1.0] forState:UIControlStateNormal];
+    btnCancel.layer.cornerRadius = 10.0;
+    [btnCancel.heightAnchor constraintEqualToConstant:38.0].active = YES;
+    [btnCancel addTarget:self action:@selector(onTapCancel) forControlEvents:UIControlEventTouchUpInside];
+    [row addArrangedSubview:btnCancel];
+
+    UIButton *btnOk = [UIButton buttonWithType:UIButtonTypeSystem];
+    [btnOk setTitle:@"OK" forState:UIControlStateNormal];
+    btnOk.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightBold];
+    btnOk.backgroundColor = [UIColor colorWithRed:0.14 green:0.64 blue:0.36 alpha:1.0];
+    [btnOk setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    btnOk.layer.cornerRadius = 10.0;
+    [btnOk.heightAnchor constraintEqualToConstant:38.0].active = YES;
+    [btnOk addTarget:self action:@selector(onTapOk) forControlEvents:UIControlEventTouchUpInside];
+    [row addArrangedSubview:btnOk];
+    [st addArrangedSubview:row];
+
+    NSLayoutConstraint *cardPrefW = [card.widthAnchor constraintEqualToConstant:420.0];
+    cardPrefW.priority = UILayoutPriorityDefaultHigh;
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [backdrop.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [backdrop.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [backdrop.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [backdrop.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [st.topAnchor constraintEqualToAnchor:card.topAnchor constant:14.0],
+        [st.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-14.0],
+        [st.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
+        [st.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
+        [card.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [card.topAnchor constraintEqualToAnchor:safe.topAnchor constant:12.0],
+        cardPrefW,
+        [card.widthAnchor constraintLessThanOrEqualToConstant:420.0],
+        [card.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:16.0],
+        [card.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-16.0],
+    ]];
+}
+
+-(void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (!self.didFocusOnce) {
+        self.didFocusOnce = YES;
+        [self.tf becomeFirstResponder];
+    }
+}
+
+-(void)finishSubmitted:(BOOL)submitted {
+    if (self.finishedOnce) return;
+    self.finishedOnce = YES;
+    NSString *val = self.tf.text ?: @"";
+    [self.tf resignFirstResponder];
+    if (self.onDone) self.onDone(submitted, val);
+}
+
+-(void)onTapOk { [self finishSubmitted:YES]; }
+-(void)onTapCancel { [self finishSubmitted:NO]; }
 -(BOOL)textFieldShouldReturn:(UITextField *)textField {
     (void)textField;
-    if (self.onReturnBlock) self.onReturnBlock();
+    [self finishSubmitted:YES];
     return YES;
 }
 @end
-
-static SDVKeyboardFieldDelegate *gSdvKbDelegate = nil;
 
 static void sdvKbFinishOnMain(int finalState, NSString *text) {
     os_unfair_lock_lock(&gSdvKbLock);
@@ -4012,7 +4150,6 @@ static void sdvKbFinishOnMain(int finalState, NSString *text) {
         gSdvKbWindow.rootViewController = nil;
         gSdvKbWindow = nil;
     }
-    gSdvKbDelegate = nil;
 
     if (gSdvGardenHost && ![gSdvGardenHost isGardenOpen]) {
         UIWindow *game = [gSdvGardenHost gameWindow];
@@ -4083,61 +4220,15 @@ int sdv_kb_show(const char *titleUtf8, const char *initialUtf8) {
             kw.backgroundColor = UIColor.clearColor;
             kw.windowLevel = UIWindowLevelAlert + 2;
 
-            SDVSceneHostViewController *hostVC = [SDVSceneHostViewController new];
-            hostVC.view.backgroundColor = UIColor.clearColor;
-            kw.rootViewController = hostVC;
+            SDVKeyboardInputVC *vc = [SDVKeyboardInputVC new];
+            vc.promptTitle = title;
+            vc.initialText = initial;
+            vc.onDone = ^(BOOL submitted, NSString *text) {
+                sdvKbFinishOnMain(submitted ? 2 : 3, submitted ? text : nil);
+            };
+            kw.rootViewController = vc;
             gSdvKbWindow = kw;
             [kw makeKeyAndVisible];
-
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleAlert];
-            __block UITextField *capturedField = nil;
-            __block BOOL doneOnce = NO;
-
-            void (^doSubmit)(void) = ^{
-                if (doneOnce) return;
-                doneOnce = YES;
-                NSString *val = capturedField.text ?: @"";
-                sdvKbFinishOnMain(2, val);
-            };
-            void (^doCancel)(void) = ^{
-                if (doneOnce) return;
-                doneOnce = YES;
-                sdvKbFinishOnMain(3, nil);
-            };
-
-            SDVKeyboardFieldDelegate *del = [SDVKeyboardFieldDelegate new];
-            __weak UIAlertController *weakAlert = alert;
-            del.onReturnBlock = ^{
-                UIAlertController *sa = weakAlert;
-                if (sa) {
-                    [sa dismissViewControllerAnimated:YES completion:^{ doSubmit(); }];
-                } else {
-                    doSubmit();
-                }
-            };
-            gSdvKbDelegate = del;
-
-            [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-                capturedField = tf;
-                tf.text = initial;
-                tf.autocorrectionType = UITextAutocorrectionTypeNo;
-                tf.autocapitalizationType = UITextAutocapitalizationTypeWords;
-                tf.returnKeyType = UIReturnKeyDone;
-                tf.clearButtonMode = UITextFieldViewModeWhileEditing;
-                tf.delegate = del;
-            }];
-            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                (void)a;
-                doSubmit();
-            }]];
-            [alert addAction:[UIAlertAction actionWithTitle:SDVL(@"Cancel", @"Huỷ") style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
-                (void)a;
-                doCancel();
-            }]];
-
-            [hostVC presentViewController:alert animated:YES completion:^{
-                if (capturedField) [capturedField becomeFirstResponder];
-            }];
         } @catch (NSException *ex) {
             sdvBootLogFmt([NSString stringWithFormat:@"[KB] Native keyboard error: %@", ex]);
             sdvKbFinishOnMain(3, nil);
@@ -4226,6 +4317,10 @@ __attribute__((constructor)) static void startGardenControls(void) {
     }
     dispatch_async(dispatch_get_main_queue(), ^{
         @try {
+            if (sdvIsJitGuideMode()) {
+                sdvBootLog("[BOOT 4] JIT guide screen active -> skipping Mod Garden boot overlay");
+                return;
+            }
             sdvBootLog("[BOOT 4] Main runloop active -> starting SDVGardenGestureHost");
             sdvExtInputStart();
             sdvCheckLauncherUpdate(NO, nil);

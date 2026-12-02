@@ -41,15 +41,19 @@
 
 <p>
   <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-iOS14-15.ipa">
-    <img src="https://img.shields.io/badge/⬇%20Tải%20IPA%20(v2.0.3)-iOS%20%2F%20iPadOS%2014–15-22c55e?style=for-the-badge" alt="Tải IPA iOS 14-15" />
+    <img src="https://img.shields.io/badge/⬇%20Tải%20IPA%20(v2.0.3)-iOS%2014–15%20(0%25%20JIT)-22c55e?style=for-the-badge" alt="Tải IPA iOS 14-15" />
   </a>
   &nbsp;
   <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-iOS16-27.ipa">
-    <img src="https://img.shields.io/badge/⬇%20Tải%20IPA%20(v2.0.3)-iOS%20%2F%20iPadOS%2016–27+-0ea5e9?style=for-the-badge" alt="Tải IPA iOS 16-27+" />
+    <img src="https://img.shields.io/badge/⬇%20Tải%20IPA%20(v2.0.3)-iOS%2016–27+%20(0%25%20JIT)-0ea5e9?style=for-the-badge" alt="Tải IPA iOS 16-27+" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-JIT-iOS16-27.ipa">
+    <img src="https://img.shields.io/badge/⚡%20Tải%20bản%20JIT%20(v2.0.3)-iOS%2016–27+%20(ARM64%20JIT)-f59e0b?style=for-the-badge" alt="Tải IPA ARM64 JIT" />
   </a>
 </p>
 
-<sub>Chọn đúng bản IPA theo phiên bản iOS của thiết bị · <a href="CHANGELOG.md">Xem lịch sử thay đổi</a></sub>
+<sub>Bản <strong>0% JIT</strong> chạy mọi máy không cần thiết lập · Bản <strong>⚡ ARM64 JIT</strong> tùy chọn hỗ trợ toàn bộ iPhone/iPad (A10–A19 / M1–M4) qua StikDebug / LiveContainer / TrollStore · <a href="CHANGELOG.md">Xem lịch sử thay đổi</a></sub>
 
 </div>
 
@@ -102,7 +106,7 @@
 
 | Bước | Thao tác | Chi tiết |
 | :--- | :--- | :--- |
-| **1. Cài IPA** | Tải [`IPA iOS 14–15`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-iOS14-15.ipa) hoặc [`IPA iOS 16–27+`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-iOS16-27.ipa) | Chọn **iOS 14–15** (Classic) hoặc **iOS 16–27+** (Scene mới) rồi ký và cài bằng **TrollStore, SideStore, AltStore, Sideloadly, KSign hoặc ESign**. |
+| **1. Cài IPA** | Tải [`iOS 14–15 (0% JIT)`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-iOS14-15.ipa), [`iOS 16–27+ (0% JIT)`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-iOS16-27.ipa) hoặc [`⚡ ARM64 JIT`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-JIT-iOS16-27.ipa) | Chọn **0% JIT** để cài trực tiếp (TrollStore, SideStore, AltStore, Sideloadly, KSign, ESign) hoặc **⚡ ARM64 JIT** (`com.gardenlauncher.sdvios.jit`, A10–A19 / M1–M4) chạy qua **LiveContainer + StikDebug**. |
 | **2. Nạp dữ liệu PC** | Chuẩn bị dữ liệu **Stardew Valley PC 1.6.15** bản quyền của bạn | Mở Garden Launcher → chọn ngôn ngữ (`English` / `Tiếng Việt`) → bấm **Nhập dữ liệu game** rồi chọn file `.zip`/`.rar`/`.7z` hoặc thư mục game PC (`Content/` + 4 DLL lõi PC). |
 | **3. Cài Mod &amp; Chơi** | Đóng rồi mở lại app, sau đó **chạm 3 ngón × 2** sau khi tải xong | Mở **Mod Garden** sau khi vào game để cài Mod, đổi Hồ sơ, tinh chỉnh điều khiển & tỉ lệ UI thông minh tới 200%, quản lý Save hoặc xem Nhật ký SMAPI. |
 
