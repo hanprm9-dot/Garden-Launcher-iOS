@@ -1183,7 +1183,71 @@ if ($mTosCtor) {
 if (-not $menuFpsPatched) { throw "Failed to patch EnableMenuFrameThrottling default in TouchOverlaySettings..ctor!" }
 Write-Host "  Menu 60 FPS Fix (TouchControls): EnableMenuFrameThrottling default changed true -> false (toggleable 60/30 FPS in Mod Garden)!"
 
-Write-Host "  v7 TouchControls: Native 3x/2x + Direct MobileHooks + PrefixClientBounds + MenuLag(stackSkip, GC 140MB x$gmLowered) + Poll 45f + Watchdog $bumped + WaitFinNop x$waitFinNopped + Menu60FPS"
+# 1.13 Co-op FarmhandMenu LoadingMode (6) Protection (TouchControls):
+#      Upstream QuickSaveManager.Update() runs:
+#        if ((Game1.gameMode == 6 || (Game1.gameMode == 3 && Game1.hasLoadedGame)) && Game1.activeClickableMenu is TitleMenu)
+#        { TitleMenu.subMenu = null; Game1.exitActiveMenu(); }
+#      When joining a PC/iOS Co-op LAN server, FarmhandSlot.Activate() sets Game1.gameMode = 6 (loadingMode)
+#      while keeping TitleMenu + TitleMenu.subMenu (FarmhandMenu) alive to receive ServerIntroduction!
+#      Closing TitleMenu/FarmhandMenu immediately triggered FarmhandMenu.Dispose() -> ExitedToMainMenu_FromFarmhandSelect
+#      and left the client frozen forever on the black Loading screen (gameMode=6)!
+$tQsmCoop = $tMod.GetType("SDViOSTouchControls.QuickSaveManager")
+$mQsmUpd = if ($tQsmCoop) { $tQsmCoop.Methods | Where-Object { $_.Name -eq "Update" -and $_.HasBody } | Select-Object -First 1 } else { $null }
+$coopFarmhandPatched = $false
+if ($mQsmUpd) {
+    Expand-ShortBranches $mQsmUpd
+    $qIns = $mQsmUpd.Body.Instructions
+    for ($i = 2; $i -lt ($qIns.Count - 2); $i++) {
+        if ($qIns[$i].OpCode.Name -eq "call" -and "$($qIns[$i].Operand)" -like "*TitleMenu::set_subMenu*" -and
+            $qIns[$i-1].OpCode.Name -eq "ldnull" -and
+            $qIns[$i-2].OpCode.Name -eq "brfalse" -and
+            $qIns[$i+1].OpCode.Name -eq "call" -and "$($qIns[$i+1].Operand)" -like "*Game1::exitActiveMenu*") {
+            $mSetSub = [Mono.Cecil.MethodReference]$qIns[$i].Operand
+            $refTitleMenu = $mSetSub.DeclaringType
+            $refIClick = $mSetSub.Parameters[0].ParameterType
+            $refGetSub = New-Object Mono.Cecil.MethodReference("get_subMenu", $refIClick, $refTitleMenu)
+            $refGetSub.HasThis = $false
+            $refFarmhandMenu = New-Object Mono.Cecil.TypeReference("StardewValley.Menus", "FarmhandMenu", $tMod, $refTitleMenu.Scope)
+            $skipTarget = $qIns[$i-2].Operand
+            $anchorLdnull = $qIns[$i-1]
+            $qIL = $mQsmUpd.Body.GetILProcessor()
+            $qIL.InsertBefore($anchorLdnull, $qIL.Create([Mono.Cecil.Cil.OpCodes]::Call, $refGetSub))
+            $qIL.InsertBefore($anchorLdnull, $qIL.Create([Mono.Cecil.Cil.OpCodes]::Isinst, $refFarmhandMenu))
+            $qIL.InsertBefore($anchorLdnull, $qIL.Create([Mono.Cecil.Cil.OpCodes]::Brtrue, $skipTarget))
+            $coopFarmhandPatched = $true
+            break
+        }
+    }
+}
+if (-not $coopFarmhandPatched) { throw "Failed to patch Co-op FarmhandMenu loadingMode(6) guard in QuickSaveManager.Update!" }
+Write-Host "  Co-op LAN Join Fix (TouchControls): QuickSaveManager.Update now preserves TitleMenu/FarmhandMenu during loadingMode (6)!"
+
+# 1.14 Fast Save/Map Load on JIT (TouchControls):
+#      When Harmony is live (ARM64 JIT), PostfixLocationLoadMap (every 8 maps) & PostfixNpcReloadSprite (every 15 NPCs)
+#      triggered 20+ redundant forced GC.Collect(1, Forced) pauses during large SVE/IF2R map loads even with 1.3+ GB RAM free!
+#      Throttle cadence (8 -> 48 maps, 15 -> 60 NPCs) while MemoryWatchdog continues guarding real low-RAM conditions.
+$loadGcThrottled = 0
+foreach ($gcSpec in @(
+    @{ Name = "PostfixLocationLoadMap"; OldOp = "ldc.i4.8"; NewVal = [sbyte]48 },
+    @{ Name = "PostfixNpcReloadSprite"; OldOp = "ldc.i4.s"; OldVal = 15; NewVal = [sbyte]60 }
+)) {
+    $mGc = $meType.Methods | Where-Object { $_.Name -eq $gcSpec.Name -and $_.HasBody } | Select-Object -First 1
+    if ($mGc) {
+        $gIns = $mGc.Body.Instructions
+        for ($i = 0; $i -lt ($gIns.Count - 1); $i++) {
+            $matchOld = ($gIns[$i].OpCode.Name -eq $gcSpec.OldOp) -and ($null -eq $gcSpec.OldVal -or [int]$gIns[$i].Operand -eq $gcSpec.OldVal)
+            if ($matchOld -and $gIns[$i+1].OpCode.Name -eq "rem") {
+                $gIns[$i].OpCode = [Mono.Cecil.Cil.OpCodes]::Ldc_I4_S
+                $gIns[$i].Operand = $gcSpec.NewVal
+                $loadGcThrottled++
+                break
+            }
+        }
+    }
+}
+Write-Host "  JIT Fast Map-Load Fix (TouchControls): Throttled $loadGcThrottled periodic Harmony load GC hooks (maps 8->48, NPCs 15->60)!"
+
+Write-Host "  v7 TouchControls: Native 3x/2x + Direct MobileHooks + PrefixClientBounds + MenuLag(stackSkip, GC 140MB x$gmLowered) + Poll 45f + Watchdog $bumped + WaitFinNop x$waitFinNopped + Menu60FPS + CoopFarmhandGuard"
 $tAsm.Write($outTouch)
 $tAsm.Dispose()
 Verify-Assembly $outTouch
@@ -3752,6 +3816,31 @@ if ($tFixAc -and $tFixXs) {
         }
     }
     Write-Host "  iOS ARM64 JIT AudioCategory IL Fix (MonoGame): Fixed $acFixedSites illegal struct->class AudioCategory sites (XactSound.UpdateState ldelema->ldelem.ref, XactSound.Play ldloca->ldloc+callvirt, op_Equality/op_Inequality null guards)!"
+}
+
+# 3.12 Fix Upstream OggStreamSoundEffect : sealed SoundEffect IL Bug (Fixes SVE / RSV / Modded .ogg ArrayTypeMismatchException!)
+# Upstream marked Microsoft.Xna.Framework.Audio.SoundEffect as `sealed` while declaring OggStreamSoundEffect : SoundEffect
+# and chaining its ctor to Object::.ctor(). Mono JIT & Interpreter reject storing OggStreamSoundEffect into SoundEffect[]!
+$tFixSe  = $mgMod.GetType("Microsoft.Xna.Framework.Audio.SoundEffect")
+$tFixOgg = $mgMod.GetType("Microsoft.Xna.Framework.Audio.OggStreamSoundEffect")
+if ($tFixSe -and $tFixOgg) {
+    $tFixSe.IsSealed = $false
+    $mSeCtor3 = $tFixSe.Methods | Where-Object { $_.Name -eq ".ctor" -and $_.Parameters.Count -eq 3 -and $_.Parameters[0].ParameterType.FullName -eq "System.Byte[]" } | Select-Object -First 1
+    $mOggCtor = $tFixOgg.Methods | Where-Object { $_.Name -eq ".ctor" -and $_.Parameters.Count -eq 1 -and $_.HasBody } | Select-Object -First 1
+    if ($mSeCtor3 -and $mOggCtor) {
+        $mOggCtor.Body.Instructions.Clear()
+        $mOggCtor.Body.Variables.Clear()
+        $mOggCtor.Body.ExceptionHandlers.Clear()
+        $oggIL = $mOggCtor.Body.GetILProcessor()
+        $oggIL.Emit([Mono.Cecil.Cil.OpCodes]::Ldarg_0)
+        $oggIL.Emit([Mono.Cecil.Cil.OpCodes]::Ldc_I4_4)
+        $oggIL.Emit([Mono.Cecil.Cil.OpCodes]::Newarr, $mgMod.TypeSystem.Byte)
+        $oggIL.Emit([Mono.Cecil.Cil.OpCodes]::Ldc_I4, 22050)
+        $oggIL.Emit([Mono.Cecil.Cil.OpCodes]::Ldc_I4_1)
+        $oggIL.Emit([Mono.Cecil.Cil.OpCodes]::Call, $mSeCtor3)
+        $oggIL.Emit([Mono.Cecil.Cil.OpCodes]::Ret)
+        Write-Host "  iOS Modded .ogg Audio Fix (MonoGame): Unsealed SoundEffect and chained OggStreamSoundEffect..ctor to valid SoundEffect..ctor(byte[], 22050, Mono)!"
+    }
 }
 
 $mgAsm.Write($outMG)

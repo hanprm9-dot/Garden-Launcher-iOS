@@ -1,32 +1,35 @@
 {
-  "version": "2.0.3",
-  "build": 20300,
-  "min_ipa_build": 20300,
-  "date": "2026-12-02",
+  "version": "2.0.4",
+  "build": 20400,
+  "min_ipa_build": 20400,
+  "date": "2026-12-03",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v2.0.3",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v2.0.4",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "Self-Made Custom HUD & PC Keys Studio: Top Utility Bar (BAG, MAP, QST, SAVE, KEY, Emote, HIDE, EDIT) and all 16 Custom PC Keys now use a 100% custom self-rendered UI with live Pixel 16-bit vs Smooth Modern modes, 8 color presets + custom #HEX, opacity (15%–100%), scale (65%–150%), free X/Y positioning, per-button toggles, and realtime Live Preview.",
-    "New Donate Tab (Ko-fi International + VietQR Vietnam): full-width cards featuring shimmering Buy me a Coffee (ko-fi.com/gardenlc) and crisp offline VietQR (VietinBank 14270686, Copy STK, Tap-to-Zoom & Save QR) with pixel-anime Abigail & Haley portraits.",
-    "Upgraded Mod Garden animations & icons across all 9 tabs, redesigned landscape 2-column Bug Report tab with sticky Send bar & 3-slot visual thumbnail grid, and removed all external Facebook page links."
+    "Fixed 2-way LAN Co-op (PC ↔ iOS): added managed + native LZ4 compression and fixed infinite Loading when joining PC hosts.",
+    "Upgraded LAN Co-op UI: auto LAN room radar with 1-tap Join (no PC mods), Wi-Fi IP + Copy button, recent IP chips, and loading watchdog.",
+    "Fixed ⚡ ARM64 JIT map load speed & stability: removed 384 MB SGen GC thrash cap, added O(1) Strict W^X flush + mprotect hook, and fixed SVE .ogg audio.",
+    "Fixed Auto-Repeat movement hitch: cancels immediately on touch-down/joystick press with smoother Co-op swing pacing."
   ],
   "summary_en": [
-    "Self-Made Custom HUD & PC Keys Studio: Top Utility Bar (BAG, MAP, QST, SAVE, KEY, Emote, HIDE, EDIT) and all 16 Custom PC Keys now use a 100% custom self-rendered UI with live Pixel 16-bit vs Smooth Modern modes, 8 color presets + custom #HEX, opacity (15%–100%), scale (65%–150%), free X/Y positioning, per-button toggles, and realtime Live Preview.",
-    "New Donate Tab (Ko-fi International + VietQR Vietnam): full-width cards featuring shimmering Buy me a Coffee (ko-fi.com/gardenlc) and crisp offline VietQR (VietinBank 14270686, Copy STK, Tap-to-Zoom & Save QR) with pixel-anime Abigail & Haley portraits.",
-    "Upgraded Mod Garden animations & icons across all 9 tabs, redesigned landscape 2-column Bug Report tab with sticky Send bar & 3-slot visual thumbnail grid, and removed all external Facebook page links."
+    "Fixed 2-way LAN Co-op (PC ↔ iOS): added managed + native LZ4 compression and fixed infinite Loading when joining PC hosts.",
+    "Upgraded LAN Co-op UI: auto LAN room radar with 1-tap Join (no PC mods), Wi-Fi IP + Copy button, recent IP chips, and loading watchdog.",
+    "Fixed ⚡ ARM64 JIT map load speed & stability: removed 384 MB SGen GC thrash cap, added O(1) Strict W^X flush + mprotect hook, and fixed SVE .ogg audio.",
+    "Fixed Auto-Repeat movement hitch: cancels immediately on touch-down/joystick press with smoother Co-op swing pacing."
   ],
   "summary_vi": [
-    "UI Tự Làm toàn diện cho Thanh tiện ích trên (BAG, MAP, QST, SAVE, KEY, Emote, HIDE, EDIT) & 16 phím PC: chuyển chế độ Pixel 16-bit ↔ Thường (Mượt), 8 bảng màu + mã #HEX tùy ý, chỉnh độ trong suốt (15%–100%), kích cỡ (65%–150%), vị trí X/Y, bật/tắt từng nút & xem trước trực tiếp trong Mod Garden.",
-    "Thêm tab Ủng hộ (Donate) bố cục rộng thoáng: Quốc tế (Ko-fi · ko-fi.com/gardenlc, thanh Buy me a Coffee phát sáng) & Việt Nam (VietQR ngoại tuyến VietinBank 14270686, sao chép STK, chạm phóng to & lưu ảnh QR) kèm chân dung pixel anime Abigail & Haley.",
-    "Nâng cấp toàn diện icon badge động & hoạt ảnh cho cả 9 tab Mod Garden, làm lại trang Báo lỗi 2 cột ngang siêu gọn kèm lưới thumbnail ảnh/video & thanh Gửi cố định dưới đáy, và loại bỏ toàn bộ các trang Facebook khỏi menu."
+    "Sửa lỗi Co-op LAN 2 chiều (PC ↔ iOS): bổ sung nén LZ4 (C# + native Apple) và sửa lỗi iPhone vào PC bị treo Loading.",
+    "Nâng cấp Co-op LAN: tự động quét phòng LAN & vào 1 chạm (PC không cần mod), hiện IP Wi-Fi + nút Copy và chống treo loading.",
+    "Tăng tốc vào map & sửa lỗi bản ⚡ ARM64 JIT: gỡ ngưỡng GC 384 MB gây chậm khi load SVE, tối ưu O(1) Strict W^X + hook mprotect và sửa nhạc .ogg (SVE).",
+    "Sửa lỗi khựng di chuyển ở Tự bổ/đào liên tục (Auto-Repeat): ngắt ngay khi chạm màn hình hoặc kéo joystick."
   ]
 }

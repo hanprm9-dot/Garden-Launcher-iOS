@@ -21,6 +21,7 @@ namespace SDVMobileControls
         private readonly MobileConfig _cfg;
         private readonly IMonitor _monitor;
         private readonly MobileSaveSlotManager _saveSlots;
+        private readonly LanCoopHelper _lanCoop;
         private readonly MobileInventoryShopHelper _invShop = new MobileInventoryShopHelper();
         private readonly MobileMinigamePad _minigamePad = new MobileMinigamePad();
         private readonly VerticalToolbar _verticalToolbar = new VerticalToolbar();
@@ -440,13 +441,17 @@ namespace SDVMobileControls
             _cfg = cfg;
             _monitor = monitor;
             _saveSlots = new MobileSaveSlotManager(modDir, monitor);
+            _lanCoop = new LanCoopHelper(modDir, monitor);
             _fnRawToVp = MapRawToViewport;
             _fnVpToUi = ViewportToUi;
             _fnUiToVp = UiToViewport;
         }
 
+        internal LanCoopHelper LanCoop => _lanCoop;
+
         public void OnReturnedToTitle()
         {
+            _lanCoop.StopScan();
             if (_editMode) ExitEditLayoutMode();
             if (_saveMenuOpen) CloseSaveMenu(flushExternal: false);
             SetGuiHidden(false);
@@ -1618,6 +1623,7 @@ namespace SDVMobileControls
         {
             _cfg.PollReload();
             ApplyLiveUiScaleAndWeather();
+            try { _lanCoop.TickGlobal(); } catch { }
 
             if (Context.IsWorldReady)
             {
@@ -2884,6 +2890,17 @@ namespace SDVMobileControls
             if (_invShop.IsPopupOpen || (_cfg.MobileShopAndDrag && _invShop.IsDraggingItem))
             {
                 if (_invShop.Update(topMenu, touches, _fnRawToVp, _fnVpToUi, _fnUiToVp, _vpW, _vpH, nowSec))
+                {
+                    ResetMenuTapState();
+                    NeutralizeMenuPad(pad);
+                    return true;
+                }
+            }
+
+            // Upgraded LAN Co-op Radar & Local IP Copy Pill on CoopMenu (Join & Host tabs)
+            if (topMenu is CoopMenu)
+            {
+                if (_lanCoop.HandleTouches(topMenu, touches, _fnRawToVp, _fnUiToVp, _vpW, _vpH, _safeLeftPx, _safeRightPx, nowSec))
                 {
                     ResetMenuTapState();
                     NeutralizeMenuPad(pad);
@@ -4211,7 +4228,8 @@ namespace SDVMobileControls
             bool showJunimoHint = _cfg.SafeCrafting && _junimoHoveredSlot != null && ReferenceEquals(_junimoHoverMenu, topMenu as JunimoNoteMenu);
             bool showDlgHint = _cfg.SafeDialogueAndTooltip && _dlgHoveredIdx >= 0 && ReferenceEquals(_dlgHoverMenu, topMenu as DialogueBox) && _dlgHoverMenu.responseCC != null && _dlgHoveredIdx < _dlgHoverMenu.responseCC.Count;
             bool showCarpHint = _hasCarpenterPreview && ReferenceEquals(_carpenterPreviewMenu, topMenu as CarpenterMenu);
-            if (!showInvCtx && !showKeyOnly && !showEscOnly && !allowCustomKeys && !showInvShop && !showJunimoHint && !showDlgHint && !showCarpHint)
+            bool showLanCoop = topMenu is CoopMenu || topMenu is FarmhandMenu;
+            if (!showInvCtx && !showKeyOnly && !showEscOnly && !allowCustomKeys && !showInvShop && !showJunimoHint && !showDlgHint && !showCarpHint && !showLanCoop)
                 return;
 
             EnsureTextures(sb.GraphicsDevice);
@@ -4285,6 +4303,9 @@ namespace SDVMobileControls
 
             if (showInvShop)
                 _invShop.Draw(sb, _pixel, _circle, br, topMenu, _fnUiToVp, _fnVpToUi, _vpW, _vpH, _cfg.SafeDialogueAndTooltip);
+
+            if (showLanCoop)
+                _lanCoop.Draw(sb, _pixel, br, topMenu, _fnUiToVp, _vpW, _vpH, _safeLeftPx, _safeRightPx, Environment.TickCount64 / 1000.0);
         }
 
         public void UpdateGameplay(object pad, GameTime gameTime)
@@ -5040,6 +5061,8 @@ namespace SDVMobileControls
                         _joyKnob = _joyOrigin;
                         _joyKnobNorm = _joyOriginNorm;
                         _joyActivated = !isHybrid;
+                        // Cancel any active Auto-Repeat immediately on joystick/hybrid press so movement never hitches!
+                        _repeatActive = false;
                         if (_joyActivated)
                         {
                             ClearPath();
@@ -5051,6 +5074,8 @@ namespace SDVMobileControls
 
                     if (useTap && _tapTouchId < 0)
                     {
+                        // Cancel Auto-Repeat immediately on touch-down (not waiting for release/hold threshold!)
+                        _repeatActive = false;
                         _tapTouchId = tl.Id;
                         _tapStartScreen = vp;
                         _tapCurScreen = vp;
@@ -5278,12 +5303,14 @@ namespace SDVMobileControls
                     rw == null ||
                     rloc == null ||
                     rw.isRidingHorse() ||
-                    !rw.CanMove ||
+                    (!rw.UsingTool && !rw.CanMove) ||
                     Game1.activeClickableMenu != null ||
                     Game1.dialogueUp ||
                     !CanUseToolInCurrentState() ||
                     Game1.fadeToBlack ||
                     stickVec.LengthSquared() > 0.04f ||
+                    _joyTouchId >= 0 ||
+                    _tapTouchId >= 0 ||
                     _toolPressed ||
                     _interactPressed ||
                     _tapHoldSwinging ||
@@ -5338,10 +5365,11 @@ namespace SDVMobileControls
                                 {
                                     if (nextIntent.PreferredToolSlot >= 0 && nextIntent.PreferredToolSlot < rw.Items.Count)
                                         rw.CurrentToolIndex = nextIntent.PreferredToolSlot;
+                                    int repeatWait = Context.IsMultiplayer ? 9 : 5;
                                     if (FireTargetedToolSwing(rw, _repeatTile))
                                     {
                                         _repeatSwings++;
-                                        _repeatCooldown = 4;
+                                        _repeatCooldown = repeatWait;
                                     }
                                     else
                                     {
@@ -5349,7 +5377,7 @@ namespace SDVMobileControls
                                         _actionPulseXFrames = 2;
                                         fireX = true;
                                         _repeatSwings++;
-                                        _repeatCooldown = 6;
+                                        _repeatCooldown = repeatWait + 2;
                                     }
                                 }
                                 else
@@ -7162,6 +7190,12 @@ namespace SDVMobileControls
                     }
                     if (_saveLoadBtnRect.Contains(pt))
                     {
+                        if (Context.IsMultiplayer)
+                        {
+                            ShowSaveToast(GardenLang.L("EXIT TO TITLE BEFORE QUICKLOAD IN CO-OP", "THOAT RA MAN HINH CHINH TRUOC KHI TAI NHANH CO-OP"), nowSec);
+                            try { Game1.playSound("cancel"); } catch { }
+                            return;
+                        }
                         if (_saveSelectedIdx >= 0 && _saveSelectedIdx < slots.Count)
                         {
                             bool ok = _saveSlots.RestoreAndLoadSlot(slots[_saveSelectedIdx], br, out string msg);

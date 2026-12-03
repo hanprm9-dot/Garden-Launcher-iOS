@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.0.4] — 2026-12-03
+
+- **Co-op LAN 2-way Fix (PC ↔ iOS)**: Added pure-managed + native Apple `libcompression` LZ4 codec (`liblwjgl_lz4`) and fixed `QuickSaveManager` closing `FarmhandMenu` during `loadingMode (6)` (eliminates infinite Loading when iPhone joins PC).
+- **Upgraded LAN Co-op UI**: Auto Lidgren UDP (`24642`) LAN room radar with 1-tap Join (zero PC mods needed), Wi-Fi IP (`en0`) badge + 1-tap Copy, recent IP quick-chips, Co-op QuickLoad guard, and orphaned `loadingMode (6)` watchdog.
+- **ARM64 Mono JIT Speed & Stability Fixes**: Removed restrictive `soft-heap-limit=384m` that caused 2-minute GC thrashing while loading SVE maps, optimized Strict W^X `mono_codeman_disable_write` to O(1) dirty-page flush + thread-local chunk cache, added suffix-safe `_mprotect -> _jmpr` hook & signal guards, throttled redundant periodic Harmony load GCs, and fixed modded `.ogg` audio crashes (SVE).
+- **Auto-Repeat Fix**: Cancels immediately on touch-down / joystick press (no movement hitch) with smoother Co-op swing pacing.
+
+---
+
 ## [2.0.3] — 2026-12-02
 
 ### ✨ Added

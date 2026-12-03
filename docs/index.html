@@ -539,20 +539,23 @@
         <div>
           <span class="pill-badge">
             <span class="pill-dot"></span>
-            <span id="live-ver-badge">v2.0.3 · Global Edition · iOS / iPadOS 14–27+</span>
+            <span id="live-ver-badge">v2.0.4 · Global Edition · iOS / iPadOS 14–27+</span>
           </span>
         </div>
         <h1>Garden Launcher</h1>
         <p class="hero-sub" data-i18n="hero_sub">
-          The modern Stardew Valley PC 1.6.15 &amp; SMAPI 4.5.2 launcher for iPhone and iPad — zero JIT, built-in Mod Garden, mobile touch controls, and cross-platform saves.
+          The modern Stardew Valley PC 1.6.15 &amp; SMAPI 4.5.2 launcher for iPhone and iPad — 0% JIT &amp; optional ⚡ ARM64 JIT, built-in Mod Garden, mobile touch controls, and LAN Co-op.
         </p>
 
         <div class="cta-row">
-          <a id="dl-ipa14-btn" class="btn btn-primary" href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-iOS14-15.ipa">
+          <a id="dl-ipa14-btn" class="btn btn-primary" href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-iOS14-15.ipa">
             <span data-i18n="cta_dl14">⬇ Download IPA (iOS 14–15)</span>
           </a>
-          <a id="dl-ipa26-btn" class="btn btn-primary" style="background: linear-gradient(135deg, #0ea5e9, #0284c7); color: #ffffff; box-shadow: 0 10px 28px rgba(14, 165, 233, 0.28);" href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.3/Garden-Launcher-2.0.3-iOS16-27.ipa">
+          <a id="dl-ipa26-btn" class="btn btn-primary" style="background: linear-gradient(135deg, #0ea5e9, #0284c7); color: #ffffff; box-shadow: 0 10px 28px rgba(14, 165, 233, 0.28);" href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-iOS16-27.ipa">
             <span data-i18n="cta_dl26">⬇ Download IPA (iOS 16–27+)</span>
+          </a>
+          <a id="dl-ipajit-btn" class="btn btn-primary" style="background: linear-gradient(135deg, #f59e0b, #d97706); color: #ffffff; box-shadow: 0 10px 28px rgba(245, 158, 11, 0.28);" href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-JIT-iOS16-27.ipa">
+            <span data-i18n="cta_dljit">⚡ Download JIT (iOS 16–27+)</span>
           </a>
           <a class="btn btn-secondary" href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/latest" target="_blank" rel="noopener">
             <span data-i18n="cta_releases">Release Notes</span>
@@ -563,15 +566,16 @@
         </div>
 
         <p class="hero-meta">
-          <span data-i18n="hero_meta">2 Official Builds:</span>
-          <code id="ipa14-filename">Garden-Launcher-2.0.3-iOS14-15.ipa</code>
-          · <code id="ipa26-filename">Garden-Launcher-2.0.3-iOS16-27.ipa</code>
-          · <span id="ipa-size">iOS / iPadOS 14–15 &amp; 16–27+</span>
+          <span data-i18n="hero_meta">3 Official Builds:</span>
+          <code id="ipa14-filename">Garden-Launcher-2.0.4-iOS14-15.ipa</code>
+          · <code id="ipa26-filename">Garden-Launcher-2.0.4-iOS16-27.ipa</code>
+          · <code id="ipajit-filename">Garden-Launcher-2.0.4-JIT-iOS16-27.ipa</code>
+          · <span id="ipa-size">iOS / iPadOS 14–15, 16–27+ &amp; ⚡ JIT</span>
         </p>
 
         <div class="stats-strip">
           <div class="stat-card">
-            <div class="stat-val" id="stat-version">v2.0.3</div>
+            <div class="stat-val" id="stat-version">v2.0.4</div>
             <div class="stat-lbl" data-i18n="stat_ver">Latest Release</div>
           </div>
           <div class="stat-card">
@@ -924,12 +928,13 @@
         ]);
         if (relRes.ok) {
           const rel = await relRes.json();
-          const tag = rel.tag_name || "v2.0.3";
+          const tag = rel.tag_name || "v2.0.4";
           document.getElementById("stat-version").textContent = tag;
           document.getElementById("live-ver-badge").textContent = `${tag} · Global Edition · iOS / iPadOS 14–27+`;
           const assets = rel.assets || [];
-          const ipa14 = assets.find((a) => a.name && a.name.toLowerCase().includes("ios14") && a.name.toLowerCase().endsWith(".ipa"));
-          const ipa16 = assets.find((a) => a.name && (a.name.toLowerCase().includes("ios16") || a.name.toLowerCase().includes("ios26")) && a.name.toLowerCase().endsWith(".ipa"));
+          const ipa14 = assets.find((a) => a.name && a.name.toLowerCase().includes("ios14") && !a.name.toLowerCase().includes("jit") && a.name.toLowerCase().endsWith(".ipa"));
+          const ipa16 = assets.find((a) => a.name && (a.name.toLowerCase().includes("ios16") || a.name.toLowerCase().includes("ios26")) && !a.name.toLowerCase().includes("jit") && a.name.toLowerCase().endsWith(".ipa"));
+          const ipaJit = assets.find((a) => a.name && a.name.toLowerCase().includes("jit") && a.name.toLowerCase().endsWith(".ipa"));
           const anyIpa = assets.find((a) => a.name && a.name.toLowerCase().endsWith(".ipa"));
           const a14 = ipa14 || anyIpa;
           const a16 = ipa16 || anyIpa;
@@ -941,7 +946,13 @@
             document.getElementById("dl-ipa26-btn").href = a16.browser_download_url;
             document.getElementById("ipa26-filename").textContent = a16.name;
             const mb = (a16.size / (1024 * 1024)).toFixed(1);
-            document.getElementById("ipa-size").textContent = `~${mb} MB · iOS 14–15 & 16–27+`;
+            document.getElementById("ipa-size").textContent = `~${mb} MB · iOS 14–15, 16–27+ & ⚡ JIT`;
+          }
+          if (ipaJit) {
+            const jitBtn = document.getElementById("dl-ipajit-btn");
+            const jitFn = document.getElementById("ipajit-filename");
+            if (jitBtn) jitBtn.href = ipaJit.browser_download_url;
+            if (jitFn) jitFn.textContent = ipaJit.name;
           }
         }
         if (allRes.ok) {

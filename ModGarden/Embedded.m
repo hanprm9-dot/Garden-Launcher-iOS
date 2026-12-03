@@ -10,6 +10,10 @@
 #import <sys/sysctl.h>
 #import <sys/stat.h>
 #import <os/lock.h>
+#import <dlfcn.h>
+#import <ifaddrs.h>
+#import <arpa/inet.h>
+#import <net/if.h>
 #import "main.m"
 
 // Self-contained compiler-rt helper for @available(...) when linking directly with LLVM ld64.lld
@@ -92,6 +96,109 @@ void sdv_register_game_display_link(void *dlPtr) {
 __attribute__((visibility("default")))
 void sdv_set_multiplayer_active(int32_t isMp) {
     __atomic_store_n(&gSdvMultiplayerActive, isMp ? 1 : 0, __ATOMIC_RELAXED);
+}
+
+// ---- Native iOS LAN IP & Clipboard Helpers + liblwjgl_lz4 C Bridge (Apple libcompression LZ4_RAW) ----
+typedef size_t (*sdv_comp_fn)(uint8_t *dst, size_t dst_size, const uint8_t *src, size_t src_size, void *scratch, int alg);
+static sdv_comp_fn gSdvCompEncode = NULL;
+static sdv_comp_fn gSdvCompDecode = NULL;
+static int gSdvCompResolved = 0;
+
+static void sdvEnsureLibCompression(void) {
+    if (gSdvCompResolved) return;
+    gSdvCompResolved = 1;
+    void *h = dlopen("/usr/lib/libcompression.dylib", RTLD_LAZY);
+    if (h) {
+        gSdvCompEncode = (sdv_comp_fn)dlsym(h, "compression_encode_buffer");
+        gSdvCompDecode = (sdv_comp_fn)dlsym(h, "compression_decode_buffer");
+    }
+}
+
+__attribute__((visibility("default")))
+int32_t Java_org_lwjgl_util_lz4_LZ4_LZ4_1compressBound(void *env, void *cls, int32_t inputSize) {
+    (void)env; (void)cls;
+    if (inputSize < 0 || inputSize > 0x7E000000) return 0;
+    return inputSize + (inputSize / 255) + 16;
+}
+
+__attribute__((visibility("default")))
+int32_t Java_org_lwjgl_util_lz4_LZ4_nLZ4_1compress_1default(void *env, void *cls, const uint8_t *src, uint8_t *dst, int32_t srcSize, int32_t dstCapacity) {
+    (void)env; (void)cls;
+    if (!src || !dst || srcSize < 0 || dstCapacity <= 0) return 0;
+    if (srcSize == 0) { dst[0] = 0; return 1; }
+    sdvEnsureLibCompression();
+    if (!gSdvCompEncode) return 0;
+    size_t n = gSdvCompEncode(dst, (size_t)dstCapacity, src, (size_t)srcSize, NULL, 0x101 /* COMPRESSION_LZ4_RAW */);
+    return (n > 0 && n <= (size_t)dstCapacity) ? (int32_t)n : 0;
+}
+
+__attribute__((visibility("default")))
+int32_t Java_org_lwjgl_util_lz4_LZ4_nLZ4_1decompress_1safe(void *env, void *cls, const uint8_t *src, uint8_t *dst, int32_t compressedSize, int32_t dstCapacity) {
+    (void)env; (void)cls;
+    if (!src || !dst || compressedSize < 0 || dstCapacity < 0) return -1;
+    if (dstCapacity == 0) return 0;
+    sdvEnsureLibCompression();
+    if (!gSdvCompDecode) return -1;
+    size_t n = gSdvCompDecode(dst, (size_t)dstCapacity, src, (size_t)compressedSize, NULL, 0x101 /* COMPRESSION_LZ4_RAW */);
+    return (n > 0 && n <= (size_t)dstCapacity) ? (int32_t)n : -1;
+}
+
+__attribute__((visibility("default")))
+int32_t sdv_get_local_lan_ip(char *outBuf, int32_t cap) {
+    if (!outBuf || cap < 16) return 0;
+    outBuf[0] = '\0';
+    struct ifaddrs *ifas = NULL;
+    if (getifaddrs(&ifas) != 0 || !ifas) return 0;
+    char best[INET_ADDRSTRLEN] = {0};
+    int bestScore = -1;
+    for (struct ifaddrs *ifa = ifas; ifa != NULL; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
+        unsigned int fl = ifa->ifa_flags;
+        if (!(fl & IFF_UP) || !(fl & IFF_RUNNING) || (fl & IFF_LOOPBACK)) continue;
+        const struct sockaddr_in *sin = (const struct sockaddr_in *)ifa->ifa_addr;
+        uint32_t ipHost = ntohl(sin->sin_addr.s_addr);
+        uint8_t a = (uint8_t)((ipHost >> 24) & 0xFF);
+        uint8_t b = (uint8_t)((ipHost >> 16) & 0xFF);
+        if (a == 127 || (a == 169 && b == 254)) continue; // skip loopback & APIPA link-local
+        const char *name = ifa->ifa_name ?: "";
+        int score = 10;
+        if (strcmp(name, "en0") == 0) score += 100;           // iOS Wi-Fi primary
+        else if (strncmp(name, "en", 2) == 0) score += 80;    // Ethernet / USB-C LAN
+        else if (strncmp(name, "bridge", 6) == 0) score += 70;// Personal Hotspot LAN
+        else if (strncmp(name, "ap", 2) == 0) score += 60;
+        else if (strncmp(name, "utun", 4) == 0) score += 30;  // ZeroTier / Tailscale / VPN
+        else if (strncmp(name, "pdp_ip", 6) == 0) continue;   // Never show cellular WAN IP as LAN IP!
+        if (a == 192 && b == 168) score += 20;
+        else if (a == 10) score += 15;
+        else if (a == 172 && b >= 16 && b <= 31) score += 15;
+        if (score > bestScore) {
+            char tmp[INET_ADDRSTRLEN] = {0};
+            if (inet_ntop(AF_INET, &sin->sin_addr, tmp, sizeof(tmp))) {
+                strlcpy(best, tmp, sizeof(best));
+                bestScore = score;
+            }
+        }
+    }
+    freeifaddrs(ifas);
+    if (best[0]) {
+        strlcpy(outBuf, best, (size_t)cap);
+        return (int32_t)strlen(outBuf);
+    }
+    return 0;
+}
+
+__attribute__((visibility("default")))
+void sdv_copy_to_clipboard(const char *utf8) {
+    if (!utf8 || !utf8[0]) return;
+    NSString *str = [NSString stringWithUTF8String:utf8];
+    if (!str.length) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIPasteboard.generalPasteboard.string = str;
+        if (@available(iOS 10.0, *)) {
+            UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+            [gen impactOccurred];
+        }
+    });
 }
 static volatile int32_t gBootSmapiStarted = 0;
 static double gBootLivePct = 0.02;
@@ -4304,12 +4411,14 @@ __attribute__((constructor)) static void startGardenControls(void) {
                     close(sfd);
                 }
             }
-            // Dynamically tune Mono SGen GC heap limit based on real physical iPhone RAM (runs before main()/Mono init!)
+            // Dynamically tune Mono SGen GC nursery based on real physical iPhone RAM (runs before main()/Mono init!)
+            // NOTE: Never set a tight soft-heap-limit (e.g. 384m) — on large modpacks like SVE+IF2R (managed ~650 MB
+            // with 1.3+ GB RAM still free), exceeding soft-heap-limit puts SGen into a 2s/alloc full-GC thrash spiral!
             uint64_t physRam = NSProcessInfo.processInfo.physicalMemory;
             if (physRam >= 5500ULL * 1024 * 1024) {
-                setenv("MONO_GC_PARAMS", "nursery-size=8m,soft-heap-limit=640m,evacuation-threshold=66", 1);
+                setenv("MONO_GC_PARAMS", "nursery-size=8m,evacuation-threshold=66", 1);
             } else {
-                setenv("MONO_GC_PARAMS", "nursery-size=4m,soft-heap-limit=384m,evacuation-threshold=66", 1);
+                setenv("MONO_GC_PARAMS", "nursery-size=4m,evacuation-threshold=66", 1);
             }
             sdvBootLogFmt([NSString stringWithFormat:@"[GC] MONO_GC_PARAMS=%s", getenv("MONO_GC_PARAMS") ?: "?"]);
             sdvEnsureAudioSession("constructor");

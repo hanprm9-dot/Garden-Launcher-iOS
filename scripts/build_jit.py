@@ -43,9 +43,9 @@ HOST_DLL = CLEAN_UI / "v7-host.dll"
 TCH_DLL = CLEAN_UI / "v7-touch.dll"
 MG_DLL = CLEAN_UI / "v7-monogame.dll"
 LID_DLL = CLEAN_UI / "Lidgren.Network.dll"
-OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v2.0.3")))
+OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v2.0.4")))
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-OUT_IPA = OUT_DIR / "Garden-Launcher-2.0.3-JIT-iOS16-27.ipa"
+OUT_IPA = OUT_DIR / "Garden-Launcher-2.0.4-JIT-iOS16-27.ipa"
 
 
 def patch_macho_obj_platform_to_ios(buf: bytearray, min_ios=(14, 0, 0), sdk_ver=(16, 5, 0)) -> int:
@@ -70,17 +70,16 @@ def patch_macho_obj_platform_to_ios(buf: bytearray, min_ios=(14, 0, 0), sdk_ver=
 
 
 def rename_macho_sym(buf: bytearray, old_sym: bytes, new_sym: bytes) -> int:
-    """Exact-length in-place symbol rename inside a Mach-O object's LC_SYMTAB string table."""
-    assert len(old_sym) == len(new_sym)
+    """Suffix-safe symbol rename inside a Mach-O object's LC_SYMTAB string table (zero size change)."""
     if len(buf) < 32 or buf[:4] != bytes.fromhex("cffaedfe"):
         return 0
     ncmds = struct.unpack_from("<I", buf, 16)[0]
     pos = 32
-    symoff = nsyms = stroff = 0
+    symoff = nsyms = stroff = strsize = 0
     for _ in range(ncmds):
         cmd, sz = struct.unpack_from("<II", buf, pos)
         if cmd == 2:
-            symoff, nsyms, stroff, _ = struct.unpack_from("<4I", buf, pos + 8)
+            symoff, nsyms, stroff, strsize = struct.unpack_from("<4I", buf, pos + 8)
         pos += sz
     if not stroff:
         return 0
@@ -91,9 +90,38 @@ def rename_macho_sym(buf: bytearray, old_sym: bytes, new_sym: bytes) -> int:
             continue
         start = stroff + strx
         end = buf.index(b"\0", start)
-        if bytes(buf[start:end]) == old_sym:
+        if bytes(buf[start:end]) != old_sym:
+            continue
+        # Detect Mach-O string-table suffix sharing (e.g. _mprotect sharing the tail of _mono_mprotect!)
+        is_suffix_shared = (strx > 0 and buf[start - 1] != 0)
+        if not is_suffix_shared and len(new_sym) == len(old_sym):
             buf[start:end] = new_sym
             count += 1
+        else:
+            need = len(new_sym) + 1
+            used = bytearray(strsize)
+            for j in range(nsyms):
+                j_strx = struct.unpack_from("<I", buf, symoff + j * 16)[0]
+                j_end = buf.index(b"\0", stroff + j_strx) - stroff
+                for k in range(j_strx, min(j_end + 1, strsize)):
+                    used[k] = 1
+            placed = False
+            run_start = -1
+            for k in range(1, strsize):
+                if used[k] == 0:
+                    if run_start < 0:
+                        run_start = k
+                    if (k - run_start + 1) >= need:
+                        buf[stroff + run_start : stroff + run_start + len(new_sym)] = new_sym
+                        buf[stroff + run_start + len(new_sym)] = 0
+                        struct.pack_into("<I", buf, symoff + i * 16, run_start)
+                        placed = True
+                        count += 1
+                        break
+                else:
+                    run_start = -1
+            if not placed:
+                raise RuntimeError(f"No {need}-byte unused strtab slack for suffix-shared symbol {old_sym!r} -> {new_sym!r}")
     return count
 
 
@@ -136,6 +164,7 @@ def convert_maccat_archive_to_ios(src_ar: Path, dst_ar: Path) -> None:
             if name == "mono-mmap.c.o":
                 renames += rename_macho_sym(sub, b"_mmap", b"_jmmp")
                 renames += rename_macho_sym(sub, b"_munmap", b"_jmunmp")
+                renames += rename_macho_sym(sub, b"_mprotect", b"_jmpr")
             elif name == "mono-codeman.c.o":
                 renames += rename_macho_sym(sub, b"_mono_codeman_enable_write", b"_mono_codeman_enable_writ0")
                 renames += rename_macho_sym(sub, b"_mono_codeman_disable_write", b"_mono_codeman_disable_writ0")
@@ -279,8 +308,8 @@ static void sdv_jit_log(const char *msg) {
 // ============================================================================
 #define SDV_PAGE_SIZE 16384ULL
 #define SDV_PAGE_MASK (~(SDV_PAGE_SIZE - 1ULL))
-#define SDV_MAX_CHUNKS 8192
-#define SDV_DIRTY_MAX  256
+#define SDV_MAX_CHUNKS 16384
+#define SDV_DIRTY_MAX  1024
 
 typedef void (*sdv_jit_protect_fn)(int enabled);
 typedef int  (*sdv_jit_protect_sup_fn)(void);
@@ -297,6 +326,10 @@ static SdvJitChunk g_jit_chunks[SDV_MAX_CHUNKS];
 static _Atomic int g_jit_chunk_hi = 0;
 static _Atomic uintptr_t g_dirty_rw_pages[SDV_DIRTY_MAX];
 static _Atomic uint32_t g_dirty_rw_idx = 0;
+static _Atomic uint32_t g_dirty_rw_count = 0;
+static _Thread_local uintptr_t tls_last_chunk_s = 0;
+static _Thread_local uintptr_t tls_last_chunk_e = 0;
+static _Thread_local uintptr_t tls_last_dirty_pg = 0;
 static _Atomic uint64_t g_wx_exec_flips = 0;
 static _Atomic uint64_t g_wx_write_flips = 0;
 static _Atomic uint64_t g_isa_emu_sha3 = 0;
@@ -375,6 +408,10 @@ static void sdv_register_jit_chunk(void *ptr, size_t len) {
 static void sdv_unregister_jit_chunk(void *ptr, size_t len) {
     uintptr_t s = (uintptr_t)ptr;
     (void)len;
+    if (tls_last_chunk_s == s) {
+        tls_last_chunk_s = 0;
+        tls_last_chunk_e = 0;
+    }
     int hi = atomic_load_explicit(&g_jit_chunk_hi, memory_order_acquire);
     for (int i = 0; i < hi; i++) {
         if (atomic_load_explicit(&g_jit_chunks[i].start, memory_order_relaxed) == s) {
@@ -386,24 +423,44 @@ static void sdv_unregister_jit_chunk(void *ptr, size_t len) {
 }
 
 static int sdv_is_in_jit_chunk(uintptr_t addr) {
+    if (addr >= tls_last_chunk_s && addr < tls_last_chunk_e) {
+        return 1;
+    }
     int hi = atomic_load_explicit(&g_jit_chunk_hi, memory_order_acquire);
     if (hi > SDV_MAX_CHUNKS) hi = SDV_MAX_CHUNKS;
     for (int i = 0; i < hi; i++) {
         uintptr_t s = atomic_load_explicit(&g_jit_chunks[i].start, memory_order_relaxed);
         if (s != 0 && addr >= s) {
             uintptr_t e = atomic_load_explicit(&g_jit_chunks[i].end, memory_order_acquire);
-            if (addr < e) return 1;
+            if (addr < e) {
+                tls_last_chunk_s = s;
+                tls_last_chunk_e = e;
+                return 1;
+            }
         }
     }
     return 0;
 }
 
 static void sdv_mark_dirty_rw_page(uintptr_t page) {
+    if (page == tls_last_dirty_pg && atomic_load_explicit(&g_dirty_rw_count, memory_order_relaxed) > 0) {
+        return;
+    }
+    tls_last_dirty_pg = page;
     uint32_t slot = atomic_fetch_add_explicit(&g_dirty_rw_idx, 1, memory_order_relaxed) & (SDV_DIRTY_MAX - 1);
     atomic_store_explicit(&g_dirty_rw_pages[slot], page, memory_order_release);
+    atomic_fetch_add_explicit(&g_dirty_rw_count, 1, memory_order_release);
 }
 
-// Intercepted Mono mmap/munmap (renamed in mono-mmap.c.o -> jmmp/jmunmp)
+static void sdv_mark_dirty_range(uintptr_t start, size_t len) {
+    uintptr_t pg = start & SDV_PAGE_MASK;
+    uintptr_t end = (start + len + SDV_PAGE_SIZE - 1ULL) & SDV_PAGE_MASK;
+    for (; pg < end; pg += SDV_PAGE_SIZE) {
+        sdv_mark_dirty_rw_page(pg);
+    }
+}
+
+// Intercepted Mono mmap/munmap/mprotect (renamed in mono-mmap.c.o -> jmmp/jmunmp/jmpr)
 void *jmmp(void *addr, size_t len, int prot, int flags, int fd, long long offset) {
     if (g_wx_strict_mode) {
         flags &= ~MAP_JIT;
@@ -411,7 +468,7 @@ void *jmmp(void *addr, size_t len, int prot, int flags, int fd, long long offset
             void *p = mmap(addr, len, PROT_READ | PROT_WRITE, flags, fd, offset);
             if (p != MAP_FAILED) {
                 sdv_register_jit_chunk(p, len);
-                sdv_mark_dirty_rw_page((uintptr_t)p & SDV_PAGE_MASK);
+                sdv_mark_dirty_range((uintptr_t)p, len);
             }
             return p;
         }
@@ -434,6 +491,35 @@ int jmunmp(void *addr, size_t len) {
     return munmap(addr, len);
 }
 
+int jmpr(void *addr, size_t len, int prot) {
+    if (g_wx_strict_mode && addr && len > 0) {
+        if ((prot & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC)) {
+            int rc = mprotect(addr, len, PROT_READ | PROT_WRITE);
+            if (rc == 0) {
+                sdv_register_jit_chunk(addr, len);
+                sdv_mark_dirty_range((uintptr_t)addr, len);
+            }
+            return rc;
+        }
+        if (prot & PROT_EXEC) {
+            int rc = mprotect(addr, len, prot);
+            if (rc == 0) {
+                sdv_register_jit_chunk(addr, len);
+                sys_icache_invalidate(addr, len);
+            }
+            return rc;
+        }
+        if ((prot & PROT_WRITE) && sdv_is_in_jit_chunk((uintptr_t)addr)) {
+            int rc = mprotect(addr, len, prot);
+            if (rc == 0) {
+                sdv_mark_dirty_range((uintptr_t)addr, len);
+            }
+            return rc;
+        }
+    }
+    return mprotect(addr, len, prot);
+}
+
 // Proactive Mono JIT code-write hooks (override mono-codeman.c.o no-ops!)
 void mono_codeman_enable_write(void) {
     if (g_jit_use_map_jit && g_has_aprr_protect && g_aprr_protect) {
@@ -451,9 +537,27 @@ void mono_codeman_disable_write(void) {
         return;
     }
     if (!g_wx_strict_mode) return;
-    for (int i = 0; i < SDV_DIRTY_MAX; i++) {
-        uintptr_t pg = atomic_exchange_explicit(&g_dirty_rw_pages[i], 0, memory_order_acq_rel);
-        if (pg != 0 && sdv_is_in_jit_chunk(pg)) {
+    // Fast-path O(1): skip 1024-slot scan completely when no JIT page became RW since last flush!
+    if (atomic_load_explicit(&g_dirty_rw_count, memory_order_acquire) == 0) return;
+    uint32_t pending = atomic_exchange_explicit(&g_dirty_rw_count, 0, memory_order_acq_rel);
+    if (pending == 0) return;
+    tls_last_dirty_pg = 0;
+    uint32_t end_idx = atomic_load_explicit(&g_dirty_rw_idx, memory_order_acquire);
+    uint32_t scan = (pending < SDV_DIRTY_MAX) ? (pending + 4u) : SDV_DIRTY_MAX;
+    if (scan > SDV_DIRTY_MAX) scan = SDV_DIRTY_MAX;
+    uintptr_t flushed[16];
+    int flushed_n = 0;
+    for (uint32_t k = 0; k < scan; k++) {
+        uint32_t slot = (end_idx - 1u - k) & (SDV_DIRTY_MAX - 1u);
+        uintptr_t pg = atomic_exchange_explicit(&g_dirty_rw_pages[slot], 0, memory_order_acq_rel);
+        if (pg == 0) continue;
+        int dup = 0;
+        for (int j = 0; j < flushed_n; j++) {
+            if (flushed[j] == pg) { dup = 1; break; }
+        }
+        if (dup) continue;
+        if (flushed_n < 16) flushed[flushed_n++] = pg;
+        if (sdv_is_in_jit_chunk(pg)) {
             mprotect((void *)pg, SDV_PAGE_SIZE, PROT_READ | PROT_EXEC);
             sys_icache_invalidate((void *)pg, SDV_PAGE_SIZE);
         }
@@ -501,18 +605,21 @@ static void sdv_wx_sig_handler(int sig, siginfo_t *si, void *uap) {
         }
         if (far != 0 && sdv_is_in_jit_chunk(far)) {
             uintptr_t page = far & SDV_PAGE_MASK;
+            int is_write_fault = ((esr & 0x40u) != 0); // ARM64 ESR_EL1.WnR (bit 6)
             if (g_wx_strict_mode) {
                 if (ec == 0x20 || ec == 0x21) {
-                    mprotect((void *)page, SDV_PAGE_SIZE, PROT_READ | PROT_EXEC);
-                    sys_icache_invalidate((void *)page, SDV_PAGE_SIZE);
-                    atomic_fetch_add_explicit(&g_wx_exec_flips, 1, memory_order_relaxed);
-                    return;
+                    if (mprotect((void *)page, SDV_PAGE_SIZE, PROT_READ | PROT_EXEC) == 0) {
+                        sys_icache_invalidate((void *)page, SDV_PAGE_SIZE);
+                        atomic_fetch_add_explicit(&g_wx_exec_flips, 1, memory_order_relaxed);
+                        return;
+                    }
                 }
-                if (ec == 0x24 || ec == 0x25) {
-                    mprotect((void *)page, SDV_PAGE_SIZE, PROT_READ | PROT_WRITE);
-                    sdv_mark_dirty_rw_page(page);
-                    atomic_fetch_add_explicit(&g_wx_write_flips, 1, memory_order_relaxed);
-                    return;
+                if ((ec == 0x24 || ec == 0x25) && is_write_fault) {
+                    if (mprotect((void *)page, SDV_PAGE_SIZE, PROT_READ | PROT_WRITE) == 0) {
+                        sdv_mark_dirty_rw_page(page);
+                        atomic_fetch_add_explicit(&g_wx_write_flips, 1, memory_order_relaxed);
+                        return;
+                    }
                 }
             } else if (g_jit_use_map_jit && g_has_aprr_protect && g_aprr_protect) {
                 // Demand APRR fallback for Harmony detours / cross-thread JIT patching on A14..A19/M1..M4
@@ -523,7 +630,8 @@ static void sdv_wx_sig_handler(int sig, siginfo_t *si, void *uap) {
                     atomic_fetch_add_explicit(&g_wx_exec_flips, 1, memory_order_relaxed);
                     return;
                 }
-                if (ec == 0x24 || ec == 0x25) {
+                if ((ec == 0x24 || ec == 0x25) && is_write_fault) {
+                    if (g_aprr_write_depth <= 0) g_aprr_write_depth = 1;
                     g_aprr_protect(0);
                     atomic_fetch_add_explicit(&g_wx_write_flips, 1, memory_order_relaxed);
                     return;
@@ -540,7 +648,7 @@ static void sdv_sigill_handler(int sig, siginfo_t *si, void *uap) {
         ucontext_t *uc = (ucontext_t *)uap;
         if (uc->uc_mcontext) {
             uintptr_t pc = sdv_uc_get_pc(uc);
-            if (pc != 0 && (pc & 3ULL) == 0) {
+            if (pc >= 0x100000000ULL && (pc & 3ULL) == 0) {
                 uint32_t ins = *(const uint32_t *)pc;
 
                 // 1. ARMv8.2-SHA3: EOR3 Vd.16B, Vn.16B, Vm.16B, Va.16B (A13+)
@@ -1020,7 +1128,8 @@ static int sdv_is_static_syslib(const char *name) {
         strstr(name, "System.Globalization.Native") ||
         strstr(name, "System.IO.Compression.Native") ||
         strstr(name, "System.Net.Security.Native") ||
-        strstr(name, "System.Security.Cryptography.Native.Apple")) {
+        strstr(name, "System.Security.Cryptography.Native.Apple") ||
+        strstr(name, "lwjgl_lz4")) {
         return 1;
     }
     return 0;
@@ -1233,7 +1342,7 @@ def main():
 
     # 3. Compile unified ModGarden Embedded.m directly (already runtime-aware of GARDEN_JIT_BUILD/ACTIVE!)
     mod_dir = REPO / "ModGarden"
-    emb_o = WORK / "Embedded_jit_v203.o"
+    emb_o = WORK / "Embedded_jit_v204.o"
     cc_emb = [
         str(ZIG), "cc", "-c", str(mod_dir / "Embedded.m"),
         "-ObjC", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Wunguarded-availability-new",
@@ -1252,7 +1361,7 @@ def main():
     if r3.returncode != 0:
         raise RuntimeError(f"Embedded.m JIT compile failed ({r3.returncode})")
 
-    jit_dylib = WORK / "SDVModGarden_jit_v203.dylib"
+    jit_dylib = WORK / "SDVModGarden_jit_v204.dylib"
     miniz_o = TEMP / "garden_build_v710" / "miniz_ios26.o"
     ld_dy = [
         str(LLD), str(emb_o), str(miniz_o),
@@ -1271,7 +1380,7 @@ def main():
     if r4.stdout: print(r4.stdout)
     if r4.stderr: print(r4.stderr)
     if r4.returncode != 0:
-        raise RuntimeError(f"SDVModGarden_jit_v203.dylib link failed ({r4.returncode})")
+        raise RuntimeError(f"SDVModGarden_jit_v204.dylib link failed ({r4.returncode})")
 
     # 4. Package, Sign (get-task-allow=true), Verify
     sys.path.insert(0, str(REPO / "scripts"))
@@ -1319,7 +1428,7 @@ def main():
         (fw / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleExecutable=FRAMEWORK, CFBundleName=FRAMEWORK,
             CFBundleIdentifier="dev.stardewmobile.gardenkit.jit",
-            CFBundlePackageType="FMWK", CFBundleVersion="203", CFBundleShortVersionString="2.0.3",
+            CFBundlePackageType="FMWK", CFBundleVersion="204", CFBundleShortVersionString="2.0.4",
             MinimumOSVersion="16.0", CFBundleSupportedPlatforms=["iPhoneOS"],
         )))
 
@@ -1355,7 +1464,7 @@ def main():
         info.update(
             UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
-            CFBundleVersion="203", CFBundleShortVersionString="2.0.3", MinimumOSVersion="16.0",
+            CFBundleVersion="204", CFBundleShortVersionString="2.0.4", MinimumOSVersion="16.0",
             CFBundleDisplayName="Garden JIT", CFBundleName="Garden JIT",
             CFBundleIdentifier="com.gardenlauncher.sdvios.jit",
             NSLocalNetworkUsageDescription="Garden JIT uses Local Network access to host and join Stardew Valley Co-op sessions over LAN or direct IP.",

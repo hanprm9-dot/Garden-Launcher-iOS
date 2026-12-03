@@ -330,6 +330,7 @@ namespace SDVMobileControls
             };
 
             BindAllLoadedTouchVirtualPads("Entry");
+            ManagedLz4NetCompression.EnsureInstalled(Monitor);
             EnsureGardenModHooksInstalled("Entry");
             InstallMobileHarmonyPatches("Entry");
             InstallExternalInputHarmonyPatches("Entry");
@@ -465,6 +466,22 @@ namespace SDVMobileControls
             ResetMailboxWatchdogSnapshot();
             // Lightweight in-memory master-volume guard (no blocking disk I/O or heavy OpenGL/Assembly scans on wake-up!)
             try { if (SoundEffect.MasterVolume < 0.01f) SoundEffect.MasterVolume = 1.0f; } catch { }
+            // Show local Wi-Fi LAN IP when hosting a Co-op farm so PC/iOS friends can connect instantly
+            try
+            {
+                if (Context.IsMultiplayer && Context.IsMainPlayer && Engine?.LanCoop != null)
+                {
+                    string lanIp = Engine.LanCoop.GetLocalLanIp(forceRefresh: true);
+                    if (!string.IsNullOrEmpty(lanIp))
+                    {
+                        string toast = $"LAN HOST IP: {lanIp} (24642)";
+                        Engine.ShowSaveToast(toast, Environment.TickCount64 / 1000.0 + 3.0);
+                        try { Game1.chatBox?.addInfoMessage(toast); } catch { }
+                        Monitor.Log($"[LanCoop] Hosting Co-op farm on LAN IP {lanIp}:24642", LogLevel.Info);
+                    }
+                }
+            }
+            catch { }
             if (!_audioDiagRanWorld) _audioDiagRanWorld = true;
             _shaderDiagWaitingSave = false;
             _shaderDiagRanOutdoor = true;
