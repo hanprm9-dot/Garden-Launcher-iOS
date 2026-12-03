@@ -177,6 +177,7 @@ MAIN_JIT_M = r'''
 #import <UIKit/UIKit.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -1089,6 +1090,16 @@ static void xamarin_setup_impl(void) {
 }
 
 int main(int argc, char **argv) {
+    // Prevent NSLog / writev(stderr) from deadlocking on a full LiveContainer/StikDebug pipe (0x8BADF00D)
+    for (int fd = STDOUT_FILENO; fd <= STDERR_FILENO; fd++) {
+        struct stat st;
+        if (fstat(fd, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode))) {
+            int fl = fcntl(fd, F_GETFL, 0);
+            if (fl >= 0 && !(fl & O_NONBLOCK)) {
+                fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+            }
+        }
+    }
     @autoreleasepool {
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
         if (docs.length) {

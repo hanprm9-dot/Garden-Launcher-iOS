@@ -4238,6 +4238,16 @@ int sdv_kb_show(const char *titleUtf8, const char *initialUtf8) {
 }
 
 __attribute__((constructor)) static void startGardenControls(void) {
+    // Prevent NSLog / Console.WriteLine / writev(stderr) from EVER deadlocking Thread 0 / MemWatchdog on a full LiveContainer/StikDebug pipe (0x8BADF00D)!
+    for (int fd = STDOUT_FILENO; fd <= STDERR_FILENO; fd++) {
+        struct stat st;
+        if (fstat(fd, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode))) {
+            int fl = fcntl(fd, F_GETFL, 0);
+            if (fl >= 0 && !(fl & O_NONBLOCK)) {
+                fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+            }
+        }
+    }
     @autoreleasepool {
         @try {
             NSString *docs = [fm() URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject.path;

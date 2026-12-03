@@ -3683,6 +3683,77 @@ foreach ($g in $prGuard) { $ilPr.InsertBefore($prAnchor, $g) }
 Expand-ShortBranches $mPresentFb
 Write-Host "  iOS Framebuffer Guard Fix (MonoGame): Hardened iOSGameView (CreateFramebuffer + LayoutSubviews + Present) against transient FramebufferIncompleteAttachment crashes!"
 
+# 3.11 Fix Upstream SDViosport AudioCategory Struct->Class IL Bugs (CRITICAL FOR ARM64 MONO JIT & 0% JIT!)
+# Upstream converted AudioCategory from struct (ValueType) -> class (System.Object) to match Stardew PC 1.6.15,
+# but left 3 ValueType-only instructions in XactSound + missing null checks in AudioCategory.op_Equality/op_Inequality:
+#   1) XactSound.UpdateState: `ldelema AudioCategory; ldfld _volume` read *(slot + 40) past array -> SIGSEGV 0x100000025 on JIT!
+#   2) XactSound.Play: `ldloca.s V_0; call AudioCategory::GetPlayingInstanceCount/GetOldestInstance` passed stack address &V_0 as `this`!
+#   3) AudioCategory.op_Equality / op_Inequality: crashed with NRE if either operand was null!
+$tFixAc = $mgMod.GetType("Microsoft.Xna.Framework.Audio.AudioCategory")
+$tFixXs = $mgMod.GetType("Microsoft.Xna.Framework.Audio.XactSound")
+if ($tFixAc -and $tFixXs) {
+    $acFixedSites = 0
+    # 3.11a XactSound.UpdateState: ldelema AudioCategory -> ldelem.ref
+    $mFixUs = $tFixXs.Methods | Where-Object { $_.Name -eq "UpdateState" -and $_.HasBody } | Select-Object -First 1
+    if ($mFixUs) {
+        foreach ($ins in @($mFixUs.Body.Instructions)) {
+            if ($ins.OpCode.Name -eq "ldelema" -and $ins.Operand -and $ins.Operand.ToString() -eq "Microsoft.Xna.Framework.Audio.AudioCategory") {
+                $ins.OpCode = [Mono.Cecil.Cil.OpCodes]::Ldelem_Ref
+                $ins.Operand = $null
+                $acFixedSites++
+            }
+        }
+    }
+    # 3.11b XactSound.Play: ldloca.s V_0 + call AudioCategory::GetPlayingInstanceCount/GetOldestInstance -> ldloc.0 + callvirt
+    $mFixPl = $tFixXs.Methods | Where-Object { $_.Name -eq "Play" -and $_.HasBody } | Select-Object -First 1
+    if ($mFixPl) {
+        $plIns = $mFixPl.Body.Instructions
+        for ($i = 0; $i -lt ($plIns.Count - 1); $i++) {
+            $cur = $plIns[$i]
+            $nxt = $plIns[$i + 1]
+            if ($cur.OpCode.Name -in @("ldloca", "ldloca.s") -and
+                $nxt.OpCode.Name -eq "call" -and
+                $nxt.Operand -is [Mono.Cecil.MethodReference] -and
+                $nxt.Operand.DeclaringType.FullName -eq "Microsoft.Xna.Framework.Audio.AudioCategory") {
+                $vDef = [Mono.Cecil.Cil.VariableDefinition]$cur.Operand
+                $cur.OpCode = [Mono.Cecil.Cil.OpCodes]::Ldloc
+                $cur.Operand = $vDef
+                $nxt.OpCode = [Mono.Cecil.Cil.OpCodes]::Callvirt
+                $acFixedSites++
+            }
+        }
+        Expand-ShortBranches $mFixPl
+    }
+    # 3.11c AudioCategory.op_Equality & op_Inequality: safe null handling for reference type
+    foreach ($opName in @("op_Equality", "op_Inequality")) {
+        $mOp = $tFixAc.Methods | Where-Object { $_.Name -eq $opName -and $_.Parameters.Count -eq 2 -and $_.HasBody } | Select-Object -First 1
+        if ($mOp) {
+            Expand-ShortBranches $mOp
+            $oIL = $mOp.Body.GetILProcessor()
+            $first = $mOp.Body.Instructions[0]
+            $isEq = ($opName -eq "op_Equality")
+            $lSame = $oIL.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4, $(if ($isEq) { 1 } else { 0 }))
+            $lRet1 = $oIL.Create([Mono.Cecil.Cil.OpCodes]::Ret)
+            $lDiff = $oIL.Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4, $(if ($isEq) { 0 } else { 1 }))
+            $lRet2 = $oIL.Create([Mono.Cecil.Cil.OpCodes]::Ret)
+            $lCheckNull = $oIL.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0)
+            foreach ($ni in @(
+                $oIL.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_0),
+                $oIL.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_1),
+                $oIL.Create([Mono.Cecil.Cil.OpCodes]::Bne_Un, $lCheckNull),
+                $lSame, $lRet1,
+                $lCheckNull,
+                $oIL.Create([Mono.Cecil.Cil.OpCodes]::Brfalse, $lDiff),
+                $oIL.Create([Mono.Cecil.Cil.OpCodes]::Ldarg_1),
+                $oIL.Create([Mono.Cecil.Cil.OpCodes]::Brtrue, $first),
+                $lDiff, $lRet2
+            )) { $oIL.InsertBefore($first, $ni) }
+            $acFixedSites++
+        }
+    }
+    Write-Host "  iOS ARM64 JIT AudioCategory IL Fix (MonoGame): Fixed $acFixedSites illegal struct->class AudioCategory sites (XactSound.UpdateState ldelema->ldelem.ref, XactSound.Play ldloca->ldloc+callvirt, op_Equality/op_Inequality null guards)!"
+}
+
 $mgAsm.Write($outMG)
 $mgAsm.Dispose()
 Verify-Assembly $outMG
