@@ -1222,30 +1222,32 @@ if ($mQsmUpd) {
 if (-not $coopFarmhandPatched) { throw "Failed to patch Co-op FarmhandMenu loadingMode(6) guard in QuickSaveManager.Update!" }
 Write-Host "  Co-op LAN Join Fix (TouchControls): QuickSaveManager.Update now preserves TitleMenu/FarmhandMenu during loadingMode (6)!"
 
-# 1.14 Fast Save/Map Load on JIT (TouchControls):
-#      When Harmony is live (ARM64 JIT), PostfixLocationLoadMap (every 8 maps) & PostfixNpcReloadSprite (every 15 NPCs)
-#      triggered 20+ redundant forced GC.Collect(1, Forced) pauses during large SVE/IF2R map loads even with 1.3+ GB RAM free!
-#      Throttle cadence (8 -> 48 maps, 15 -> 60 NPCs) while MemoryWatchdog continues guarding real low-RAM conditions.
-$loadGcThrottled = 0
-foreach ($gcSpec in @(
-    @{ Name = "PostfixLocationLoadMap"; OldOp = "ldc.i4.8"; NewVal = [sbyte]48 },
-    @{ Name = "PostfixNpcReloadSprite"; OldOp = "ldc.i4.s"; OldVal = 15; NewVal = [sbyte]60 }
-)) {
-    $mGc = $meType.Methods | Where-Object { $_.Name -eq $gcSpec.Name -and $_.HasBody } | Select-Object -First 1
+# 1.14 Fast Save/Map Load Fix (TouchControls — BOTH ARM64 JIT & 0% JIT!):
+#      On Mono SGen (GC.MaxGeneration == 1), GC.Collect(1, Forced) is a FULL STOP-THE-WORLD major heap collection (~1.5-2.0s on 650MB SVE)!
+#      Upstream ModEntry.OnAssetReady runs `if (gameMode == 6 && ++_assetEventCount % 6 == 0) { if (avail < 450) ForceCollect(); else GC.Collect(1, Forced); }`
+#      triggering 80+ back-to-back 2-second full major GCs (~140s freeze!) during SVE/IF2R map & NPC portrait loading even with 1.3+ GB RAM free!
+#      Likewise PostfixLocationLoadMap & PostfixNpcReloadSprite unconditionally called GC.Collect(1, Forced).
+#      Neutralize the unconditional `else GC.Collect(1, Forced)` calls while keeping ALL `avail < 450 MB` ForceCollect & MemoryWatchdog guards 100% intact!
+$uncondGcNopped = 0
+foreach ($mName in @("OnAssetReady", "PostfixLocationLoadMap", "PostfixNpcReloadSprite")) {
+    $mGc = $meType.Methods | Where-Object { $_.Name -eq $mName -and $_.HasBody } | Select-Object -First 1
     if ($mGc) {
         $gIns = $mGc.Body.Instructions
-        for ($i = 0; $i -lt ($gIns.Count - 1); $i++) {
-            $matchOld = ($gIns[$i].OpCode.Name -eq $gcSpec.OldOp) -and ($null -eq $gcSpec.OldVal -or [int]$gIns[$i].Operand -eq $gcSpec.OldVal)
-            if ($matchOld -and $gIns[$i+1].OpCode.Name -eq "rem") {
-                $gIns[$i].OpCode = [Mono.Cecil.Cil.OpCodes]::Ldc_I4_S
-                $gIns[$i].Operand = $gcSpec.NewVal
-                $loadGcThrottled++
-                break
+        for ($i = 2; $i -lt $gIns.Count; $i++) {
+            if ($gIns[$i].OpCode.Name -eq "call" -and
+                "$($gIns[$i].Operand)" -eq "System.Void System.GC::Collect(System.Int32,System.GCCollectionMode)" -and
+                $gIns[$i-2].OpCode.Name -eq "ldc.i4.1" -and
+                $gIns[$i-1].OpCode.Name -eq "ldc.i4.2") {
+                $gIns[$i-2].OpCode = [Mono.Cecil.Cil.OpCodes]::Nop; $gIns[$i-2].Operand = $null
+                $gIns[$i-1].OpCode = [Mono.Cecil.Cil.OpCodes]::Nop; $gIns[$i-1].Operand = $null
+                $gIns[$i].OpCode   = [Mono.Cecil.Cil.OpCodes]::Nop; $gIns[$i].Operand   = $null
+                $uncondGcNopped++
             }
         }
     }
 }
-Write-Host "  JIT Fast Map-Load Fix (TouchControls): Throttled $loadGcThrottled periodic Harmony load GC hooks (maps 8->48, NPCs 15->60)!"
+if ($uncondGcNopped -lt 3) { throw "Expected 3 unconditional GC.Collect(1, Forced) sites in TouchControls, patched $uncondGcNopped!" }
+Write-Host "  Fast SVE/Map Load Fix (TouchControls): Neutralized $uncondGcNopped unconditional Mono SGen major GC.Collect(1, Forced) calls (avail < 450MB ForceCollect preserved)!"
 
 Write-Host "  v7 TouchControls: Native 3x/2x + Direct MobileHooks + PrefixClientBounds + MenuLag(stackSkip, GC 140MB x$gmLowered) + Poll 45f + Watchdog $bumped + WaitFinNop x$waitFinNopped + Menu60FPS + CoopFarmhandGuard"
 $tAsm.Write($outTouch)
