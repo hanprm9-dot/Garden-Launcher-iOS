@@ -49,9 +49,9 @@ HOST_DLL = CLEAN_UI / "v7-host.dll"
 TCH_DLL = CLEAN_UI / "v7-touch.dll"
 MG_DLL = CLEAN_UI / "v7-monogame.dll"
 LID_DLL = CLEAN_UI / "Lidgren.Network.dll"
-OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v2.0.4")))
+OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v2.0.5")))
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-OUT_IPA = OUT_DIR / "Garden-Launcher-2.0.4-JIT-iOS16-27.ipa"
+OUT_IPA = OUT_DIR / "Garden-Launcher-2.0.5-JIT-iOS16-27.ipa"
 
 # Official StikDebug / StikJIT universal.js protocol for iOS 26 / iOS 27 TXM devices
 UNIVERSAL_JS = r'''// Universal JIT Script for StikDebug / LiveContainer (iOS 26 / iOS 27 TXM)
@@ -2527,7 +2527,7 @@ def main():
 
     # 3. Compile unified ModGarden Embedded.m directly (runtime-aware of GARDEN_JIT_BUILD/ACTIVE/MODE!)
     mod_dir = REPO / "ModGarden"
-    emb_o = WORK / "Embedded_jit_v204.o"
+    emb_o = WORK / "Embedded_jit_v205.o"
     cc_emb = [
         str(ZIG), "cc", "-c", str(mod_dir / "Embedded.m"),
         "-ObjC", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Wunguarded-availability-new",
@@ -2546,7 +2546,7 @@ def main():
     if r3.returncode != 0:
         raise RuntimeError(f"Embedded.m JIT compile failed ({r3.returncode})")
 
-    jit_dylib = WORK / "SDVModGarden_jit_v204.dylib"
+    jit_dylib = WORK / "SDVModGarden_jit_v205.dylib"
     miniz_o = TEMP / "garden_build_v710" / "miniz_ios26.o"
     ld_dy = [
         str(LLD), str(emb_o), str(miniz_o),
@@ -2565,7 +2565,7 @@ def main():
     if r4.stdout: print(r4.stdout)
     if r4.stderr: print(r4.stderr)
     if r4.returncode != 0:
-        raise RuntimeError(f"SDVModGarden_jit_v204.dylib link failed ({r4.returncode})")
+        raise RuntimeError(f"SDVModGarden_jit_v205.dylib link failed ({r4.returncode})")
 
     # 4. Package, Sign (get-task-allow=true), Verify
     sys.path.insert(0, str(REPO / "scripts"))
@@ -2616,7 +2616,7 @@ def main():
         (fw / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleExecutable=FRAMEWORK, CFBundleName=FRAMEWORK,
             CFBundleIdentifier="dev.stardewmobile.gardenkit.jit",
-            CFBundlePackageType="FMWK", CFBundleVersion="204", CFBundleShortVersionString="2.0.4",
+            CFBundlePackageType="FMWK", CFBundleVersion="205", CFBundleShortVersionString="2.0.5",
             MinimumOSVersion="16.0", CFBundleSupportedPlatforms=["iPhoneOS"],
         )))
 
@@ -2652,7 +2652,7 @@ def main():
         info.update(
             UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
-            CFBundleVersion="204", CFBundleShortVersionString="2.0.4", MinimumOSVersion="16.0",
+            CFBundleVersion="205", CFBundleShortVersionString="2.0.5", MinimumOSVersion="16.0",
             CFBundleDisplayName="Garden JIT", CFBundleName="Garden JIT",
             CFBundleIdentifier="com.gardenlauncher.sdvios.jit",
             NSLocalNetworkUsageDescription="Garden JIT uses Local Network access to host and join Stardew Valley Co-op sessions over LAN or direct IP.",

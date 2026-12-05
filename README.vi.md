@@ -40,16 +40,16 @@
 <br />
 
 <p>
-  <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-iOS14-15.ipa">
-    <img src="https://img.shields.io/badge/⬇%20Tải%20IPA%20(v2.0.4)-iOS%2014–15%20(0%25%20JIT)-22c55e?style=for-the-badge" alt="Tải IPA iOS 14-15" />
+  <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.5/Garden-Launcher-2.0.5-iOS14-15.ipa">
+    <img src="https://img.shields.io/badge/⬇%20Tải%20IPA%20(v2.0.5)-iOS%2014–15%20(0%25%20JIT)-22c55e?style=for-the-badge" alt="Tải IPA iOS 14-15" />
   </a>
   &nbsp;
-  <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-iOS16-27.ipa">
-    <img src="https://img.shields.io/badge/⬇%20Tải%20IPA%20(v2.0.4)-iOS%2016–27+%20(0%25%20JIT)-0ea5e9?style=for-the-badge" alt="Tải IPA iOS 16-27+" />
+  <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.5/Garden-Launcher-2.0.5-iOS16-27.ipa">
+    <img src="https://img.shields.io/badge/⬇%20Tải%20IPA%20(v2.0.5)-iOS%2016–27+%20(0%25%20JIT)-0ea5e9?style=for-the-badge" alt="Tải IPA iOS 16-27+" />
   </a>
   &nbsp;
-  <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-JIT-iOS16-27.ipa">
-    <img src="https://img.shields.io/badge/⚡%20Tải%20bản%20JIT%20(v2.0.4)-iOS%2016–27+%20(ARM64%20JIT)-f59e0b?style=for-the-badge" alt="Tải IPA ARM64 JIT" />
+  <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.5/Garden-Launcher-2.0.5-JIT-iOS16-27.ipa">
+    <img src="https://img.shields.io/badge/⚡%20Tải%20bản%20JIT%20(v2.0.5)-iOS%2016–27+%20(ARM64%20JIT)-f59e0b?style=for-the-badge" alt="Tải IPA ARM64 JIT" />
   </a>
 </p>
 
@@ -106,7 +106,7 @@
 
 | Bước | Thao tác | Chi tiết |
 | :--- | :--- | :--- |
-| **1. Cài IPA** | Tải [`iOS 14–15 (0% JIT)`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-iOS14-15.ipa), [`iOS 16–27+ (0% JIT)`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-iOS16-27.ipa) hoặc [`⚡ ARM64 JIT`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.4/Garden-Launcher-2.0.4-JIT-iOS16-27.ipa) | Chọn **0% JIT** để cài trực tiếp (TrollStore, SideStore, AltStore, Sideloadly, KSign, ESign) hoặc **⚡ ARM64 JIT** (`com.gardenlauncher.sdvios.jit`, A10–A19 / M1–M4) chạy qua **LiveContainer + StikDebug**. |
+| **1. Cài IPA** | Tải [`iOS 14–15 (0% JIT)`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.5/Garden-Launcher-2.0.5-iOS14-15.ipa), [`iOS 16–27+ (0% JIT)`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.5/Garden-Launcher-2.0.5-iOS16-27.ipa) hoặc [`⚡ ARM64 JIT`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.5/Garden-Launcher-2.0.5-JIT-iOS16-27.ipa) | Chọn **0% JIT** để cài trực tiếp (TrollStore, SideStore, AltStore, Sideloadly, KSign, ESign) hoặc **⚡ ARM64 JIT** (`com.gardenlauncher.sdvios.jit`, A10–A19 / M1–M4) chạy qua **LiveContainer + StikDebug**. |
 | **2. Nạp dữ liệu PC** | Chuẩn bị dữ liệu **Stardew Valley PC 1.6.15** bản quyền của bạn | Mở Garden Launcher → chọn ngôn ngữ (`English` / `Tiếng Việt`) → bấm **Nhập dữ liệu game** rồi chọn file `.zip`/`.rar`/`.7z` hoặc thư mục game PC (`Content/` + 4 DLL lõi PC). |
 | **3. Cài Mod &amp; Chơi** | Đóng rồi mở lại app, sau đó **chạm 3 ngón × 2** sau khi tải xong | Mở **Mod Garden** sau khi vào game để cài Mod, đổi Hồ sơ, tinh chỉnh điều khiển & tỉ lệ UI thông minh tới 200%, quản lý Save hoặc xem Nhật ký SMAPI. |
 
@@ -121,7 +121,7 @@
 - 🧩 **[Hướng dẫn cài Mod (EN)](docs/modding.md)** — Mod SMAPI, Content Patcher, Việt hóa `.XNB`, Hồ sơ & Chẩn đoán lỗi
 - 🤝 **[Hướng dẫn chơi chung Co-op (EN)](docs/coop.md)** — Tạo phòng và kết nối qua Wi-Fi LAN, Tailscale, ZeroTier
 - ❓ **[Câu hỏi thường gặp & Sửa lỗi (EN)](docs/faq.md)** — Khắc phục lỗi phổ biến, tối ưu RAM cho máy 4GB/6GB
-- 📋 **[Lịch sử phiên bản](CHANGELOG.md)** — Toàn bộ thay đổi từ `v1.0.0` đến `v2.0.4`
+- 📋 **[Lịch sử phiên bản](CHANGELOG.md)** — Toàn bộ thay đổi từ `v1.0.0` đến `v2.0.5`
 
 ---
 

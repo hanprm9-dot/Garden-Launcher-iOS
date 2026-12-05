@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.0.5] — 2026-12-05
+
+- **iOS 26 & iOS 27 TXM JIT Detection & Activation Fix (5-Tier Universal ARM64 JIT Engine)**:
+  - Added **Mode 5 (`iOS 26/27 TXM Mirrored Pool`)** implementing the StikDebug `universal.js` `brk #0xf00d` (`JIT26PrepareRegion` + `vm_remap` RW mirror + `JIT26Detach`) protocol with bundled `universal.js`, automatic `Documents/universal.js` export, and automatic LiveContainer `LCAppInfo.plist` configuration.
+  - Added **Mode 4 (`iOS 26+ Non-TXM Mirrored RX/RW`)** for A12–A14/M1 iOS 26 devices (zero script needed), upgraded Mode 3 Strict W^X to 2-cycle verification, expanded Mono bulk-write mirror hooks to 28 sites (`memcpy`/`memmove`/`memset`/`bzero`/`memset_pattern16`), added universal ARM64 store + ARMv8.1-LSE atomic mirror redirection, and guarded `SIGTRAP` at `main()` entry.
+- **UI Architecture Improvements ([#1](https://github.com/hanprm9-dot/Garden-Launcher-iOS/issues/1))**:
+  - Simplified launcher UI by removing aurora backdrop, animated badges, radar/shimmer effects, Discord decorations, and bulky Donate/Bug Report tabs (converted into clean external links in **About**; removed unused `NSPhotoLibrary*` keys and portrait assets).
+  - Made **Telemetry HUD (RAM & FPS)** optional (default OFF) and replaced the separate 60Hz `CADisplayLink` estimator with an atomic real game-rendered FPS sliding-window counter fed by `Display.Rendered`.
+  - Made **Vertical Mobile Toolbar** and **Custom Top Utility Bar** cleanly optional (collapsible sub-controls, removed auto-enable slider side effects, gated horizontal `ROW` pill to prevent UI mod conflicts).
+  - Implemented **instant Safe Area updates on rotation** via `SDVSafeAreaWatcherView` + lock-free atomic bridge (`sdv_get_safe_area_insets`), immediately updating touch layouts, `DayTimeMoneyBox` & sub-button hitboxes, and HUD clamping on the exact rotation frame.
+
+---
+
 ## [2.0.4] — 2026-12-03
 
 - **Co-op LAN 2-way Fix (PC ↔ iOS)**: Added pure-managed + native Apple `libcompression` LZ4 codec (`liblwjgl_lz4`) and fixed `QuickSaveManager` closing `FarmhandMenu` during `loadingMode (6)` (eliminates infinite Loading when iPhone joins PC).
