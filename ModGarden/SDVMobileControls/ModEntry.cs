@@ -64,6 +64,8 @@ namespace SDVMobileControls
         private static GardenSetIntDelegate _fnSetMpActive;
         private static GardenGetIntDelegate _fnIsGardenOpen;
         private static GardenGetIntDelegate _fnGardenResumeSeq;
+        private static GardenVoidDelegate _fnReportRenderedFrame;
+        private static GardenGetSafeAreaDelegate _fnGetSafeAreaInsets;
         private static IntPtr _registeredDisplayLinkPtr;
         private static int _displayLinkCheckTicks;
         private static int _lastSentMpFlag = -1;
@@ -119,6 +121,12 @@ namespace SDVMobileControls
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int GardenGetIntDelegate();
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate void GardenVoidDelegate();
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int GardenGetSafeAreaDelegate(out float left, out float right, out float top, out float bottom);
+
         private static void EnsureGardenNativeBridgeResolved()
         {
             if (_gardenNativeResolved) return;
@@ -138,8 +146,40 @@ namespace SDVMobileControls
                 IntPtr pRes = BootDarwinDlsym(rtldDefault, "sdv_garden_resume_seq");
                 if (pRes != IntPtr.Zero)
                     _fnGardenResumeSeq = Marshal.GetDelegateForFunctionPointer<GardenGetIntDelegate>(pRes);
+                IntPtr pFrm = BootDarwinDlsym(rtldDefault, "sdv_report_game_rendered_frame");
+                if (pFrm != IntPtr.Zero)
+                    _fnReportRenderedFrame = Marshal.GetDelegateForFunctionPointer<GardenVoidDelegate>(pFrm);
+                IntPtr pSa = BootDarwinDlsym(rtldDefault, "sdv_get_safe_area_insets");
+                if (pSa != IntPtr.Zero)
+                    _fnGetSafeAreaInsets = Marshal.GetDelegateForFunctionPointer<GardenGetSafeAreaDelegate>(pSa);
             }
             catch { }
+        }
+
+        internal static void ReportNativeRenderedFrame()
+        {
+            if (!_gardenNativeResolved) EnsureGardenNativeBridgeResolved();
+            try { _fnReportRenderedFrame?.Invoke(); } catch { }
+        }
+
+        internal static bool TryGetNativeSafeAreaInsets(out int seq, out float leftFrac, out float rightFrac, out float topFrac, out float bottomFrac)
+        {
+            seq = 0;
+            leftFrac = 0f;
+            rightFrac = 0f;
+            topFrac = 0f;
+            bottomFrac = 0f;
+            if (!_gardenNativeResolved) EnsureGardenNativeBridgeResolved();
+            if (_fnGetSafeAreaInsets == null) return false;
+            try
+            {
+                seq = _fnGetSafeAreaInsets(out leftFrac, out rightFrac, out topFrac, out bottomFrac);
+                return seq > 0;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         internal static void TryRegisterGameDisplayLinkWithNative()
@@ -341,6 +381,7 @@ namespace SDVMobileControls
             helper.Events.GameLoop.GameLaunched += OnGameLaunched;
             helper.Events.GameLoop.UpdateTicking += OnUpdateTicking;
             helper.Events.GameLoop.UpdateTicked += OnUpdateTicked;
+            helper.Events.Display.Rendered += OnRenderedFrameTelemetry;
             helper.Events.Display.Rendered += OnRenderedBootCheck;
             helper.Events.Display.RenderedWorld += OnRenderedWorldRestoreMineFloor;
             helper.Events.Display.RenderingStep += OnRenderingStepHudRelocate;
@@ -405,6 +446,11 @@ namespace SDVMobileControls
                     File.WriteAllText(Path.Combine(_bootDocsDir, "sdv_boot_ready.flag"), "1");
             }
             catch { }
+        }
+
+        private void OnRenderedFrameTelemetry(object sender, RenderedEventArgs e)
+        {
+            ReportNativeRenderedFrame();
         }
 
         private void OnRenderedBootCheck(object sender, RenderedEventArgs e)

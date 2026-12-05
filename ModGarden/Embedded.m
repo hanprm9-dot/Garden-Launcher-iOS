@@ -51,8 +51,41 @@ static volatile int32_t gBootDisplayLinkLive = 0;
 static volatile int32_t gSdvGardenOpenFlag = 0;
 static volatile int32_t gSdvGardenResumeSeq = 0;
 static volatile int32_t gSdvMultiplayerActive = 0;
+static volatile uint32_t gSdvGameRenderedFrames = 0;
+static volatile int32_t gSdvSafeAreaSeq = 0;
+static volatile uint32_t gSdvSafeLeftBits = 0;
+static volatile uint32_t gSdvSafeRightBits = 0;
+static volatile uint32_t gSdvSafeTopBits = 0;
+static volatile uint32_t gSdvSafeBottomBits = 0;
 static __weak CADisplayLink *gSdvGameDisplayLink = nil;
 static BOOL gSdvPausedGameLinkForGarden = NO;
+
+static inline uint32_t sdvFloatToBits(float f) {
+    uint32_t u = 0;
+    memcpy(&u, &f, sizeof(u));
+    return u;
+}
+
+static inline float sdvBitsToFloat(uint32_t u) {
+    float f = 0.0f;
+    memcpy(&f, &u, sizeof(f));
+    return f;
+}
+
+__attribute__((visibility("default")))
+void sdv_report_game_rendered_frame(void) {
+    __atomic_fetch_add(&gSdvGameRenderedFrames, 1u, __ATOMIC_RELAXED);
+}
+
+__attribute__((visibility("default")))
+int32_t sdv_get_safe_area_insets(float *outLeft, float *outRight, float *outTop, float *outBottom) {
+    int32_t seq = __atomic_load_n(&gSdvSafeAreaSeq, __ATOMIC_ACQUIRE);
+    if (outLeft)   *outLeft   = sdvBitsToFloat(__atomic_load_n(&gSdvSafeLeftBits, __ATOMIC_RELAXED));
+    if (outRight)  *outRight  = sdvBitsToFloat(__atomic_load_n(&gSdvSafeRightBits, __ATOMIC_RELAXED));
+    if (outTop)    *outTop    = sdvBitsToFloat(__atomic_load_n(&gSdvSafeTopBits, __ATOMIC_RELAXED));
+    if (outBottom) *outBottom = sdvBitsToFloat(__atomic_load_n(&gSdvSafeBottomBits, __ATOMIC_RELAXED));
+    return seq;
+}
 
 static void sdvApplyGameDisplayLinkPauseForGarden(BOOL gardenOpen) {
     CADisplayLink *dl = gSdvGameDisplayLink;
@@ -818,12 +851,42 @@ static void sdvApplyAutoHideHomeIndicator(UIViewController *vc) {
 }
 @end
 
-// ---- Floating Draggable Apple Glass RAM & FPS Pill HUD ----
+// ---- Zero-Interaction Safe Area Watcher View (fires synchronously on rotation / resize!) ----
+@interface SDVSafeAreaWatcherView : UIView
+@property(nonatomic, copy) void (^onMetricsChanged)(void);
+@end
+
+@implementation SDVSafeAreaWatcherView
+-(UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    (void)point; (void)event;
+    return nil;
+}
+-(void)safeAreaInsetsDidChange {
+    [super safeAreaInsetsDidChange];
+    if (self.onMetricsChanged) self.onMetricsChanged();
+}
+-(void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.onMetricsChanged) self.onMetricsChanged();
+}
+-(void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window && self.onMetricsChanged) self.onMetricsChanged();
+}
+@end
+
+// ---- Floating Draggable Apple Glass RAM & Real Game FPS Pill HUD ----
 @interface SDVRamHudController : UIViewController
 @property(nonatomic, readonly) UIView *badgeView;
 -(void)stopMonitoring;
 -(void)setMonitoringPaused:(BOOL)paused;
+-(void)clampBadgeToSafeArea;
 @end
+
+typedef struct {
+    CFTimeInterval stamp;
+    uint32_t frames;
+} SDVFpsSample;
 
 @implementation SDVRamHudController {
     UIVisualEffectView *_badge;
@@ -832,10 +895,14 @@ static void sdvApplyAutoHideHomeIndicator(UIViewController *vc) {
     NSLayoutConstraint *_centerXC;
     NSLayoutConstraint *_topC;
     CGPoint _panStart;
-    CADisplayLink *_link;
-    CFTimeInterval _lastFpsStamp;
-    NSInteger _frames;
-    NSInteger _fps;
+    NSTimer *_sampleTimer;
+    BOOL _paused;
+    SDVFpsSample _ring[6];
+    NSInteger _ringCount;
+    NSInteger _ringHead;
+    double _smoothedFps;
+    BOOL _hasValidFps;
+    NSInteger _tickSub;
     NSString *_mobileCfgPath;
     time_t _lastCfgMtime;
     NSInteger _ecoFpsMode; // 0=60, 1=30, 2=45
@@ -853,17 +920,30 @@ static void sdvApplyAutoHideHomeIndicator(UIViewController *vc) {
 }
 
 -(void)stopMonitoring {
-    [_link invalidate];
-    _link = nil;
+    [_sampleTimer invalidate];
+    _sampleTimer = nil;
+}
+
+-(void)resetFpsWindow {
+    _ringCount = 0;
+    _ringHead = 0;
+    _hasValidFps = NO;
+    _smoothedFps = 0.0;
+    _tickSub = 0;
+    uint32_t cur = __atomic_load_n(&gSdvGameRenderedFrames, __ATOMIC_RELAXED);
+    _ring[0].stamp = CACurrentMediaTime();
+    _ring[0].frames = cur;
+    _ringCount = 1;
+    _ringHead = 1;
 }
 
 -(void)setMonitoringPaused:(BOOL)paused {
-    if (!_link) return;
-    if (!paused && _link.paused) {
-        _frames = 0;
-        _lastFpsStamp = CACurrentMediaTime();
+    BOOL wasPaused = _paused;
+    _paused = paused;
+    if (!paused && wasPaused) {
+        [self resetFpsWindow];
+        [self refreshLabel];
     }
-    _link.paused = paused;
 }
 
 -(void)viewDidLoad {
@@ -902,25 +982,61 @@ static void sdvApplyAutoHideHomeIndicator(UIViewController *vc) {
 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resetPos) name:kSDVRamHudResetPosNotification object:nil];
 
-    _fps = 60;
-    _lastFpsStamp = CACurrentMediaTime();
     NSString *docsDir = [fm() URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject.path;
     _mobileCfgPath = docsDir.length ? [sdvHiddenGardenDir(docsDir) stringByAppendingPathComponent:@"sdv_mobile_ctrl.cfg"] : nil;
     _lastCfgMtime = 0;
     _ecoFpsMode = 0;
-    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(onFrame:)];
-    if (@available(iOS 15.0, *)) {
-        _link.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
-    } else {
-        _link.preferredFramesPerSecond = 60;
-    }
-    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    [self resetFpsWindow];
+
+    // Lightweight 4 Hz sampler over real atomic game-rendered frame counter (0% extra 60Hz CADisplayLink overhead!)
+    __weak typeof(self) weakSelf = self;
+    _sampleTimer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t) {
+        (void)t;
+        [weakSelf sampleRealFpsTick];
+    }];
     [self refreshLabel];
+}
+
+-(void)viewSafeAreaInsetsDidChange {
+    [super viewSafeAreaInsetsDidChange];
+    [self clampBadgeToSafeArea];
+}
+
+-(void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self clampBadgeToSafeArea];
+}
+
+-(void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    __weak typeof(self) weakSelf = self;
+    [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+        (void)ctx;
+        [weakSelf clampBadgeToSafeArea];
+    } completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+        (void)ctx;
+        [weakSelf clampBadgeToSafeArea];
+    }];
+}
+
+-(void)clampBadgeToSafeArea {
+    if (!_badge || !_centerXC || !_topC) return;
+    CGRect safe = self.view.safeAreaLayoutGuide.layoutFrame;
+    if (safe.size.width < 80.0 || safe.size.height < 80.0) return;
+    CGFloat bw = (_badge.bounds.size.width > 10.0) ? _badge.bounds.size.width : 160.0;
+    CGFloat bh = (_badge.bounds.size.height > 10.0) ? _badge.bounds.size.height : 24.0;
+    CGFloat halfW = MAX(24.0, safe.size.width * 0.5 - bw * 0.5 - 6.0);
+    CGFloat maxY = MAX(6.0, safe.size.height - bh - 6.0);
+    CGFloat nx = MAX(-halfW, MIN(halfW, _centerXC.constant));
+    CGFloat ny = MAX(3.0, MIN(maxY, _topC.constant));
+    if (fabs(nx - _centerXC.constant) > 0.5) _centerXC.constant = nx;
+    if (fabs(ny - _topC.constant) > 0.5) _topC.constant = ny;
 }
 
 -(void)resetPos {
     _centerXC.constant = 0;
     _topC.constant = 5.0;
+    [self clampBadgeToSafeArea];
 }
 
 -(void)handlePan:(UIPanGestureRecognizer *)gr {
@@ -941,14 +1057,39 @@ static void sdvApplyAutoHideHomeIndicator(UIViewController *vc) {
     }
 }
 
--(void)onFrame:(CADisplayLink *)link {
-    _frames++;
-    CFTimeInterval now = link.timestamp;
-    CFTimeInterval dt = now - _lastFpsStamp;
-    if (dt >= 0.75) {
-        _fps = (NSInteger)llround((double)_frames / dt);
-        _frames = 0;
-        _lastFpsStamp = now;
+-(void)sampleRealFpsTick {
+    if (_paused) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    uint32_t curFrames = __atomic_load_n(&gSdvGameRenderedFrames, __ATOMIC_RELAXED);
+
+    // Push sample into 6-slot ring buffer (~1.00-1.25s sliding window)
+    NSInteger cap = 6;
+    _ring[_ringHead % cap].stamp = now;
+    _ring[_ringHead % cap].frames = curFrames;
+    _ringHead = (_ringHead + 1) % cap;
+    if (_ringCount < cap) _ringCount++;
+
+    // Find oldest sample in ring (~1.0s ago once warmed up)
+    NSInteger oldestIdx = (_ringCount < cap) ? 0 : _ringHead;
+    CFTimeInterval dt = now - _ring[oldestIdx].stamp;
+    uint32_t df = curFrames - _ring[oldestIdx].frames; // unsigned wrap-safe delta
+
+    if (curFrames > 0 && dt >= 0.45) {
+        double rawFps = (double)df / dt;
+        if (rawFps < 0.0) rawFps = 0.0;
+        if (rawFps > 120.0) rawFps = 120.0;
+        if (!_hasValidFps) {
+            _smoothedFps = rawFps;
+            _hasValidFps = YES;
+        } else {
+            double alpha = (fabs(rawFps - _smoothedFps) >= 8.0) ? 0.85 : 0.55;
+            _smoothedFps = alpha * rawFps + (1.0 - alpha) * _smoothedFps;
+        }
+    }
+
+    _tickSub++;
+    if (_tickSub >= 2) { // Refresh HUD text at clean 2 Hz (every 0.5s)
+        _tickSub = 0;
         [self refreshLabel];
     }
 }
@@ -971,18 +1112,17 @@ static void sdvApplyAutoHideHomeIndicator(UIViewController *vc) {
     UIColor *ledCol = (s.usagePct >= 90.0) ? kTintRed : ((s.usagePct >= 85.0) ? kTintOrange : kTintGreen);
     _led.backgroundColor = ledCol;
     _lbl.textColor = (s.usagePct >= 90.0) ? rgb(0xFF8A80) : ((s.usagePct >= 85.0) ? rgb(0xFFD180) : UIColor.whiteColor);
-    if (_ecoFpsMode == 1) {
-        NSInteger dispFps = (_fps >= 40) ? (_fps / 2) : _fps;
-        _lbl.text = [NSString stringWithFormat:SDVL(@"RAM %@ · Free %@ · %ldFPS Eco", @"RAM %@ · Dư %@ · %ldFPS Eco"),
-            sdvFmtMemCompact(s.usedBytes), sdvFmtMemCompact(s.availBytes), (long)dispFps];
-    } else if (_ecoFpsMode == 2) {
-        NSInteger dispFps = (_fps >= 50) ? ((_fps * 3) / 4) : _fps;
-        _lbl.text = [NSString stringWithFormat:SDVL(@"RAM %@ · Free %@ · %ldFPS Eco", @"RAM %@ · Dư %@ · %ldFPS Eco"),
-            sdvFmtMemCompact(s.usedBytes), sdvFmtMemCompact(s.availBytes), (long)dispFps];
-    } else {
-        _lbl.text = [NSString stringWithFormat:SDVL(@"RAM %@ · Free %@ · %ldFPS", @"RAM %@ · Dư %@ · %ldFPS"),
-            sdvFmtMemCompact(s.usedBytes), sdvFmtMemCompact(s.availBytes), (long)_fps];
+    if (!_hasValidFps) {
+        _lbl.text = [NSString stringWithFormat:SDVL(@"RAM %@ · Free %@ · --FPS", @"RAM %@ · Dư %@ · --FPS"),
+            sdvFmtMemCompact(s.usedBytes), sdvFmtMemCompact(s.availBytes)];
+        return;
     }
+    NSInteger dispFps = (NSInteger)llround(_smoothedFps);
+    if (dispFps < 0) dispFps = 0;
+    if (dispFps > 120) dispFps = 120;
+    NSString *suffix = (_ecoFpsMode > 0) ? @" Eco" : @"";
+    _lbl.text = [NSString stringWithFormat:SDVL(@"RAM %@ · Free %@ · %ldFPS%@", @"RAM %@ · Dư %@ · %ldFPS%@"),
+        sdvFmtMemCompact(s.usedBytes), sdvFmtMemCompact(s.availBytes), (long)dispFps, suffix];
 }
 @end
 
@@ -2509,7 +2649,8 @@ static UIImage *sdvLoadBootFrameworkImage(NSString *filename) {
         sLastRamStamp = now;
         SDVRamSnapshot rs = [SDVRamMonitor.shared sample];
         if (rs.usedBytes > 0) {
-            _ramPillLbl.text = [NSString stringWithFormat:@"RAM %@ · 0%% JIT", sdvFmtMemCompact(rs.usedBytes)];
+            BOOL jitActive = (getenv("GARDEN_JIT_ACTIVE") && getenv("GARDEN_JIT_ACTIVE")[0] == '1');
+            _ramPillLbl.text = [NSString stringWithFormat:(jitActive ? @"RAM %@ · ⚡ JIT" : @"RAM %@ · 0%% JIT"), sdvFmtMemCompact(rs.usedBytes)];
         }
     }
 
@@ -2528,7 +2669,7 @@ static UIImage *sdvLoadBootFrameworkImage(NSString *filename) {
                 : SDVL(@"SMAPI 4.5.2 · Mono Interpreter 0% JIT · Built for iOS 14–27+", @"SMAPI 4.5.2 · Mono Interpreter 0% JIT · Tương thích iOS 14–27+"),
             SDVL(@"Tip: Gamepads, Keyboards & Mice supported — tap the screen anytime to return to touch", @"Mẹo: Hỗ trợ Tay cầm, Bàn phím & Chuột rời — chạm màn hình để về cảm ứng"),
             SDVL(@"Tip: Tap SAVE in-game to keep up to 20 instant quick-save slots anytime", @"Mẹo: Bấm SAVE trong game để tạo tối đa 20 mốc lưu nhanh bất kỳ lúc nào"),
-            SDVL(@"Tip: Hit a mod issue? Open Bug Report in Mod Garden to send logs & screenshots", @"Mẹo: Gặp lỗi mod? Vào tab Báo lỗi trong Mod Garden để gửi ảnh/video & log")
+            SDVL(@"Tip: Hit a mod issue? Check Console Log or report it on GitHub in About", @"Mẹo: Gặp lỗi mod? Xem Console Log hoặc báo lỗi trên GitHub ở mục Thông tin")
         ];
         _detailLabel.text = tips[_tipIdx % tips.count];
         _tipIdx++;
@@ -2820,32 +2961,81 @@ static inline BOOL sdvIsJitGuideMode(void) {
 }
 
 -(void)onOrientationChanged {
+    // Immediate sync + short follow-ups (SDVSafeAreaWatcherView also triggers synchronously on exact layout frame!)
     dispatch_async(dispatch_get_main_queue(), ^{
         [self syncSafeAreaToDocs];
     });
-    // Re-sync after UIKit rotation animation completes so Notch/Dynamic Island insets update immediately!
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self syncSafeAreaToDocs];
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self syncSafeAreaToDocs];
     });
 }
 
 -(void)syncSafeAreaToDocs {
-    if (!gSdvSafeAreaPath[0]) return;
     UIWindow *game = [self gameWindow];
     if (!game) return;
     CGSize sz = game.bounds.size;
     if (sz.width < 100.0 || sz.height < 100.0) return;
+
     UIEdgeInsets ins = game.safeAreaInsets;
+    if (game.rootViewController.view) {
+        UIEdgeInsets vins = game.rootViewController.view.safeAreaInsets;
+        if (ins.left <= 0.1 && ins.right <= 0.1 && (vins.left > 0.1 || vins.right > 0.1)) {
+            ins = vins;
+        }
+    }
+
     float lf = (float)(ins.left / sz.width);
     float rf = (float)(ins.right / sz.width);
-    if (lf < 0.0f) lf = 0.0f;
-    if (lf > 0.14f) lf = 0.14f;
-    if (rf < 0.0f) rf = 0.0f;
-    if (rf > 0.14f) rf = 0.14f;
+    float tf = (float)(ins.top / sz.height);
+    float bf = (float)(ins.bottom / sz.height);
+    if (lf < 0.0f) lf = 0.0f; else if (lf > 0.14f) lf = 0.14f;
+    if (rf < 0.0f) rf = 0.0f; else if (rf > 0.14f) rf = 0.14f;
+    if (tf < 0.0f) tf = 0.0f; else if (tf > 0.14f) tf = 0.14f;
+    if (bf < 0.0f) bf = 0.0f; else if (bf > 0.14f) bf = 0.14f;
+
+    uint32_t lb = sdvFloatToBits(lf);
+    uint32_t rb = sdvFloatToBits(rf);
+    uint32_t tb = sdvFloatToBits(tf);
+    uint32_t bb = sdvFloatToBits(bf);
+    BOOL atomicChanged = (__atomic_load_n(&gSdvSafeAreaSeq, __ATOMIC_RELAXED) == 0 ||
+                          __atomic_load_n(&gSdvSafeLeftBits, __ATOMIC_RELAXED) != lb ||
+                          __atomic_load_n(&gSdvSafeRightBits, __ATOMIC_RELAXED) != rb ||
+                          __atomic_load_n(&gSdvSafeTopBits, __ATOMIC_RELAXED) != tb ||
+                          __atomic_load_n(&gSdvSafeBottomBits, __ATOMIC_RELAXED) != bb);
+    if (atomicChanged) {
+        __atomic_store_n(&gSdvSafeLeftBits, lb, __ATOMIC_RELAXED);
+        __atomic_store_n(&gSdvSafeRightBits, rb, __ATOMIC_RELAXED);
+        __atomic_store_n(&gSdvSafeTopBits, tb, __ATOMIC_RELAXED);
+        __atomic_store_n(&gSdvSafeBottomBits, bb, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&gSdvSafeAreaSeq, 1, __ATOMIC_RELEASE);
+    }
+
+    // Keep overlay windows & RAM HUD badge aligned immediately when rotation / resize happens
+    CGRect gf = game.frame;
+    if (!CGRectIsEmpty(gf)) {
+        if (self.ramHudWindow && !CGRectEqualToRect(self.ramHudWindow.frame, gf)) {
+            self.ramHudWindow.frame = gf;
+        }
+        if (self.ramHudWindow && [self.ramHudWindow.rootViewController isKindOfClass:SDVRamHudController.class]) {
+            [(SDVRamHudController *)self.ramHudWindow.rootViewController clampBadgeToSafeArea];
+        }
+        if (self.gardenWindow && !self.gardenWindow.hidden && !CGRectEqualToRect(self.gardenWindow.frame, gf)) {
+            self.gardenWindow.frame = gf;
+        }
+        if (self.liveHudWindow && !self.liveHudWindow.hidden && !CGRectEqualToRect(self.liveHudWindow.frame, gf)) {
+            self.liveHudWindow.frame = gf;
+        }
+    }
+
+    if (!gSdvSafeAreaPath[0]) return;
     char buf[64];
     int n = snprintf(buf, sizeof(buf), "%.4f,%.4f", lf, rf);
     if (n > 0 && strcmp(buf, gSdvLastSafeAreaBuf) != 0) {
         strncpy(gSdvLastSafeAreaBuf, buf, sizeof(gSdvLastSafeAreaBuf) - 1);
+        gSdvLastSafeAreaBuf[sizeof(gSdvLastSafeAreaBuf) - 1] = '\0';
         int fd = open(gSdvSafeAreaPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) {
             (void)write(fd, buf, (size_t)n);
@@ -3020,6 +3210,22 @@ static inline BOOL sdvIsJitGuideMode(void) {
             tap.delaysTouchesEnded = NO;
             tap.delegate = self;
             [w addGestureRecognizer:tap];
+
+            // Attach invisible pass-through Safe Area watcher so rotation / Stage Manager updates reach C# on the exact same frame!
+            if (![w viewWithTag:0x53414645]) {
+                SDVSafeAreaWatcherView *watcher = [[SDVSafeAreaWatcherView alloc] initWithFrame:w.bounds];
+                watcher.tag = 0x53414645;
+                watcher.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                watcher.userInteractionEnabled = NO;
+                watcher.backgroundColor = UIColor.clearColor;
+                watcher.opaque = NO;
+                __weak typeof(self) weakSelf = self;
+                watcher.onMetricsChanged = ^{
+                    [weakSelf syncSafeAreaToDocs];
+                };
+                [w addSubview:watcher];
+            }
+
             [self.attachedWindows addObject:w];
         }
 

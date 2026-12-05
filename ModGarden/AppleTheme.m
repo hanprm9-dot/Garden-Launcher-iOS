@@ -188,41 +188,20 @@ static UIView *mkInsetHairline(CGFloat leftInset) {
 }
 
 // ============================================================================
-// ANIMATED FEATURE ICON BADGES (GPU CoreAnimation · SF Symbols · ReduceMotion)
+// CLEAN STATIC FEATURE ICON BADGES (Native Apple Settings Rounded-Square Style)
 // ============================================================================
 typedef NS_ENUM(NSInteger, SDVIconAnimStyle) {
     SDVIconAnimNone    = 0,
-    SDVIconAnimPulse   = 1, // Rhythmic scale + glow pulse (RAM, Radar, Shield, Console)
-    SDVIconAnimBreathe = 2, // Soft vertical float / breathe (Aurora, Weather, Auto-Save, Touch)
-    SDVIconAnimWiggle  = 3, // Playful tilt rock (Gamepad, Auto-Tool, Auto-Attack, Emote)
-    SDVIconAnimSparkle = 4, // Shimmering twinkle pulse (Clean RAM, Hotkeys, Updates)
-    SDVIconAnimSweep   = 5  // Smooth pendulum sweep (FPS, Speedometer, Sync, Diagnostics)
+    SDVIconAnimPulse   = 1,
+    SDVIconAnimBreathe = 2,
+    SDVIconAnimWiggle  = 3,
+    SDVIconAnimSparkle = 4,
+    SDVIconAnimSweep   = 5
 };
 
 static SDVIconAnimStyle sdvInferIconAnimStyle(NSString *symbolName) {
-    if (!symbolName.length) return SDVIconAnimPulse;
-    NSString *s = symbolName.lowercaseString;
-    if ([s containsString:@"sparkle"] || [s containsString:@"wand"] || [s containsString:@"star"] || [s containsString:@"bolt"] || [s containsString:@"gift"]) {
-        return SDVIconAnimSparkle;
-    }
-    if ([s containsString:@"gamecontroller"] || [s containsString:@"hammer"] || [s containsString:@"hand"] ||
-        [s containsString:@"face"] || [s containsString:@"flame"] || [s containsString:@"wrench"] || [s containsString:@"bell"] || [s containsString:@"paint"]) {
-        return SDVIconAnimWiggle;
-    }
-    if ([s containsString:@"speedometer"] || [s containsString:@"clock"] || [s containsString:@"arrow.clockwise"] ||
-        [s containsString:@"repeat"] || [s containsString:@"battery"] || [s containsString:@"gauge"] || [s containsString:@"gear"]) {
-        return SDVIconAnimSweep;
-    }
-    if ([s containsString:@"cloud"] || [s containsString:@"pause"] || [s containsString:@"keyboard"] ||
-        [s containsString:@"sidebar"] || [s containsString:@"rectangle"] || [s containsString:@"slider"] || [s containsString:@"text.bubble"] || [s containsString:@"cup"]) {
-        return SDVIconAnimBreathe;
-    }
-    if ([s containsString:@"memorychip"] || [s containsString:@"wifi"] || [s containsString:@"shield"] ||
-        [s containsString:@"terminal"] || [s containsString:@"waveform"] || [s containsString:@"ladybug"] ||
-        [s containsString:@"heart"] || [s containsString:@"globe"] || [s containsString:@"externaldrive"] || [s containsString:@"qrcode"]) {
-        return SDVIconAnimPulse;
-    }
-    return SDVIconAnimBreathe;
+    (void)symbolName;
+    return SDVIconAnimNone;
 }
 
 @interface SDVAnimatedIconBadge : UIView
@@ -232,11 +211,9 @@ static SDVIconAnimStyle sdvInferIconAnimStyle(NSString *symbolName) {
 @end
 
 @implementation SDVAnimatedIconBadge {
-    CAGradientLayer *_grad;
     UIImageView *_iconView;
     UIColor *_baseColor;
     CGFloat _boxSize;
-    BOOL _symbolEffectApplied;
 }
 
 -(instancetype)initWithSymbol:(NSString *)symbolName color:(UIColor *)bgColor size:(CGFloat)boxSize anim:(SDVIconAnimStyle)anim {
@@ -248,8 +225,6 @@ static SDVIconAnimStyle sdvInferIconAnimStyle(NSString *symbolName) {
         self.backgroundColor = _baseColor;
         self.layer.cornerRadius = round(boxSize * 0.26);
         self.layer.cornerCurve = kCACornerCurveContinuous;
-        self.layer.borderWidth = 0.6;
-        self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.24].CGColor;
         self.clipsToBounds = YES;
         self.translatesAutoresizingMaskIntoConstraints = NO;
         [self.widthAnchor constraintEqualToConstant:boxSize].active = YES;
@@ -257,19 +232,7 @@ static SDVIconAnimStyle sdvInferIconAnimStyle(NSString *symbolName) {
         [self setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [self setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 
-        // Subtle vertical specular highlight for modern Apple icon depth
-        _grad = [CAGradientLayer layer];
-        _grad.colors = @[
-            (id)[UIColor colorWithWhite:1.0 alpha:0.24].CGColor,
-            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
-            (id)[UIColor colorWithWhite:0.0 alpha:0.10].CGColor
-        ];
-        _grad.locations = @[@(0.0), @(0.48), @(1.0)];
-        _grad.startPoint = CGPointMake(0.5, 0.0);
-        _grad.endPoint = CGPointMake(0.5, 1.0);
-        [self.layer addSublayer:_grad];
-
-        _iconView = [[UIImageView alloc] initWithImage:sfIcon(symbolName, boxSize * 0.53, UIImageSymbolWeightSemibold)];
+        _iconView = [[UIImageView alloc] initWithImage:sfIcon(symbolName, boxSize * 0.54, UIImageSymbolWeightSemibold)];
         _iconView.tintColor = UIColor.whiteColor;
         _iconView.contentMode = UIViewContentModeScaleAspectFit;
         _iconView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -278,134 +241,12 @@ static SDVIconAnimStyle sdvInferIconAnimStyle(NSString *symbolName) {
             [_iconView.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
             [_iconView.centerYAnchor constraintEqualToAnchor:self.centerYAnchor]
         ]];
-
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onPowerOrMotionChanged:) name:NSProcessInfoPowerStateDidChangeNotification object:nil];
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onPowerOrMotionChanged:) name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
     }
     return self;
 }
 
--(void)dealloc {
-    [NSNotificationCenter.defaultCenter removeObserver:self];
-}
-
--(void)layoutSubviews {
-    [super layoutSubviews];
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _grad.frame = self.bounds;
-    [CATransaction commit];
-}
-
--(void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (self.window) {
-        [self updateIconAnimation];
-    } else {
-        [_iconView.layer removeAllAnimations];
-    }
-}
-
--(void)onPowerOrMotionChanged:(NSNotification *)n {
-    (void)n;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self updateIconAnimation];
-    });
-}
-
--(void)updateIconAnimation {
-    if (!self.window || _animStyle == SDVIconAnimNone ||
-        UIAccessibilityIsReduceMotionEnabled() || NSProcessInfo.processInfo.lowPowerModeEnabled) {
-        [_iconView.layer removeAnimationForKey:@"sdvIconLive"];
-        return;
-    }
-
-    // Use native Apple SF Symbols Pulse/VariableColor effect on iOS 17+ for Pulse/Sparkle icons
-    if (!_symbolEffectApplied && (_animStyle == SDVIconAnimPulse || _animStyle == SDVIconAnimSparkle)) {
-        SEL addSel = NSSelectorFromString(@"addSymbolEffect:");
-        Class fxCls = NSClassFromString(_animStyle == SDVIconAnimSparkle ? @"NSSymbolPulseEffect" : @"NSSymbolVariableColorEffect");
-        SEL effSel = NSSelectorFromString(@"effect");
-        if (fxCls && [_iconView respondsToSelector:addSel] && [fxCls respondsToSelector:effSel]) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-            id eff = [fxCls performSelector:effSel];
-            if (eff) {
-                [_iconView performSelector:addSel withObject:eff];
-                _symbolEffectApplied = YES;
-            }
-#pragma clang diagnostic pop
-        }
-    }
-
-    if ([_iconView.layer animationForKey:@"sdvIconLive"]) return;
-
-    // Lightweight GPU-only CoreAnimation (works smoothly across iOS 14–27+, 0% CPU!)
-    CFTimeInterval phase = (CFTimeInterval)(((uintptr_t)self >> 4) % 13) * 0.17;
-    if (_animStyle == SDVIconAnimPulse) {
-        CAKeyframeAnimation *sc = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-        sc.values = @[@(1.0), @(1.10), @(1.0), @(1.0)];
-        sc.keyTimes = @[@(0.0), @(0.30), @(0.62), @(1.0)];
-        sc.duration = 2.6;
-        sc.repeatCount = HUGE_VALF;
-        sc.beginTime = CACurrentMediaTime() - phase;
-        sc.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        sc.removedOnCompletion = NO;
-        [_iconView.layer addAnimation:sc forKey:@"sdvIconLive"];
-    } else if (_animStyle == SDVIconAnimBreathe) {
-        CABasicAnimation *ty = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
-        ty.fromValue = @(-1.3);
-        ty.toValue = @(1.3);
-        ty.duration = 2.1;
-        ty.autoreverses = YES;
-        ty.repeatCount = HUGE_VALF;
-        ty.beginTime = CACurrentMediaTime() - phase;
-        ty.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        ty.removedOnCompletion = NO;
-        [_iconView.layer addAnimation:ty forKey:@"sdvIconLive"];
-    } else if (_animStyle == SDVIconAnimWiggle) {
-        CAKeyframeAnimation *rot = [CAKeyframeAnimation animationWithKeyPath:@"transform.rotation.z"];
-        rot.values = @[@(0.0), @(-0.11), @(0.11), @(-0.06), @(0.0), @(0.0)];
-        rot.keyTimes = @[@(0.0), @(0.14), @(0.28), @(0.40), @(0.52), @(1.0)];
-        rot.duration = 3.2;
-        rot.repeatCount = HUGE_VALF;
-        rot.beginTime = CACurrentMediaTime() - phase;
-        rot.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        rot.removedOnCompletion = NO;
-        [_iconView.layer addAnimation:rot forKey:@"sdvIconLive"];
-    } else if (_animStyle == SDVIconAnimSparkle) {
-        CAKeyframeAnimation *sc = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-        sc.values = @[@(1.0), @(1.16), @(0.96), @(1.08), @(1.0), @(1.0)];
-        sc.keyTimes = @[@(0.0), @(0.18), @(0.34), @(0.48), @(0.62), @(1.0)];
-        CAKeyframeAnimation *op = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-        op.values = @[@(1.0), @(0.74), @(1.0), @(0.86), @(1.0), @(1.0)];
-        op.keyTimes = sc.keyTimes;
-        CAAnimationGroup *g = [CAAnimationGroup animation];
-        g.animations = @[sc, op];
-        g.duration = 2.8;
-        g.repeatCount = HUGE_VALF;
-        g.beginTime = CACurrentMediaTime() - phase;
-        g.removedOnCompletion = NO;
-        [_iconView.layer addAnimation:g forKey:@"sdvIconLive"];
-    } else if (_animStyle == SDVIconAnimSweep) {
-        CAKeyframeAnimation *rot = [CAKeyframeAnimation animationWithKeyPath:@"transform.rotation.z"];
-        rot.values = @[@(-0.16), @(0.16), @(-0.16)];
-        rot.keyTimes = @[@(0.0), @(0.5), @(1.0)];
-        rot.duration = 3.0;
-        rot.repeatCount = HUGE_VALF;
-        rot.beginTime = CACurrentMediaTime() - phase;
-        rot.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        rot.removedOnCompletion = NO;
-        [_iconView.layer addAnimation:rot forKey:@"sdvIconLive"];
-    }
-}
-
 -(void)playTapBounce {
-    if (UIAccessibilityIsReduceMotionEnabled()) return;
-    CAKeyframeAnimation *pop = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-    pop.values = @[@(1.0), @(1.22), @(0.92), @(1.04), @(1.0)];
-    pop.duration = 0.34;
-    pop.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    [_iconView.layer addAnimation:pop forKey:@"sdvTapBounce"];
+    // Clean static icon badges (no ambient or tap animations)
 }
 @end
 
@@ -413,37 +254,19 @@ static SDVAnimatedIconBadge *mkAnimatedIconBadge(NSString *symbolName, UIColor *
     return [[SDVAnimatedIconBadge alloc] initWithSymbol:symbolName color:bgColor size:boxSize anim:anim];
 }
 
-// Apple Settings rounded-square colored SF Symbol badge (automatically animated!)
+// Clean Apple Settings rounded-square colored SF Symbol badge
 static UIView *mkSettingsIconBadge(NSString *symbolName, UIColor *bgColor, CGFloat boxSize) {
-    return mkAnimatedIconBadge(symbolName, bgColor, boxSize, sdvInferIconAnimStyle(symbolName));
+    return mkAnimatedIconBadge(symbolName, bgColor, boxSize, SDVIconAnimNone);
 }
 
-// Native Apple Inset Grouped Card Container (Aurora-frosted adaptive surface + luminous hairline)
-static UIColor *sdvDynamicAuroraCardBg(void) {
-    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
-        BOOL dark = (tc.userInterfaceStyle == UIUserInterfaceStyleDark);
-        return dark
-            ? [UIColor colorWithRed:0.105 green:0.118 blue:0.188 alpha:0.78]
-            : [UIColor colorWithRed:0.992 green:0.994 blue:1.000 alpha:0.84];
-    }];
-}
-
-static UIColor *sdvDynamicAuroraCardBorder(void) {
-    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
-        BOOL dark = (tc.userInterfaceStyle == UIUserInterfaceStyleDark);
-        return dark
-            ? [UIColor colorWithRed:0.68 green:0.74 blue:1.00 alpha:0.17]
-            : [UIColor colorWithRed:0.38 green:0.42 blue:0.88 alpha:0.16];
-    }];
-}
-
+// Clean Native Apple Inset Grouped Card Surface & Hairline
 static UIView *mkGroupedCard(UIView *inner, UIEdgeInsets pad) {
     UIView *card = [UIView new];
-    card.backgroundColor = sdvDynamicAuroraCardBg();
-    card.layer.cornerRadius = 13.5;
+    card.backgroundColor = kBgCard;
+    card.layer.cornerRadius = 12.0;
     card.layer.cornerCurve = kCACornerCurveContinuous;
-    card.layer.borderWidth = 0.65;
-    card.layer.borderColor = sdvDynamicAuroraCardBorder().CGColor;
+    card.layer.borderWidth = 0.5;
+    card.layer.borderColor = kSepColor.CGColor;
     card.clipsToBounds = YES;
     [card addSubview:inner];
     pinInsets(inner, card, pad);
@@ -545,271 +368,8 @@ static UIVisualEffectView *mkGlassCard(UIBlurEffectStyle style, CGFloat radius) 
     return blur;
 }
 
-static NSString *const kSDVAuroraPrefChangedNotification = @"SDVAuroraPrefChangedNotification";
-static NSString *const kSDVAuroraDefaultsKey = @"sdv_aurora_backdrop_enabled_v1";
-static BOOL gSdvAuroraEnabled = YES;
-static BOOL gSdvAuroraDefaultsLoaded = NO;
-
-static inline void sdvEnsureAuroraPrefLoaded(void) {
-    if (gSdvAuroraDefaultsLoaded) return;
-    gSdvAuroraDefaultsLoaded = YES;
-    NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:kSDVAuroraDefaultsKey];
-    if (saved) gSdvAuroraEnabled = saved.boolValue;
-}
-
-static inline void sdvSetAuroraBackdropEnabled(BOOL enabled) {
-    sdvEnsureAuroraPrefLoaded();
-    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:kSDVAuroraDefaultsKey];
-    if (gSdvAuroraEnabled == enabled) return;
-    gSdvAuroraEnabled = enabled;
-    [NSNotificationCenter.defaultCenter postNotificationName:kSDVAuroraPrefChangedNotification object:nil];
-}
-
-static inline BOOL sdvShouldPauseAmbientEffects(void) {
-    sdvEnsureAuroraPrefLoaded();
-    return !gSdvAuroraEnabled || UIAccessibilityIsReduceMotionEnabled() || NSProcessInfo.processInfo.lowPowerModeEnabled;
-}
-
-// ============================================================================
-// FULL-MENU LIVING AURORA AMBIENT BACKDROP (GPU Radial Ribbons · Light & Dark)
-// ============================================================================
-@interface SDVAuroraCanvasView : UIView
-@end
-
-@implementation SDVAuroraCanvasView {
-    CAGradientLayer *_baseGrad;
-    CAGradientLayer *_orbEmerald;
-    CAGradientLayer *_orbBlurple;
-    CAGradientLayer *_orbAmethyst;
-    CAGradientLayer *_orbCyan;
-    CAGradientLayer *_veilWave;
-}
-
--(instancetype)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:frame];
-    if (self) {
-        self.userInteractionEnabled = NO;
-        self.clipsToBounds = YES;
-
-        _baseGrad = [CAGradientLayer layer];
-        _baseGrad.startPoint = CGPointMake(0.0, 0.0);
-        _baseGrad.endPoint = CGPointMake(1.0, 1.0);
-        _baseGrad.locations = @[@(0.0), @(0.38), @(0.72), @(1.0)];
-        [self.layer addSublayer:_baseGrad];
-
-        _orbEmerald = [CAGradientLayer layer];
-        _orbEmerald.type = kCAGradientLayerRadial;
-        _orbEmerald.startPoint = CGPointMake(0.5, 0.5);
-        _orbEmerald.endPoint = CGPointMake(1.0, 1.0);
-        [self.layer addSublayer:_orbEmerald];
-
-        _orbBlurple = [CAGradientLayer layer];
-        _orbBlurple.type = kCAGradientLayerRadial;
-        _orbBlurple.startPoint = CGPointMake(0.5, 0.5);
-        _orbBlurple.endPoint = CGPointMake(1.0, 1.0);
-        [self.layer addSublayer:_orbBlurple];
-
-        _orbAmethyst = [CAGradientLayer layer];
-        _orbAmethyst.type = kCAGradientLayerRadial;
-        _orbAmethyst.startPoint = CGPointMake(0.5, 0.5);
-        _orbAmethyst.endPoint = CGPointMake(1.0, 1.0);
-        [self.layer addSublayer:_orbAmethyst];
-
-        _orbCyan = [CAGradientLayer layer];
-        _orbCyan.type = kCAGradientLayerRadial;
-        _orbCyan.startPoint = CGPointMake(0.5, 0.5);
-        _orbCyan.endPoint = CGPointMake(1.0, 1.0);
-        [self.layer addSublayer:_orbCyan];
-
-        _veilWave = [CAGradientLayer layer];
-        _veilWave.startPoint = CGPointMake(0.0, 0.25);
-        _veilWave.endPoint = CGPointMake(1.0, 0.75);
-        _veilWave.locations = @[@(0.0), @(0.32), @(0.64), @(1.0)];
-        [self.layer addSublayer:_veilWave];
-
-        [self applyPaletteForCurrentTrait];
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onMotionOrPowerChanged:) name:NSProcessInfoPowerStateDidChangeNotification object:nil];
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onMotionOrPowerChanged:) name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onMotionOrPowerChanged:) name:kSDVAuroraPrefChangedNotification object:nil];
-    }
-    return self;
-}
-
--(void)dealloc {
-    [NSNotificationCenter.defaultCenter removeObserver:self];
-}
-
--(void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (self.window) {
-        [self applyPaletteForCurrentTrait];
-        [self updateAuroraAnimations];
-    } else {
-        [_orbEmerald removeAllAnimations];
-        [_orbBlurple removeAllAnimations];
-        [_orbAmethyst removeAllAnimations];
-        [_orbCyan removeAllAnimations];
-        [_veilWave removeAllAnimations];
-    }
-}
-
--(void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
-    [super traitCollectionDidChange:previousTraitCollection];
-    if (!previousTraitCollection || previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
-        [self applyPaletteForCurrentTrait];
-    }
-}
-
--(void)onMotionOrPowerChanged:(NSNotification *)n {
-    (void)n;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self updateAuroraAnimations];
-    });
-}
-
--(void)applyPaletteForCurrentTrait {
-    BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    if (dark) {
-        _baseGrad.colors = @[
-            (id)rgb(0x090D1A).CGColor,
-            (id)rgb(0x10172B).CGColor,
-            (id)rgb(0x15122B).CGColor,
-            (id)rgb(0x0B1624).CGColor
-        ];
-        _orbEmerald.colors = @[
-            (id)[rgb(0x10B981) colorWithAlphaComponent:0.30].CGColor,
-            (id)[rgb(0x10B981) colorWithAlphaComponent:0.10].CGColor,
-            (id)[rgb(0x10B981) colorWithAlphaComponent:0.0].CGColor
-        ];
-        _orbBlurple.colors = @[
-            (id)[rgb(0x5865F2) colorWithAlphaComponent:0.36].CGColor,
-            (id)[rgb(0x4F46E5) colorWithAlphaComponent:0.13].CGColor,
-            (id)[rgb(0x4F46E5) colorWithAlphaComponent:0.0].CGColor
-        ];
-        _orbAmethyst.colors = @[
-            (id)[rgb(0xA855F7) colorWithAlphaComponent:0.28].CGColor,
-            (id)[rgb(0xEC4899) colorWithAlphaComponent:0.09].CGColor,
-            (id)[rgb(0xEC4899) colorWithAlphaComponent:0.0].CGColor
-        ];
-        _orbCyan.colors = @[
-            (id)[rgb(0x06B6D4) colorWithAlphaComponent:0.28].CGColor,
-            (id)[rgb(0x38BDF8) colorWithAlphaComponent:0.09].CGColor,
-            (id)[rgb(0x38BDF8) colorWithAlphaComponent:0.0].CGColor
-        ];
-        _veilWave.colors = @[
-            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
-            (id)[rgb(0x38BDF8) colorWithAlphaComponent:0.09].CGColor,
-            (id)[rgb(0x8B5CF6) colorWithAlphaComponent:0.10].CGColor,
-            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
-        ];
-    } else {
-        _baseGrad.colors = @[
-            (id)rgb(0xEAF2FF).CGColor,
-            (id)rgb(0xF1ECFF).CGColor,
-            (id)rgb(0xE8FBF4).CGColor,
-            (id)rgb(0xEEF4FF).CGColor
-        ];
-        _orbEmerald.colors = @[
-            (id)[rgb(0x34D399) colorWithAlphaComponent:0.28].CGColor,
-            (id)[rgb(0x34D399) colorWithAlphaComponent:0.10].CGColor,
-            (id)[rgb(0x34D399) colorWithAlphaComponent:0.0].CGColor
-        ];
-        _orbBlurple.colors = @[
-            (id)[rgb(0x6366F1) colorWithAlphaComponent:0.27].CGColor,
-            (id)[rgb(0x6366F1) colorWithAlphaComponent:0.10].CGColor,
-            (id)[rgb(0x6366F1) colorWithAlphaComponent:0.0].CGColor
-        ];
-        _orbAmethyst.colors = @[
-            (id)[rgb(0xC084FC) colorWithAlphaComponent:0.26].CGColor,
-            (id)[rgb(0xF472B6) colorWithAlphaComponent:0.08].CGColor,
-            (id)[rgb(0xF472B6) colorWithAlphaComponent:0.0].CGColor
-        ];
-        _orbCyan.colors = @[
-            (id)[rgb(0x38BDF8) colorWithAlphaComponent:0.27].CGColor,
-            (id)[rgb(0x2DD4BF) colorWithAlphaComponent:0.09].CGColor,
-            (id)[rgb(0x2DD4BF) colorWithAlphaComponent:0.0].CGColor
-        ];
-        _veilWave.colors = @[
-            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
-            (id)[rgb(0x60A5FA) colorWithAlphaComponent:0.11].CGColor,
-            (id)[rgb(0xA78BFA) colorWithAlphaComponent:0.11].CGColor,
-            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
-        ];
-    }
-    [CATransaction commit];
-}
-
--(void)layoutSubviews {
-    [super layoutSubviews];
-    CGFloat w = MAX(320.0, self.bounds.size.width);
-    CGFloat h = MAX(240.0, self.bounds.size.height);
-    CGFloat bigR = MAX(w, h) * 0.72;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _baseGrad.frame = self.bounds;
-    _orbEmerald.frame  = CGRectMake(-bigR * 0.34, -bigR * 0.36, bigR, bigR);
-    _orbBlurple.frame  = CGRectMake(w - bigR * 0.62, -bigR * 0.32, bigR * 1.04, bigR * 1.04);
-    _orbAmethyst.frame = CGRectMake(w * 0.38, h - bigR * 0.60, bigR * 0.96, bigR * 0.96);
-    _orbCyan.frame     = CGRectMake(-bigR * 0.18, h - bigR * 0.54, bigR * 0.90, bigR * 0.90);
-    _veilWave.frame    = CGRectInset(self.bounds, -w * 0.20, -h * 0.15);
-    [CATransaction commit];
-}
-
--(void)addDriftToLayer:(CALayer *)layer key:(NSString *)key dx:(CGFloat)dx dy:(CGFloat)dy scale:(CGFloat)sc dur:(CFTimeInterval)dur {
-    if ([layer animationForKey:key]) return;
-    CABasicAnimation *ax = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
-    ax.fromValue = @(-dx);
-    ax.toValue = @(dx);
-    CABasicAnimation *ay = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
-    ay.fromValue = @(-dy);
-    ay.toValue = @(dy);
-    CABasicAnimation *as = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-    as.fromValue = @(1.0);
-    as.toValue = @(sc);
-    CAAnimationGroup *g = [CAAnimationGroup animation];
-    g.animations = @[ax, ay, as];
-    g.duration = dur;
-    g.autoreverses = YES;
-    g.repeatCount = HUGE_VALF;
-    g.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    g.removedOnCompletion = NO;
-    [layer addAnimation:g forKey:key];
-}
-
--(void)updateAuroraAnimations {
-    if (sdvShouldPauseAmbientEffects() || !self.window) {
-        [_orbEmerald removeAllAnimations];
-        [_orbBlurple removeAllAnimations];
-        [_orbAmethyst removeAllAnimations];
-        [_orbCyan removeAllAnimations];
-        [_veilWave removeAllAnimations];
-        return;
-    }
-    [self addDriftToLayer:_orbEmerald  key:@"sdvAur1" dx:38.0  dy:24.0  scale:1.12 dur:7.6];
-    [self addDriftToLayer:_orbBlurple  key:@"sdvAur2" dx:-44.0 dy:28.0  scale:1.15 dur:8.8];
-    [self addDriftToLayer:_orbAmethyst key:@"sdvAur3" dx:-32.0 dy:-26.0 scale:1.14 dur:9.6];
-    [self addDriftToLayer:_orbCyan     key:@"sdvAur4" dx:36.0  dy:-22.0 scale:1.10 dur:8.2];
-
-    if (![_veilWave animationForKey:@"sdvAurVeil"]) {
-        CABasicAnimation *sp = [CABasicAnimation animationWithKeyPath:@"startPoint"];
-        sp.fromValue = [NSValue valueWithCGPoint:CGPointMake(0.0, 0.15)];
-        sp.toValue = [NSValue valueWithCGPoint:CGPointMake(0.20, 0.85)];
-        CABasicAnimation *ep = [CABasicAnimation animationWithKeyPath:@"endPoint"];
-        ep.fromValue = [NSValue valueWithCGPoint:CGPointMake(1.0, 0.85)];
-        ep.toValue = [NSValue valueWithCGPoint:CGPointMake(0.80, 0.15)];
-        CAAnimationGroup *vg = [CAAnimationGroup animation];
-        vg.animations = @[sp, ep];
-        vg.duration = 10.4;
-        vg.autoreverses = YES;
-        vg.repeatCount = HUGE_VALF;
-        vg.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        vg.removedOnCompletion = NO;
-        [_veilWave addAnimation:vg forKey:@"sdvAurVeil"];
-    }
-}
-@end
+// Clean static surface helpers (aurora ambient animations removed for clean, crisp everyday UI)
+static inline void sdvSetAuroraBackdropEnabled(BOOL enabled) { (void)enabled; }
 
 // ============================================================================
 // FEATURE INFO POPOVER (Inline ⓘ button -> Native Floating Apple Popover)
@@ -957,21 +517,16 @@ static SDVFeatureInfoButton *mkFeatureInfoButton(NSString *title, NSString *body
     _selectedLang = sdvCurrentLangCode();
     self.view.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.35];
 
-    UIVisualEffectView *bgBlur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+    UIVisualEffectView *bgBlur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
     [self.view addSubview:bgBlur];
     pinAll(bgBlur, self.view, 0);
 
-    SDVAuroraCanvasView *aur = [SDVAuroraCanvasView new];
-    aur.alpha = 0.55;
-    [bgBlur.contentView addSubview:aur];
-    pinAll(aur, bgBlur.contentView, 0);
-
     _modalCard = [UIView new];
-    _modalCard.backgroundColor = sdvDynamicAuroraCardBg();
-    _modalCard.layer.cornerRadius = 22.0;
+    _modalCard.backgroundColor = kBgCard;
+    _modalCard.layer.cornerRadius = 18.0;
     _modalCard.layer.cornerCurve = kCACornerCurveContinuous;
-    _modalCard.layer.borderWidth = 1.0;
-    _modalCard.layer.borderColor = sdvDynamicAuroraCardBorder().CGColor;
+    _modalCard.layer.borderWidth = 0.5;
+    _modalCard.layer.borderColor = kSepColor.CGColor;
     _modalCard.layer.shadowColor = UIColor.blackColor.CGColor;
     _modalCard.layer.shadowOpacity = 0.24;
     _modalCard.layer.shadowRadius = 24.0;
@@ -1099,7 +654,7 @@ static SDVFeatureInfoButton *mkFeatureInfoButton(NSString *title, NSString *body
 @end
 
 // ============================================================================
-// v2.0.3 GPU MICRO-ANIMATIONS & COLOR UTILITIES (iOS 14-27+ · ReduceMotion Safe)
+// COLOR UTILITIES & CLEAN STATIC STATUS DOT
 // ============================================================================
 static inline UIColor *sdvHexToUIColor(NSString *hex, UIColor *fallback) {
     if (![hex isKindOfClass:NSString.class]) return fallback ?: rgb(0x6B4423);
@@ -1119,192 +674,13 @@ static inline BOOL sdvColorIsLight(UIColor *col) {
     return (0.299 * r + 0.587 * g + 0.114 * b) > 0.66;
 }
 
-@interface SDVShimmerSweepView : UIView
-@property(nonatomic, assign) CFTimeInterval sweepDuration;
-@end
-
-@implementation SDVShimmerSweepView {
-    CAGradientLayer *_sheen;
-}
--(instancetype)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:frame];
-    if (self) {
-        self.userInteractionEnabled = NO;
-        self.clipsToBounds = YES;
-        _sweepDuration = 2.8;
-        _sheen = [CAGradientLayer layer];
-        _sheen.colors = @[
-            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
-            (id)[UIColor colorWithWhite:1.0 alpha:0.32].CGColor,
-            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
-        ];
-        _sheen.locations = @[@(0.0), @(0.5), @(1.0)];
-        _sheen.startPoint = CGPointMake(0.0, 0.25);
-        _sheen.endPoint = CGPointMake(1.0, 0.75);
-        [self.layer addSublayer:_sheen];
-    }
-    return self;
-}
--(void)layoutSubviews {
-    [super layoutSubviews];
-    CGFloat w = MAX(60.0, self.bounds.size.width);
-    CGFloat h = MAX(24.0, self.bounds.size.height);
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _sheen.frame = CGRectMake(-w * 0.85, -h * 0.2, w * 0.75, h * 1.4);
-    [CATransaction commit];
-    [self updateAnim];
-}
--(void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (self.window) [self updateAnim];
-    else [_sheen removeAllAnimations];
-}
--(void)updateAnim {
-    [_sheen removeAnimationForKey:@"sdvShimmer"];
-    if (!self.window || UIAccessibilityIsReduceMotionEnabled() || NSProcessInfo.processInfo.lowPowerModeEnabled) return;
-    CGFloat w = MAX(60.0, self.bounds.size.width);
-    CAKeyframeAnimation *tx = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
-    tx.values = @[@(0.0), @(w * 2.25), @(w * 2.25)];
-    tx.keyTimes = @[@(0.0), @(0.48), @(1.0)];
-    tx.duration = MAX(1.8, _sweepDuration);
-    tx.repeatCount = HUGE_VALF;
-    tx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    tx.removedOnCompletion = NO;
-    [_sheen addAnimation:tx forKey:@"sdvShimmer"];
-}
-@end
-
-static void sdvAttachShimmer(UIView *target, CFTimeInterval duration) {
-    if (!target) return;
-    SDVShimmerSweepView *sv = [SDVShimmerSweepView new];
-    sv.sweepDuration = duration;
-    [target addSubview:sv];
-    pinAll(sv, target, 0);
-}
-
-@interface SDVRadarPulseView : UIView
-@property(nonatomic, strong) UIColor *ringColor;
-@end
-
-@implementation SDVRadarPulseView {
-    CAShapeLayer *_r1;
-    CAShapeLayer *_r2;
-}
--(instancetype)initWithColor:(UIColor *)color {
-    self = [super initWithFrame:CGRectZero];
-    if (self) {
-        self.userInteractionEnabled = NO;
-        self.clipsToBounds = NO;
-        _ringColor = color ?: kTintTeal;
-        _r1 = [CAShapeLayer layer];
-        _r1.fillColor = UIColor.clearColor.CGColor;
-        _r1.strokeColor = _ringColor.CGColor;
-        _r1.lineWidth = 1.6;
-        _r1.opacity = 0.0;
-        [self.layer addSublayer:_r1];
-
-        _r2 = [CAShapeLayer layer];
-        _r2.fillColor = UIColor.clearColor.CGColor;
-        _r2.strokeColor = _ringColor.CGColor;
-        _r2.lineWidth = 1.4;
-        _r2.opacity = 0.0;
-        [self.layer addSublayer:_r2];
-    }
-    return self;
-}
--(void)layoutSubviews {
-    [super layoutSubviews];
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _r1.frame = self.bounds;
-    _r2.frame = self.bounds;
-    UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:round(self.bounds.size.width * 0.28)];
-    _r1.path = p.CGPath;
-    _r2.path = p.CGPath;
-    [CATransaction commit];
-    [self updateAnim];
-}
--(void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (self.window) [self updateAnim];
-    else { [_r1 removeAllAnimations]; [_r2 removeAllAnimations]; }
-}
--(void)updateAnim {
-    [_r1 removeAllAnimations];
-    [_r2 removeAllAnimations];
-    if (!self.window || UIAccessibilityIsReduceMotionEnabled() || NSProcessInfo.processInfo.lowPowerModeEnabled) return;
-    void (^addRing)(CAShapeLayer *, CFTimeInterval) = ^(CAShapeLayer *ly, CFTimeInterval offset) {
-        CABasicAnimation *sc = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-        sc.fromValue = @(1.0);
-        sc.toValue = @(1.58);
-        CABasicAnimation *op = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        op.fromValue = @(0.62);
-        op.toValue = @(0.0);
-        CAAnimationGroup *g = [CAAnimationGroup animation];
-        g.animations = @[sc, op];
-        g.duration = 2.4;
-        g.repeatCount = HUGE_VALF;
-        g.beginTime = CACurrentMediaTime() - offset;
-        g.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-        g.removedOnCompletion = NO;
-        [ly addAnimation:g forKey:@"sdvRadar"];
-    };
-    addRing(_r1, 0.0);
-    addRing(_r2, 1.2);
-}
-@end
-
-__attribute__((unused)) static void sdvApplyFloatingMotion(UIView *v, CGFloat amplitude, CFTimeInterval duration, CFTimeInterval phase) {
-    if (!v || UIAccessibilityIsReduceMotionEnabled() || NSProcessInfo.processInfo.lowPowerModeEnabled) return;
-    [v.layer removeAnimationForKey:@"sdvFloatY"];
-    CABasicAnimation *ty = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
-    ty.fromValue = @(-amplitude);
-    ty.toValue = @(amplitude);
-    ty.duration = MAX(1.4, duration);
-    ty.autoreverses = YES;
-    ty.repeatCount = HUGE_VALF;
-    ty.beginTime = CACurrentMediaTime() - phase;
-    ty.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    ty.removedOnCompletion = NO;
-    [v.layer addAnimation:ty forKey:@"sdvFloatY"];
-}
-
 static UIView *mkLivePulseDot(UIColor *color, CGFloat size, BOOL animate) {
+    (void)animate;
     UIView *dot = [UIView new];
     dot.backgroundColor = color ?: kTintGreen;
     dot.layer.cornerRadius = size * 0.5;
     dot.translatesAutoresizingMaskIntoConstraints = NO;
     [dot.widthAnchor constraintEqualToConstant:size].active = YES;
     [dot.heightAnchor constraintEqualToConstant:size].active = YES;
-    if (animate && !UIAccessibilityIsReduceMotionEnabled() && !NSProcessInfo.processInfo.lowPowerModeEnabled) {
-        CAKeyframeAnimation *op = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-        op.values = @[@(1.0), @(0.32), @(1.0)];
-        op.duration = 1.6;
-        op.repeatCount = HUGE_VALF;
-        op.removedOnCompletion = NO;
-        [dot.layer addAnimation:op forKey:@"sdvPulseDot"];
-    }
     return dot;
-}
-
-static void sdvAnimateStaggeredCards(UIStackView *pane) {
-    if (!pane || UIAccessibilityIsReduceMotionEnabled()) return;
-    NSArray<UIView *> *subs = pane.arrangedSubviews;
-    NSUInteger limit = MIN(subs.count, (NSUInteger)8);
-    for (NSUInteger i = 0; i < limit; i++) {
-        UIView *v = subs[i];
-        v.alpha = 0.0;
-        v.transform = CGAffineTransformMakeTranslation(0, 8.0);
-        [UIView animateWithDuration:0.22
-                              delay:(NSTimeInterval)i * 0.022
-             usingSpringWithDamping:0.88
-              initialSpringVelocity:0.35
-                            options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
-                         animations:^{
-                             v.alpha = 1.0;
-                             v.transform = CGAffineTransformIdentity;
-                         }
-                         completion:nil];
-    }
 }

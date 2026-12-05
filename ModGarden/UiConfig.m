@@ -283,7 +283,6 @@ static long long sdvNextRev(void) {
 @property(nonatomic, assign) BOOL showToolHitLocation; // Default YES
 @property(nonatomic, assign) NSInteger batterySaverFpsMode; // 0=60 FPS, 1=30 FPS, 2=45 FPS
 @property(nonatomic, assign) BOOL menuFps30; // Default NO (60 FPS smooth in-game menus), YES = 30 FPS battery saver
-@property(nonatomic, assign) BOOL auroraBackdrop; // Default YES (living Aurora backdrop in Mod Garden)
 @property(nonatomic, assign) float pixelOpacity; // 0.25..1.00
 @property(nonatomic, assign) BOOL leftHandedMobile;
 @property(nonatomic, assign) float joyDeadzone; // 0.05..0.25
@@ -384,7 +383,6 @@ static long long sdvNextRev(void) {
     c.showToolHitLocation = YES;
     c.batterySaverFpsMode = 0;
     c.menuFps30 = NO;
-    c.auroraBackdrop = YES;
     c.pixelOpacity = 1.00f;
     c.leftHandedMobile = NO;
     c.joyDeadzone = 0.11f;
@@ -487,8 +485,6 @@ static long long sdvNextRev(void) {
             else c.batterySaverFpsMode = 0;
         } else if ([k isEqualToString:@"menufps30"]) {
             c.menuFps30 = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
-        } else if ([k isEqualToString:@"aurora"]) {
-            c.auroraBackdrop = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
         } else if ([k isEqualToString:@"pixelopacity"]) {
             c.pixelOpacity = sdvClampf(v.floatValue, 0.25f, 1.00f);
         } else if ([k isEqualToString:@"lefthanded"]) {
@@ -538,7 +534,6 @@ static long long sdvNextRev(void) {
             }
         }
     }
-    sdvSetAuroraBackdropEnabled(c.auroraBackdrop);
     return c;
 }
 
@@ -619,14 +614,14 @@ static long long sdvNextRev(void) {
     }
 
     NSMutableString *s = [NSMutableString stringWithFormat:
-        @"mode=%ld\nautotool=%d\nautoattack=%d\npinchzoom=%d\ntouchhint2=%d\ntoputility=%d\nswapbuttons=%d\nmobileshopdrag=%d\nautokeyboard=%d\nsafecrafting=%d\nautosavemin=%ld\nreduceweather=%d\nuiscale=%.2f\nbuttonscale=%.2f\nemotebtn=%d\nautorepeat=%d\nrestoretool=%d\nspecbtn=%d\nautocombatmode=%d\nautohidegp=%d\nautopause=%d\nfishhaptic=%d\nsafepadding=%ld\nsafedialogue=%d\nverticaltb=%d\ntbsize=%.2f\ntbopacity=%.2f\ntbcols=%ld\ntbrows=%ld\ntbside=%ld\ntby=%.3f\ntoolhitbox=%d\nsaver30fps=%d\nmenufps30=%d\naurora=%d\npixelopacity=%.2f\nlefthanded=%d\njoydeadzone=%.2f\nrespectmute=%d\npuregamepad=%d\n",
+        @"mode=%ld\nautotool=%d\nautoattack=%d\npinchzoom=%d\ntouchhint2=%d\ntoputility=%d\nswapbuttons=%d\nmobileshopdrag=%d\nautokeyboard=%d\nsafecrafting=%d\nautosavemin=%ld\nreduceweather=%d\nuiscale=%.2f\nbuttonscale=%.2f\nemotebtn=%d\nautorepeat=%d\nrestoretool=%d\nspecbtn=%d\nautocombatmode=%d\nautohidegp=%d\nautopause=%d\nfishhaptic=%d\nsafepadding=%ld\nsafedialogue=%d\nverticaltb=%d\ntbsize=%.2f\ntbopacity=%.2f\ntbcols=%ld\ntbrows=%ld\ntbside=%ld\ntby=%.3f\ntoolhitbox=%d\nsaver30fps=%d\nmenufps30=%d\npixelopacity=%.2f\nlefthanded=%d\njoydeadzone=%.2f\nrespectmute=%d\npuregamepad=%d\n",
         (long)MAX(1, MIN(4, self.mode)), self.autoTool ? 1 : 0, self.autoAttack ? 1 : 0,
         self.pinchZoom ? 1 : 0, self.showTouchHint ? 1 : 0,
         self.showTopUtility ? 1 : 0, self.swapRightButtons ? 1 : 0,
         self.mobileShopAndDrag ? 1 : 0, self.autoKeyboard ? 1 : 0,
         self.safeCrafting ? 1 : 0, (long)self.autoSaveMinutes,
         self.reduceWeather ? 1 : 0,
-        (self.uiScaleOverride >= 0.70f) ? sdvClampf(self.uiScaleOverride, 0.75f, 1.50f) : 0.0f,
+        (self.uiScaleOverride >= 0.70f) ? sdvClampf(self.uiScaleOverride, 0.75f, 2.00f) : 0.0f,
         sdvClampf(self.buttonScale, 0.75f, 1.45f),
         self.showEmoteButton ? 1 : 0, self.autoRepeat ? 1 : 0,
         self.restoreToolAfterAuto ? 1 : 0, self.showSpecButton ? 1 : 0,
@@ -643,11 +638,9 @@ static long long sdvNextRev(void) {
         self.showToolHitLocation ? 1 : 0,
         (int)MAX(0, MIN(2, self.batterySaverFpsMode)),
         self.menuFps30 ? 1 : 0,
-        self.auroraBackdrop ? 1 : 0,
         sdvClampf(self.pixelOpacity, 0.25f, 1.00f), self.leftHandedMobile ? 1 : 0,
         sdvClampf(self.joyDeadzone, 0.05f, 0.25f), self.respectMuteSwitch ? 1 : 0,
         self.pureGamepadMode ? 1 : 0];
-    sdvSetAuroraBackdropEnabled(self.auroraBackdrop);
     [s appendFormat:@"topbar_x=%.3f\ntopbar_y=%.3f\nhudstyle=%d\nhudcolor=%@\nhudopacity=%.2f\nhudscale=%.2f\nhudmask=%ld\npckeysync=%d\npckeystyle=%d\npckeycolor=%@\npckeyopacity=%.2f\npckeyscale=%.2f\n",
         sdvClampf(self.topBarX, 0.01f, 0.85f),
         sdvClampf(self.topBarY, 0.005f, 0.90f),

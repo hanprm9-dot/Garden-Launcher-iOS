@@ -223,9 +223,12 @@ namespace SDVMobileControls
         private int _ramAlertCounter;
         private int _pauseCounter;
         private int _safeAreaCounter;
+        private int _lastNativeSafeAreaSeq = -1;
 
         public float NativeSafeLeftFrac { get; private set; }
         public float NativeSafeRightFrac { get; private set; }
+        public float NativeSafeTopFrac { get; private set; }
+        public float NativeSafeBottomFrac { get; private set; }
         public int Revision { get; private set; } = 1;
 
         public MobileConfig()
@@ -400,6 +403,31 @@ namespace SDVMobileControls
 
         public void PollNativeSafeArea(bool force = false)
         {
+            // Fast-path: zero-I/O lock-free atomic read directly from Embedded.m SDVSafeAreaWatcherView (updates on exact rotation frame!)
+            if (ModEntry.TryGetNativeSafeAreaInsets(out int seq, out float nl, out float nr, out float nt, out float nb))
+            {
+                if (force || seq != _lastNativeSafeAreaSeq)
+                {
+                    _lastNativeSafeAreaSeq = seq;
+                    nl = Math.Clamp(nl, 0f, 0.14f);
+                    nr = Math.Clamp(nr, 0f, 0.14f);
+                    nt = Math.Clamp(nt, 0f, 0.14f);
+                    nb = Math.Clamp(nb, 0f, 0.14f);
+                    if (Math.Abs(nl - NativeSafeLeftFrac) > 0.0001f ||
+                        Math.Abs(nr - NativeSafeRightFrac) > 0.0001f ||
+                        Math.Abs(nt - NativeSafeTopFrac) > 0.0001f ||
+                        Math.Abs(nb - NativeSafeBottomFrac) > 0.0001f)
+                    {
+                        NativeSafeLeftFrac = nl;
+                        NativeSafeRightFrac = nr;
+                        NativeSafeTopFrac = nt;
+                        NativeSafeBottomFrac = nb;
+                        Revision++;
+                    }
+                }
+                return;
+            }
+
             if (!force && ++_safeAreaCounter < 45)
                 return;
             _safeAreaCounter = 0;
@@ -414,12 +442,12 @@ namespace SDVMobileControls
                 string[] parts = raw.Split(',');
                 if (parts.Length >= 2)
                 {
-                    float nl = ParseFloat(parts[0], 0f, 0f, 0.14f);
-                    float nr = ParseFloat(parts[1], 0f, 0f, 0.14f);
-                    if (Math.Abs(nl - NativeSafeLeftFrac) > 0.0001f || Math.Abs(nr - NativeSafeRightFrac) > 0.0001f)
+                    float fl = ParseFloat(parts[0], 0f, 0f, 0.14f);
+                    float fr = ParseFloat(parts[1], 0f, 0f, 0.14f);
+                    if (Math.Abs(fl - NativeSafeLeftFrac) > 0.0001f || Math.Abs(fr - NativeSafeRightFrac) > 0.0001f)
                     {
-                        NativeSafeLeftFrac = nl;
-                        NativeSafeRightFrac = nr;
+                        NativeSafeLeftFrac = fl;
+                        NativeSafeRightFrac = fr;
                         Revision++;
                     }
                 }

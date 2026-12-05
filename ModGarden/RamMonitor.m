@@ -6,7 +6,7 @@
 static NSString *const kSDVRamHudToggleNotification = @"SDVRamHudToggleNotification";
 static NSString *const kSDVRamHudResetPosNotification = @"SDVRamHudResetPosNotification";
 static NSString *const kSDVRamHighWarningNotification = @"SDVRamHighWarningNotification";
-static NSString *const kSDVRamHudEnabledKey = @"sdv_ram_hud_enabled_v1";
+static NSString *const kSDVRamHudEnabledKey = @"sdv_ram_hud_enabled_v2";
 static NSString *const kSDVRamHudDxKey = @"sdv_ram_hud_dx_v1";
 static NSString *const kSDVRamHudDyKey = @"sdv_ram_hud_dy_v1";
 static NSString *const kSDVRamAlertEnabledKey = @"sdv_ram_alert_enabled_v1";
@@ -127,7 +127,7 @@ static NSString *sdvThermalLabel(NSProcessInfoThermalState st) {
 
 -(BOOL)hudEnabled {
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-    if ([ud objectForKey:kSDVRamHudEnabledKey] == nil) return YES; // Default ON
+    if ([ud objectForKey:kSDVRamHudEnabledKey] == nil) return NO; // Optional: default OFF for clean vanilla screen
     return [ud boolForKey:kSDVRamHudEnabledKey];
 }
 

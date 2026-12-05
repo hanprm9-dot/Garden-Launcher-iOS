@@ -1622,6 +1622,10 @@ namespace SDVMobileControls
         public void OnUpdateTickedGlobal()
         {
             _cfg.PollReload();
+            if (RefreshViewport() && (_cfg.Revision != _layoutCfgRev || _vpW != _layoutVpW || _vpH != _layoutVpH))
+            {
+                ComputeLayout(force: true);
+            }
             ApplyLiveUiScaleAndWeather();
             try { _lanCoop.TickGlobal(); } catch { }
 
@@ -1735,11 +1739,23 @@ namespace SDVMobileControls
             {
                 int uiW = Game1.uiViewport.Width;
                 if (uiW <= 0) return;
+                var dt = Game1.dayTimeMoneyBox;
                 float padUi = rightPadVp * (uiW / (float)_vpW);
                 float targetX = Math.Max(0f, uiW - 300f - padUi);
-                if (rightPadVp != _lastAppliedSafeRightPad || Game1.dayTimeMoneyBox.position.X > targetX)
+                if (rightPadVp != _lastAppliedSafeRightPad || dt.position.X > targetX)
                 {
-                    Game1.dayTimeMoneyBox.position.X = targetX;
+                    int dx = (int)Math.Round(targetX - dt.position.X);
+                    dt.position.X = targetX;
+                    dt.xPositionOnScreen = (int)Math.Round(targetX);
+                    if (dx != 0)
+                    {
+                        if (dt.questButton != null)
+                            dt.questButton.bounds = new Rectangle(dt.questButton.bounds.X + dx, dt.questButton.bounds.Y, dt.questButton.bounds.Width, dt.questButton.bounds.Height);
+                        if (dt.zoomInButton != null)
+                            dt.zoomInButton.bounds = new Rectangle(dt.zoomInButton.bounds.X + dx, dt.zoomInButton.bounds.Y, dt.zoomInButton.bounds.Width, dt.zoomInButton.bounds.Height);
+                        if (dt.zoomOutButton != null)
+                            dt.zoomOutButton.bounds = new Rectangle(dt.zoomOutButton.bounds.X + dx, dt.zoomOutButton.bounds.Y, dt.zoomOutButton.bounds.Width, dt.zoomOutButton.bounds.Height);
+                    }
                     _lastAppliedSafeRightPad = rightPadVp;
                 }
             }
@@ -7561,8 +7577,8 @@ namespace SDVMobileControls
             if (_cfg.CustomKeys.Count > 0)
                 DrawCustomKeyButtons(sb);
 
-            // 4b. Compact ROW button beside Horizontal PC Toolbar (hidden when Vertical Toolbar is active)
-            if (!_cfg.VerticalToolbar && !_btnToolbarRowRect.IsEmpty && !_saveMenuOpen)
+            // 4b. Compact ROW button beside Horizontal PC Toolbar (only when custom Top Utility Bar is ON & Vertical Toolbar is OFF)
+            if (!_cfg.VerticalToolbar && _cfg.ShowTopUtility && !_btnToolbarRowRect.IsEmpty && !_saveMenuOpen)
             {
                 DrawMinimalPill(sb, _btnToolbarRowRect, "ROW", false);
             }
@@ -8177,9 +8193,9 @@ namespace SDVMobileControls
                 }
             }
 
-            // Compact ROW quick-switch pill right beside Toolbar (only when player has > 12 inventory slots & Horizontal PC Toolbar!)
+            // Compact ROW quick-switch pill right beside Toolbar (only when custom Top Utility Bar is ON, Vertical Toolbar is OFF, and MaxItems > 12)
             _btnToolbarRowRect = Rectangle.Empty;
-            if (!_cfg.VerticalToolbar && Game1.player != null && Game1.player.MaxItems > 12 && TryGetToolbarViewportBounds(out Rectangle tbR))
+            if (!_cfg.VerticalToolbar && _cfg.ShowTopUtility && Game1.player != null && Game1.player.MaxItems > 12 && TryGetToolbarViewportBounds(out Rectangle tbR))
             {
                 int rowW = Math.Max(42, (int)(tbR.Height * 0.92f));
                 int rowH = Math.Max(30, (int)(tbR.Height * 0.78f));

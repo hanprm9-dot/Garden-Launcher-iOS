@@ -204,7 +204,7 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
         mc_dst.mkdir(parents=True, exist_ok=True)
         (mc_dst / "manifest.json").write_bytes(mc_man.read_bytes())
         (mc_dst / "SDVMobileControls.dll").write_bytes(mc_dll.read_bytes())
-        for boot_asset in ("boot_bg.jpg", "boot_title_main.png", "boot_title_sub.png", "donate_haley.png", "donate_abigail.png"):
+        for boot_asset in ("boot_bg.jpg", "boot_title_main.png", "boot_title_sub.png"):
             ba_path = mod_root / boot_asset
             if not ba_path.is_file():
                 raise FileNotFoundError(f"Missing required framework asset: {ba_path}")
@@ -243,8 +243,6 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
             UIFileSharingEnabled=True,
             LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
-            NSPhotoLibraryUsageDescription="Garden Launcher uses Photos access only when you attach screenshots or clips to a Bug Report.",
-            NSPhotoLibraryAddUsageDescription="Garden Launcher uses Photos access only when you choose to save the VietQR donation image to your Photo Library.",
             LSEnvironment=ls_env,
             NSLocalNetworkUsageDescription="Garden Launcher uses Local Network access to host and join Stardew Valley Co-op sessions over LAN or direct IP.",
             NSBonjourServices=["_stardew._udp", "_lidgren._udp"],
