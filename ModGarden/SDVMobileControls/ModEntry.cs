@@ -77,6 +77,7 @@ namespace SDVMobileControls
         private static GardenGetIntDelegate _fnGardenResumeSeq;
         private static GardenVoidDelegate _fnReportRenderedFrame;
         private static GardenGetSafeAreaDelegate _fnGetSafeAreaInsets;
+        private static GardenSetIntDelegate _fnTriggerHaptic;
         private static IntPtr _registeredDisplayLinkPtr;
         private static int _displayLinkCheckTicks;
         private static int _lastSentMpFlag = -1;
@@ -163,6 +164,9 @@ namespace SDVMobileControls
                 IntPtr pSa = BootDarwinDlsym(rtldDefault, "sdv_get_safe_area_insets");
                 if (pSa != IntPtr.Zero)
                     _fnGetSafeAreaInsets = Marshal.GetDelegateForFunctionPointer<GardenGetSafeAreaDelegate>(pSa);
+                IntPtr pHap = BootDarwinDlsym(rtldDefault, "sdv_trigger_haptic");
+                if (pHap != IntPtr.Zero)
+                    _fnTriggerHaptic = Marshal.GetDelegateForFunctionPointer<GardenSetIntDelegate>(pHap);
             }
             catch { }
         }
@@ -171,6 +175,12 @@ namespace SDVMobileControls
         {
             if (!_gardenNativeResolved) EnsureGardenNativeBridgeResolved();
             try { _fnReportRenderedFrame?.Invoke(); } catch { }
+        }
+
+        internal static void TriggerNativeHaptic(int style = 0)
+        {
+            if (!_gardenNativeResolved) EnsureGardenNativeBridgeResolved();
+            try { _fnTriggerHaptic?.Invoke(style); } catch { }
         }
 
         internal static bool TryGetNativeSafeAreaInsets(out int seq, out float leftFrac, out float rightFrac, out float topFrac, out float bottomFrac)

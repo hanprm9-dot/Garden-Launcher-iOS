@@ -8,11 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [2.0.6.1] — 2026-12-09
 
-- **Tap-to-Move Hoe Fix**: Holding a **Hoe** and tapping diggable dirt now walks up and hoes just like Stardew Mobile (also allows explicit Watering Can on empty dry tilled dirt & explicit Pickaxe on empty tilled dirt, while never auto-switching to Hoe).
-- **Diagonal Planting & Watering Accuracy**: Fixed wrong-tile targeting when standing in front of one tile (`[1]`) and tapping an adjacent diagonal tile (`[0]` or `[2]`) — maintains targeted tool swing coordinates across frames and removes blind `ButtonA` fallbacks for seeds/fertilizers/placeables.
-- **Auto-Tool Default OFF & Auto-Repeat Removed**: Migrated `Auto-Tool` default to **OFF** and completely removed the legacy Auto-Repeat toggle & loop (Mobile press-and-hold stays native).
-- **Settings Menu Redesign**: Reorganized all 4 tabs (*Controls*, *Display & HUD*, *PC Keys*, *Engine*) with the most popular options at the top, removed the duplicate Telemetry HUD switch, and dynamically hid irrelevant conditional controls.
-- **Full Vietnamese Documentation**: Added complete Vietnamese mirrors for `INSTALL.vi.md` and all guides under `docs/vi/` with `English · Tiếng Việt` switchers.
+- **Magnetic Edit Layout & Button Shapes (`Rect` / `Square` / `Circle`)**: Complete Layout Editor overhaul with magnetic peer docking & alignment (hysteresis + glowing smart guides + gap badges + iOS Taptic Engine clicks), 2-finger pinch-to-resize, 25-step Undo, rapid multi-add PC Key Picker, selected-only outer corner resize handle, contextual micro-nudge/size/match-all/tidy-align Inspector bar, and per-key **Rectangle / 1:1 Square / 1:1 Circle** shapes with aspect-locked resizing.
+- **UI-Mod Compatible Editor & HUD Edge Docking**: Light scrim (`26%`), UI-Mod-skinned Stardew panels/buttons (`Game1.menuTexture` / `Game1.mouseCursors` / `Game1.textColor`), WYSIWYG PC key preview, and automatic magnetic edge-snapping against live `Game1.onScreenMenus` UI-Mod widgets.
+- **Character Creation / Dye Color Picker Fix**: Direct 60fps touch drag on Eye/Hair/Pants/Dye color sliders (bypassing `SnappyMenus` lock & 100ms throttle) with zero-dead-gap hit-testing and a floating UI-Mod-themed Color Swatch Loupe.
+- **Tap-to-Move Hoe, Diagonal Accuracy & Auto-Tool**: Holding a **Hoe** and tapping diggable dirt now hoes like Stardew Mobile; fixed adjacent diagonal planting/watering targeting; **Auto-Tool** auto-enables in **Tap-to-Move** (defaults OFF in Joystick modes); removed legacy Auto-Repeat.
+- **Settings Menu Redesign & Full Vietnamese Docs**: Reorganized all 4 Settings tabs with popular options first and added complete Vietnamese documentation (`README.vi.md`, `INSTALL.vi.md`, `docs/vi/*.md`).
 
 ---
 

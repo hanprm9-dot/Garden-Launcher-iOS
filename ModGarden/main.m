@@ -2284,8 +2284,8 @@ static NSString *sdvProbeLocalNetwork(void) {
             [editRow addArrangedSubview:mkLabel(SDVL(@"Touch Layout Editor", @"Chỉnh bố cục trực tiếp"), 13.5, UIFontWeightMedium, kInkPrimary)];
             [editRow addArrangedSubview:mkFeatureInfoButton(
                 SDVL(@"Touch Layout Editor", @"Chỉnh bố cục trực tiếp"),
-                SDVL(@"Drag any touch zone, top bar, or corner handle directly on top of the game screen to customize positions and sizes.",
-                     @"Kéo di chuyển vùng chạm, thanh menu trên và kéo góc (+) trực tiếp trên màn hình game để chỉnh vị trí & kích thước."),
+                SDVL(@"Drag any button with magnetic smart snapping, pinch with 2 fingers to resize, fine-nudge with arrows, match PC key sizes, or 1-tap auto-align rows.",
+                     @"Kéo nút có hiệu ứng nam châm tự hít hàng/cột, chụm 2 ngón đổi kích thước, dịch chuyển từng pixel, đồng bộ cỡ phím PC và xếp hàng tự động 1 chạm."),
                 @"slider.horizontal.below.rectangle", kTintBlue)];
             [editRow addArrangedSubview:[UIView new]];
             SDVAppleButton *editBtn = mkIOSButton(SDVL(@"Edit Layout", @"Edit Layout"), @"arrow.up.left.and.down.right.and.arrow.up.right.and.down.left", kTintBlue, UIColor.whiteColor, 12.5, UIEdgeInsetsMake(7, 11, 7, 11));
@@ -2299,7 +2299,7 @@ static NSString *sdvProbeLocalNetwork(void) {
         // 2. Smart Assist & Combat (Most popular gameplay helpers right below mode selector!)
         [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Smart Assist & Combat", @"Hỗ trợ & Chiến đấu"))];
         NSMutableArray<UIView *> *assistRows = [NSMutableArray array];
-        [assistRows addObject:[self mkSettingsSwitchRow:SDVL(@"Auto-Tool", @"Tự chọn công cụ (Auto-Tool)") icon:@"hammer.fill" color:kTintOrange on:_mobileCfg.autoTool tag:30 info:SDVL(@"Off by default. When ON, automatically switches to Axe, Pickaxe, Scythe, Watering Can, Pan, or Weapon when tapping targets or pressing USE (never auto-switches to Hoe on empty dirt).", @"Mặc định Tắt. Khi bật, tự động đổi sang Rìu, Cuốc chim, Liềm, Bình tưới, Vũ khí, Đãi vàng… khi chạm mục tiêu hoặc bấm USE (không tự cuốc đất trống).")]];
+        [assistRows addObject:[self mkSettingsSwitchRow:SDVL(@"Auto-Tool", @"Tự chọn công cụ (Auto-Tool)") icon:@"hammer.fill" color:kTintOrange on:_mobileCfg.autoTool tag:30 info:SDVL(@"Automatically turns ON in Tap-to-Move mode and defaults OFF in Joystick modes. When ON, switches to Axe, Pickaxe, Scythe, Watering Can, Pan, or Weapon when tapping targets or pressing USE (never auto-switches to Hoe on empty dirt).", @"Tự động Bật ở chế độ Chạm đi và mặc định Tắt ở chế độ Joystick. Khi bật, tự đổi sang Rìu, Cuốc chim, Liềm, Bình tưới, Vũ khí, Đãi vàng… khi chạm mục tiêu hoặc bấm USE (không tự cuốc đất trống).")]];
         if (_mobileCfg.autoTool) {
             [assistRows addObject:[self mkSettingsSwitchRow:SDVL(@"Restore Previous Tool", @"Trả lại vật cầm ban đầu") icon:@"arrow.uturn.backward.circle.fill" color:kTintIndigo on:_mobileCfg.restoreToolAfterAuto tag:42 info:SDVL(@"Switches back to whatever item you held before Auto-Tool triggered.", @"Tự đổi trả lại vật phẩm/vũ khí bạn đang cầm trước khi Auto-Tool kích hoạt.")]];
         }
@@ -3298,8 +3298,15 @@ static NSString *sdvProbeLocalNetwork(void) {
 
 -(void)mobileModeChanged:(UISegmentedControl *)seg {
     if (!_mobileCfg) _mobileCfg = [SDVMobileCtrlConfig loadFromDocuments:_root.path];
+    NSInteger prevMode = _mobileCfg.mode;
     NSInteger idx = seg.selectedSegmentIndex;
-    _mobileCfg.mode = MAX(1, MIN(4, idx + 1));
+    NSInteger newMode = MAX(1, MIN(4, idx + 1));
+    _mobileCfg.mode = newMode;
+    if (newMode == 3 && prevMode != 3) {
+        _mobileCfg.autoTool = YES;
+    } else if (prevMode == 3 && (newMode == 1 || newMode == 2)) {
+        _mobileCfg.autoTool = NO;
+    }
     [_mobileCfg saveToDocuments:_root.path];
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     [self renderAll:NO];

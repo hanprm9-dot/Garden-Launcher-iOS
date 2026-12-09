@@ -15,18 +15,18 @@
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "Tap-to-Move Hoe: holding a Hoe and tapping diggable dirt now hoes like Stardew Mobile (never auto-switches to Hoe).",
-    "Diagonal Planting & Watering: fixed wrong-tile watering/planting when tapping adjacent diagonal tiles while facing a nearby crop.",
-    "Controls & Menu Redesign: Auto-Tool defaults OFF, removed Auto-Repeat (use Mobile press-and-hold), and reorganized Settings menu with popular options first."
+    "Magnetic Edit Layout & Button Shapes: magnetic snap with glowing smart guides + Taptic feedback, 2-finger pinch resize, 25-step Undo, contextual micro-nudge inspector, Rect/Square/Circle 1:1 locked PC key shapes, and UI-Mod HUD edge docking.",
+    "New Game Color Picker Fix: 60fps touch drag on Eye/Hair/Pants/Dye color sliders (bypasses SnappyMenus & 100ms throttle) with a floating UI-Mod-themed color loupe.",
+    "Tap-to-Move & Controls: fixed Hoe dirt digging and diagonal planting/watering; Auto-Tool auto-enables in Tap-to-Move (default OFF in Joystick modes); removed Auto-Repeat; redesigned Settings menu."
   ],
   "summary_en": [
-    "Tap-to-Move Hoe: holding a Hoe and tapping diggable dirt now hoes like Stardew Mobile (never auto-switches to Hoe).",
-    "Diagonal Planting & Watering: fixed wrong-tile watering/planting when tapping adjacent diagonal tiles while facing a nearby crop.",
-    "Controls & Menu Redesign: Auto-Tool defaults OFF, removed Auto-Repeat (use Mobile press-and-hold), and reorganized Settings menu with popular options first."
+    "Magnetic Edit Layout & Button Shapes: magnetic snap with glowing smart guides + Taptic feedback, 2-finger pinch resize, 25-step Undo, contextual micro-nudge inspector, Rect/Square/Circle 1:1 locked PC key shapes, and UI-Mod HUD edge docking.",
+    "New Game Color Picker Fix: 60fps touch drag on Eye/Hair/Pants/Dye color sliders (bypasses SnappyMenus & 100ms throttle) with a floating UI-Mod-themed color loupe.",
+    "Tap-to-Move & Controls: fixed Hoe dirt digging and diagonal planting/watering; Auto-Tool auto-enables in Tap-to-Move (default OFF in Joystick modes); removed Auto-Repeat; redesigned Settings menu."
   ],
   "summary_vi": [
-    "Cuốc đất Chạm đi: cầm Cuốc chạm ô đất nay đi tới và cuốc đúng kiểu Mobile (không tự đổi sang Cuốc khi cầm đồ khác).",
-    "Trồng & Tưới chính xác: sửa lỗi đứng trước ô [1] bấm sang ô chéo [0]/[2] bị trồng hoặc tưới nhầm ô.",
-    "Bố cục Menu mới & Auto-Tool: Auto-Tool mặc định TẮT, xóa tùy chọn tự đào đá liên tục, sắp xếp lại menu ưu tiên mục hay dùng lên đầu."
+    "Chỉnh Layout Nam Châm & Hình Dạng Nút: hút nam châm có đường căn sáng + rung Taptic, chụm 2 ngón đổi cỡ, Hoàn tác 25 bước, thanh tinh chỉnh từng px, chọn hình Chữ nhật / Vuông / Tròn khóa tỉ lệ 1:1 và tương thích hút viền UI Mod.",
+    "Sửa chọn màu tạo nhân vật: kéo mượt 60fps thanh màu Mắt/Tóc/Quần/Nhuộm (vượt khóa SnappyMenus) kèm kính lúp xem trước màu theo theme UI Mod.",
+    "Chạm đi & Menu mới: sửa cuốc đất và trồng/tưới chéo chuẩn ô; Auto-Tool tự bật khi chọn Chạm đi (mặc định tắt ở Joystick); xóa Auto-Repeat; bố cục lại menu cài đặt."
   ]
 }

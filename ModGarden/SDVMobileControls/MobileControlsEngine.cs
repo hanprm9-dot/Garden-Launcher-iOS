@@ -370,6 +370,8 @@ namespace SDVMobileControls
         private bool _wasFishNibbling;
         private int _safeLeftPx;
         private int _safeRightPx;
+        private int _safeTopPx;
+        private int _safeBottomPx;
         private int _saverFrameCounter;
         private bool _wasNativeGardenOpen;
         private int _lastNativeGardenResumeSeq;
@@ -380,8 +382,43 @@ namespace SDVMobileControls
         private int _lastAutoSaveTimeOfDay = -1;
         private string _lastAutoSaveLoc;
 
-        // ---- Dedicated Mobile Edit Layout Mode + In-Game PC Key Picker ----
-        private enum EditTarget { None = 0, Joy = 1, Tool = 2, Act = 3, TopBar = 4, CustomKey = 5, Toolbar = 6, EditMenuBar = 7 }
+        // ---- Dedicated Mobile Edit Layout Mode (Magnetic Snap + Shape Lock + Undo + Contextual Inspector) ----
+        internal enum EditTarget { None = 0, Joy = 1, Tool = 2, Act = 3, TopBar = 4, CustomKey = 5, Toolbar = 6, EditMenuBar = 7 }
+        internal enum SnapGuideKind { PeerAlign = 0, PeerDock = 1, ScreenCenter = 2, SafeMargin = 3, UiModEdge = 4 }
+        internal readonly struct SnapGuide
+        {
+            public readonly bool Vertical;
+            public readonly float Pos;
+            public readonly float SpanStart;
+            public readonly float SpanEnd;
+            public readonly SnapGuideKind Kind;
+            public SnapGuide(bool vertical, float pos, float spanStart, float spanEnd, SnapGuideKind kind)
+            {
+                Vertical = vertical; Pos = pos; SpanStart = spanStart; SpanEnd = spanEnd; Kind = kind;
+            }
+        }
+        internal readonly struct SnapGapBadge
+        {
+            public readonly Rectangle GapRect;
+            public readonly bool Horizontal;
+            public readonly string Text;
+            public SnapGapBadge(Rectangle gapRect, bool horizontal, string text)
+            {
+                GapRect = gapRect; Horizontal = horizontal; Text = text;
+            }
+        }
+        internal readonly struct PeerSnapRect
+        {
+            public readonly Rectangle Rect;
+            public readonly EditTarget Target;
+            public readonly int CustomId;
+            public readonly bool IsUiMod;
+            public PeerSnapRect(Rectangle rect, EditTarget target, int customId, bool isUiMod = false)
+            {
+                Rect = rect; Target = target; CustomId = customId; IsUiMod = isUiMod;
+            }
+        }
+
         private bool _editMode;
         private EditTarget _editSelected = EditTarget.None;
         private int _editSelectedCustomId = -1;
@@ -390,6 +427,47 @@ namespace SDVMobileControls
         private bool _editResizing;
         private int _editTouchId = -1;
         private Vector2 _editDragLastVp;
+        private Vector2 _editDragPressStartVp;
+        private bool _editDragStarted;
+        private bool _editDragSnapshotPushed;
+        private Vector2 _editRawPosVp;
+        private Vector2 _editRawSizeVp;
+        private Vector2 _editResizeAnchorVp;
+
+        // Magnetic snap hysteresis + visual smart guides
+        private readonly List<SnapGuide> _activeSnapGuides = new List<SnapGuide>(8);
+        private readonly List<SnapGapBadge> _activeSnapGaps = new List<SnapGapBadge>(4);
+        private readonly HashSet<int> _snappedPeerCustomIds = new HashSet<int>();
+        private EditTarget _snappedPeerTarget = EditTarget.None;
+        private readonly List<Rectangle> _editUiModRects = new List<Rectangle>(8);
+        private bool _snapLockXValid;
+        private float _snapLockXVal;
+        private int _snapLockXKey;
+        private bool _snapLockYValid;
+        private float _snapLockYVal;
+        private int _snapLockYKey;
+        private int _snapLastResizeKey;
+        private string _editLiveBadgeText;
+        private Rectangle _editLiveBadgeAnchor;
+
+        // Two-finger pinch-to-resize inside Edit Layout
+        private bool _editPinchActive;
+        private int _editPinchIdA = -1;
+        private int _editPinchIdB = -1;
+        private float _editPinchStartDist;
+        private float _editPinchBaseW;
+        private float _editPinchBaseH;
+        private float _editPinchBaseScale;
+        private Vector2 _editPinchCenterVp;
+
+        // Hold-to-repeat micro-nudge arrows inside Contextual Inspector
+        private int _editNudgeTouchId = -1;
+        private int _editNudgeDx;
+        private int _editNudgeDy;
+        private int _editNudgeHoldFrames;
+
+        // 25-step Undo history inside Edit Layout
+        private readonly List<MobileConfig.LayoutSnapshot> _editUndoStack = new List<MobileConfig.LayoutSnapshot>(28);
 
         // Movable / Top<->Bottom flippable Edit Layout action bar so it never blocks top buttons!
         private float _editBarNormX = 0.50f;
@@ -400,15 +478,47 @@ namespace SDVMobileControls
         private Rectangle _editToolbarRect;
         private Rectangle _editBarMoveBtnRect;
         private Rectangle _editAddKeyBtnRect;
-        private Rectangle _editDelKeyBtnRect;
+        private Rectangle _editMagnetBtnRect;
+        private Rectangle _editUndoBtnRect;
         private Rectangle _editResetBtnRect;
         private Rectangle _editCancelBtnRect;
         private Rectangle _editSaveBtnRect;
 
-        // Built-in PC Key Picker Modal inside Edit Layout
+        // Contextual Selected-Element Inspector Bar (UI-Mod native Stardew theme)
+        private Rectangle _editInspectorRect;
+        private Rectangle _inspLabelRect;
+        private Rectangle _inspLeftRect;
+        private Rectangle _inspUpRect;
+        private Rectangle _inspDownRect;
+        private Rectangle _inspRightRect;
+        private Rectangle _inspMinusRect;
+        private Rectangle _inspPlusRect;
+        private Rectangle _inspShapeRect;
+        private Rectangle _inspMatchRect;
+        private Rectangle _inspTidyRect;
+        private Rectangle _inspFlipSideRect;
+        private Rectangle _inspDelRect;
+
+        // Built-in PC Key Picker Modal inside Edit Layout (rapid multi-add)
         private bool _keyPickerOpen;
         private Rectangle _pickerPanelRect;
         private Rectangle _pickerCloseRect;
+        private Rectangle _pickerDoneRect;
+        private string _pickerStatusText;
+
+        // ---- 60 FPS Touch Color Picker Assist for CharacterCustomization (New Game / Dye / Shrine) ----
+        private CharacterCustomization _ccColorMenu;
+        private ColorPicker _ccColorPicker;
+        private SliderBar _ccColorBar;
+        private int _ccColorKind;      // 0=Eye, 1=Hair/Shirt, 2=Pants/Dye
+        private int _ccColorBarKind;   // 0=Hue, 1=Sat, 2=Val
+        private Vector2 _ccColorTouchVp;
+        private Color _ccColorLiveColor;
+        private int _ccColorLiveValue;
+        private static readonly FieldInfo CcDisplayFarmerField = typeof(CharacterCustomization).GetField("_displayFarmer", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        private static readonly FieldInfo CcLastHeldColorPickerField = typeof(CharacterCustomization).GetField("lastHeldColorPicker", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        private static readonly FieldInfo ColorPickerBoundsField = typeof(ColorPicker).GetField("bounds", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        private static readonly MethodInfo CcDyeItemMethod = typeof(CharacterCustomization).GetMethod("DyeItem", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
         private readonly struct KeyChoice
         {
@@ -794,20 +904,75 @@ namespace SDVMobileControls
                    !IsLegacyFullScreenModalOpen(pad);
         }
 
+        private void ClearEditDragAndSnapState()
+        {
+            _editTouchId = -1;
+            _editDragTarget = EditTarget.None;
+            _editDragCustomId = -1;
+            _editResizing = false;
+            _editDragStarted = false;
+            _editDragSnapshotPushed = false;
+            _editBarDragged = false;
+            _activeSnapGuides.Clear();
+            _activeSnapGaps.Clear();
+            _snappedPeerCustomIds.Clear();
+            _snappedPeerTarget = EditTarget.None;
+            _snapLockXValid = false;
+            _snapLockYValid = false;
+            _snapLockXKey = 0;
+            _snapLockYKey = 0;
+            _snapLastResizeKey = 0;
+            _editLiveBadgeText = null;
+            _editPinchActive = false;
+            _editPinchIdA = -1;
+            _editPinchIdB = -1;
+            _editNudgeTouchId = -1;
+            _editNudgeDx = 0;
+            _editNudgeDy = 0;
+            _editNudgeHoldFrames = 0;
+        }
+
+        private void PushEditUndoSnapshot()
+        {
+            if (_editUndoStack.Count >= 25)
+                _editUndoStack.RemoveAt(0);
+            _editUndoStack.Add(_cfg.CaptureLayoutSnapshot());
+        }
+
         private void EnterEditLayoutMode()
         {
             _gamepadHideHud = false;
             ResetGameplayState();
             _editMode = true;
             _keyPickerOpen = false;
-            _editSelected = EditTarget.Tool;
-            _editSelectedCustomId = -1;
-            _editDragTarget = EditTarget.None;
-            _editDragCustomId = -1;
-            _editResizing = false;
-            _editTouchId = -1;
+            _pickerStatusText = null;
+            _editUndoStack.Clear();
+            ClearEditDragAndSnapState();
+
+            if (_cfg.CustomKeys.Count > 0 && _cfg.Mode == MobileControlMode.TapToMove)
+            {
+                _editSelected = EditTarget.CustomKey;
+                _editSelectedCustomId = _cfg.CustomKeys[0].Id;
+            }
+            else if (_cfg.Mode != MobileControlMode.TapToMove)
+            {
+                _editSelected = EditTarget.Tool;
+                _editSelectedCustomId = -1;
+            }
+            else if (_cfg.ShowTopUtility)
+            {
+                _editSelected = EditTarget.TopBar;
+                _editSelectedCustomId = -1;
+            }
+            else
+            {
+                _editSelected = EditTarget.None;
+                _editSelectedCustomId = -1;
+            }
+
             ModEntry.ExternalInput?.SetManagedSuppressed(true);
             ModEntry.ExternalInput?.FlushFarmerMovementAndState(restoreAutoRun: false);
+            ComputeLayout(force: true);
         }
 
         private void ExitEditLayoutMode()
@@ -815,10 +980,9 @@ namespace SDVMobileControls
             bool wasEdit = _editMode;
             _editMode = false;
             _keyPickerOpen = false;
-            _editDragTarget = EditTarget.None;
-            _editDragCustomId = -1;
-            _editResizing = false;
-            _editTouchId = -1;
+            _pickerStatusText = null;
+            _editUndoStack.Clear();
+            ClearEditDragAndSnapState();
             ResetGameplayState();
             if (wasEdit)
             {
@@ -1484,6 +1648,9 @@ namespace SDVMobileControls
             _menuTapRightClicked = false;
             _menuDragClampX = -1;
             _modTouchState = ModTouchState.None;
+            _ccColorMenu = null;
+            _ccColorPicker = null;
+            _ccColorBar = null;
         }
 
         private void PollAutoKeyboard(object pad, PadBridge br, double nowSec, IClickableMenu topMenu = null)
@@ -1794,6 +1961,16 @@ namespace SDVMobileControls
             return (int)Math.Round(_cfg.NativeSafeRightFrac * _vpW);
         }
 
+        private int ComputeSafeTopPx()
+        {
+            return (int)Math.Round(_cfg.NativeSafeTopFrac * _vpH);
+        }
+
+        private int ComputeSafeBottomPx()
+        {
+            return (int)Math.Round(_cfg.NativeSafeBottomFrac * _vpH);
+        }
+
         private void CycleControlMode(double nowSec)
         {
             MobileControlMode cur = EffectiveMode;
@@ -1805,6 +1982,11 @@ namespace SDVMobileControls
                 _ => MobileControlMode.InvisibleJoystick2Btn
             };
             _cfg.Mode = next;
+            if (next == MobileControlMode.TapToMove)
+                _cfg.AutoTool = true;
+            else if (cur == MobileControlMode.TapToMove &&
+                     (next == MobileControlMode.InvisibleJoystick2Btn || next == MobileControlMode.VisibleJoystick2Btn))
+                _cfg.AutoTool = false;
             _inCombatAutoSwitched = false;
             _combatManualOverrideLoc = Game1.currentLocation?.NameOrUniqueName;
             _cfg.Save();
@@ -2950,9 +3132,7 @@ namespace SDVMobileControls
             {
                 try
                 {
-                    if ((cc.hairColorPicker != null && cc.hairColorPicker.containsPoint(uiPt.X, uiPt.Y)) ||
-                        (cc.eyeColorPicker != null && cc.eyeColorPicker.containsPoint(uiPt.X, uiPt.Y)) ||
-                        (cc.pantsColorPicker != null && cc.pantsColorPicker.containsPoint(uiPt.X, uiPt.Y)))
+                    if (FindClosestCharacterColorPicker(cc, uiPt, out _, out _, out _, out _))
                         return true;
                 }
                 catch { }
@@ -2994,6 +3174,219 @@ namespace SDVMobileControls
                 catch { }
             }
             return false;
+        }
+
+        internal static Rectangle GetColorPickerBounds(ColorPicker cp)
+        {
+            if (cp == null || ColorPickerBoundsField == null) return Rectangle.Empty;
+            try
+            {
+                object v = ColorPickerBoundsField.GetValue(cp);
+                if (v is Rectangle r) return r;
+            }
+            catch { }
+            return Rectangle.Empty;
+        }
+
+        internal static bool FindClosestCharacterColorPicker(
+            CharacterCustomization cc,
+            Point uiPt,
+            out ColorPicker picker,
+            out SliderBar bar,
+            out int pickerKind,
+            out int barKind)
+        {
+            picker = null;
+            bar = null;
+            pickerKind = -1;
+            barKind = -1;
+            if (cc == null) return false;
+
+            const int padX = 26;
+            const int padY = 8;
+            ColorPicker[] pickers = { cc.eyeColorPicker, cc.hairColorPicker, cc.pantsColorPicker };
+            int bestDistY = int.MaxValue;
+
+            for (int pi = 0; pi < pickers.Length; pi++)
+            {
+                var cp = pickers[pi];
+                Rectangle cpBounds = GetColorPickerBounds(cp);
+                if (cp == null || cpBounds.Width <= 4 || cpBounds.Height <= 4)
+                    continue;
+                Rectangle hit = new Rectangle(cpBounds.X - padX, cpBounds.Y - padY, cpBounds.Width + padX * 2, cpBounds.Height + padY * 2);
+                if (!hit.Contains(uiPt))
+                    continue;
+
+                int localY = uiPt.Y - cpBounds.Y;
+                SliderBar[] bars = { cp.hueBar, cp.saturationBar, cp.valueBar };
+                int bestBarIdx = -1;
+                int bestBarDy = int.MaxValue;
+                for (int bi = 0; bi < bars.Length; bi++)
+                {
+                    if (bars[bi] == null) continue;
+                    int dy = Math.Abs(localY - bars[bi].bounds.Center.Y);
+                    if (dy < bestBarDy)
+                    {
+                        bestBarDy = dy;
+                        bestBarIdx = bi;
+                    }
+                }
+                if (bestBarIdx >= 0 && bestBarDy < bestDistY)
+                {
+                    bestDistY = bestBarDy;
+                    picker = cp;
+                    bar = bars[bestBarIdx];
+                    pickerKind = pi;
+                    barKind = bestBarIdx;
+                }
+            }
+
+            return picker != null && bar != null;
+        }
+
+        private bool TryStartCharacterColorPickerDrag(CharacterCustomization cc, Point uiPt, Vector2 vp)
+        {
+            if (cc == null) return false;
+            if (!FindClosestCharacterColorPicker(cc, uiPt, out ColorPicker picker, out SliderBar bar, out int pKind, out int bKind))
+                return false;
+
+            _ccColorMenu = cc;
+            _ccColorPicker = picker;
+            _ccColorBar = bar;
+            _ccColorKind = pKind;
+            _ccColorBarKind = bKind;
+            _ccColorTouchVp = vp;
+            try { CcLastHeldColorPickerField?.SetValue(cc, picker); } catch { }
+            ApplyCharacterColorPickerValue(uiPt.X, playHaptic: true);
+            return true;
+        }
+
+        private void UpdateCharacterColorPickerDrag(Point uiPt, Vector2 vp)
+        {
+            if (_ccColorMenu == null || _ccColorPicker == null || _ccColorBar == null)
+                return;
+            _ccColorTouchVp = vp;
+            ApplyCharacterColorPickerValue(uiPt.X, playHaptic: false);
+        }
+
+        private void ApplyCharacterColorPickerValue(int uiX, bool playHaptic)
+        {
+            if (_ccColorMenu == null || _ccColorPicker == null || _ccColorBar == null)
+                return;
+
+            try
+            {
+                Rectangle cpBounds = GetColorPickerBounds(_ccColorPicker);
+                if (cpBounds.Width <= 4) return;
+                int prevVal = _ccColorBar.value;
+                int clampedX = Math.Clamp(uiX, cpBounds.X, cpBounds.Right - 1);
+                int localX = clampedX - cpBounds.X;
+                _ccColorPicker.recentSliderBar = _ccColorBar;
+                int newVal = _ccColorBar.click(localX, _ccColorBar.bounds.Center.Y);
+                Color col = _ccColorPicker.getSelectedColor();
+                _ccColorPicker.LastColor = col;
+                _ccColorPicker.Dirty = false;
+                _ccColorLiveColor = col;
+                _ccColorLiveValue = newVal;
+
+                Farmer who = Game1.player;
+                Farmer disp = CcDisplayFarmerField?.GetValue(_ccColorMenu) as Farmer;
+
+                if (_ccColorKind == 0)
+                {
+                    who?.changeEyeColor(col);
+                    disp?.changeEyeColor(col);
+                }
+                else if (_ccColorKind == 1)
+                {
+                    if (_ccColorMenu.source == CharacterCustomization.Source.DyePots || (int)_ccColorMenu.source == 6)
+                    {
+                        if (who != null && who.CanDyeShirt() && who.shirtItem.Value != null)
+                        {
+                            who.shirtItem.Value.clothesColor.Value = col;
+                            who.FarmerRenderer?.MarkSpriteDirty();
+                            disp?.FarmerRenderer?.MarkSpriteDirty();
+                        }
+                    }
+                    else
+                    {
+                        who?.changeHairColor(col);
+                        disp?.changeHairColor(col);
+                    }
+                }
+                else if (_ccColorKind == 2)
+                {
+                    int src = (int)_ccColorMenu.source;
+                    if (src == 5)
+                    {
+                        CcDyeItemMethod?.Invoke(_ccColorMenu, new object[] { col });
+                    }
+                    else if (src == 6)
+                    {
+                        if (who != null && who.CanDyePants() && who.pantsItem.Value != null)
+                        {
+                            who.pantsItem.Value.clothesColor.Value = col;
+                            who.FarmerRenderer?.MarkSpriteDirty();
+                            disp?.FarmerRenderer?.MarkSpriteDirty();
+                        }
+                    }
+                    else
+                    {
+                        who?.changePantsColor(col);
+                        disp?.changePantsColor(col);
+                    }
+                }
+
+                if (playHaptic || ((newVal == 0 || newVal == 99) && prevVal != newVal))
+                    ModEntry.TriggerNativeHaptic(0);
+            }
+            catch { }
+        }
+
+        private void DrawCharacterColorLoupe(SpriteBatch sb, PadBridge br)
+        {
+            if (_ccColorMenu == null || _ccColorPicker == null || _ccColorBar == null || _pixel == null)
+                return;
+
+            Rectangle cpBounds = GetColorPickerBounds(_ccColorPicker);
+            if (cpBounds.Width <= 4) return;
+
+            // Highlight active slider bar crisply in viewport space
+            Rectangle barUi = new Rectangle(
+                cpBounds.X + _ccColorBar.bounds.X,
+                cpBounds.Y + _ccColorBar.bounds.Y,
+                Math.Max(16, _ccColorBar.bounds.Width),
+                Math.Max(10, _ccColorBar.bounds.Height));
+            Vector2 bTl = UiToViewport(new Point(barUi.X, barUi.Y));
+            Vector2 bBr = UiToViewport(new Point(barUi.Right, barUi.Bottom));
+            Rectangle barVp = new Rectangle((int)bTl.X - 3, (int)bTl.Y - 3, Math.Max(16, (int)(bBr.X - bTl.X) + 6), Math.Max(12, (int)(bBr.Y - bTl.Y) + 6));
+            DrawRectOutline(sb, barVp, 2, new Color(255, 232, 118));
+
+            // Floating UI-Mod-themed Color Swatch Loupe cleanly above the user's thumb so finger never blocks color!
+            int loupeW = Math.Clamp((int)(_vpW * 0.19f), 160, 260);
+            int loupeH = Math.Clamp((int)(_vpH * 0.095f), 48, 72);
+            int lx = Math.Clamp((int)_ccColorTouchVp.X - loupeW / 2, Math.Max(10, _safeLeftPx + 8), Math.Max(10, _vpW - _safeRightPx - loupeW - 8));
+            int ly = (int)bTl.Y - loupeH - Math.Max(18, _vpH / 32);
+            if (ly < Math.Max(10, _safeTopPx + 8))
+                ly = (int)bBr.Y + Math.Max(18, _vpH / 32);
+            ly = Math.Clamp(ly, 8, Math.Max(8, _vpH - loupeH - 8));
+
+            Rectangle box = new Rectangle(lx, ly, loupeW, loupeH);
+            PixelUi.DrawNativeDialogBox(sb, _pixel, box, 0.98f, drawShadow: true);
+
+            int pad = Math.Max(10, loupeH / 6);
+            int swSz = Math.Max(22, loupeH - pad * 2);
+            Rectangle swR = new Rectangle(box.X + pad, box.Y + (box.Height - swSz) / 2, swSz, swSz);
+            sb.Draw(_pixel, new Rectangle(swR.X - 2, swR.Y - 2, swR.Width + 4, swR.Height + 4), Color.Black * 0.65f);
+            sb.Draw(_pixel, swR, _ccColorLiveColor);
+
+            string barName = _ccColorBarKind == 0
+                ? GardenLang.L("HUE", "MÀU")
+                : (_ccColorBarKind == 1 ? GardenLang.L("SAT", "ĐẬM") : GardenLang.L("BRI", "SÁNG"));
+            string txt = $"{barName}: {_ccColorLiveValue}%";
+            Rectangle txtR = new Rectangle(swR.Right + 8, box.Y, Math.Max(40, box.Right - swR.Right - pad - 6), box.Height);
+            float fScale = Math.Clamp(_vpH / 920f, 0.72f, 1.25f);
+            DrawCenteredGameText(sb, _pixel, br, txt, txtR, Game1.textColor, fScale, Math.Max(1, _vpH / 320));
         }
 
         public bool UpdateInMenu(object pad, GameTime gameTime)
@@ -3497,7 +3890,14 @@ namespace SDVMobileControls
                         ApplySkillsPageHoverAssist(topMenu, ui);
                     if (_menuTapImmediateDrag)
                     {
-                        try { topMenu.receiveLeftClick(dragUiX, ui.Y, true); } catch { }
+                        if (topMenu is CharacterCustomization ccStart && TryStartCharacterColorPickerDrag(ccStart, ui, vp))
+                        {
+                            // Direct 60fps touch drag on Hue/Sat/Val slider (immune to SnappyMenus & 100ms throttle!)
+                        }
+                        else
+                        {
+                            try { topMenu.receiveLeftClick(dragUiX, ui.Y, true); } catch { }
+                        }
                     }
                 }
                 else if (tl.State == TouchLocationState.Moved && tl.Id == _menuTapTouchId)
@@ -3507,9 +3907,17 @@ namespace SDVMobileControls
 
                     if (_menuTapImmediateDrag)
                     {
-                        int dragUiX = _menuDragClampX >= 0 ? _menuDragClampX : ui.X;
-                        SyncVanillaMouse(vp, true);
-                        try { topMenu.leftClickHeld(dragUiX, ui.Y); } catch { }
+                        if (_ccColorPicker != null && ReferenceEquals(_ccColorMenu, topMenu as CharacterCustomization))
+                        {
+                            SyncVanillaMouse(vp, true);
+                            UpdateCharacterColorPickerDrag(ui, vp);
+                        }
+                        else
+                        {
+                            int dragUiX = _menuDragClampX >= 0 ? _menuDragClampX : ui.X;
+                            SyncVanillaMouse(vp, true);
+                            try { topMenu.leftClickHeld(dragUiX, ui.Y); } catch { }
+                        }
                     }
                     else if (_menuTapCameraPan)
                     {
@@ -3584,8 +3992,16 @@ namespace SDVMobileControls
                     }
                     if (_menuTapImmediateDrag)
                     {
-                        int dragUiX = _menuDragClampX >= 0 ? _menuDragClampX : ui.X;
-                        try { topMenu.releaseLeftClick(dragUiX, ui.Y); } catch { }
+                        if (_ccColorPicker != null && ReferenceEquals(_ccColorMenu, topMenu as CharacterCustomization))
+                        {
+                            UpdateCharacterColorPickerDrag(ui, vp);
+                            try { _ccColorMenu.releaseLeftClick(ui.X, ui.Y); } catch { }
+                        }
+                        else
+                        {
+                            int dragUiX = _menuDragClampX >= 0 ? _menuDragClampX : ui.X;
+                            try { topMenu.releaseLeftClick(dragUiX, ui.Y); } catch { }
+                        }
                     }
                     else if (!_menuTapDragged)
                     {
@@ -4616,7 +5032,8 @@ namespace SDVMobileControls
             bool showDlgHint = _cfg.SafeDialogueAndTooltip && _dlgHoveredIdx >= 0 && ReferenceEquals(_dlgHoverMenu, topMenu as DialogueBox) && _dlgHoverMenu.responseCC != null && _dlgHoveredIdx < _dlgHoverMenu.responseCC.Count;
             bool showCarpHint = _hasCarpenterPreview && ReferenceEquals(_carpenterPreviewMenu, topMenu as CarpenterMenu);
             bool showLanCoop = topMenu is CoopMenu || topMenu is FarmhandMenu;
-            if (!showInvCtx && !showKeyOnly && !showEscOnly && !allowCustomKeys && !showInvShop && !showJunimoHint && !showDlgHint && !showCarpHint && !showLanCoop)
+            bool showCcLoupe = _ccColorPicker != null && ReferenceEquals(_ccColorMenu, topMenu as CharacterCustomization);
+            if (!showInvCtx && !showKeyOnly && !showEscOnly && !allowCustomKeys && !showInvShop && !showJunimoHint && !showDlgHint && !showCarpHint && !showLanCoop && !showCcLoupe)
                 return;
 
             EnsureTextures(sb.GraphicsDevice);
@@ -4693,6 +5110,9 @@ namespace SDVMobileControls
 
             if (showLanCoop)
                 _lanCoop.Draw(sb, _pixel, br, topMenu, _fnUiToVp, _vpW, _vpH, _safeLeftPx, _safeRightPx, Environment.TickCount64 / 1000.0);
+
+            if (showCcLoupe)
+                DrawCharacterColorLoupe(sb, br);
         }
 
         public void UpdateGameplay(object pad, GameTime gameTime)
@@ -6278,20 +6698,697 @@ namespace SDVMobileControls
         }
 
         // =========================================================================
-        // DEDICATED EDIT LAYOUT MODE + IN-GAME PC KEY PICKER
+        // DEDICATED EDIT LAYOUT MODE + MAGNETIC SNAP + SHAPE LOCK + PC KEY PICKER
         // =========================================================================
+        private CustomKeyButton FindCustomKeyById(int id)
+        {
+            if (id <= 0) return null;
+            for (int i = 0; i < _cfg.CustomKeys.Count; i++)
+                if (_cfg.CustomKeys[i].Id == id) return _cfg.CustomKeys[i];
+            return null;
+        }
+
+        private void RefreshEditUiModRects()
+        {
+            _editUiModRects.Clear();
+            try
+            {
+                if (Game1.onScreenMenus == null) return;
+                for (int i = 0; i < Game1.onScreenMenus.Count; i++)
+                {
+                    var m = Game1.onScreenMenus[i];
+                    if (m == null || m.width < 20 || m.height < 20) continue;
+                    // Skip hidden vanilla Toolbar when Vertical Mobile Toolbar is active
+                    if (m is Toolbar && _cfg.VerticalToolbar) continue;
+                    Vector2 tl = UiToViewport(new Point(m.xPositionOnScreen, m.yPositionOnScreen));
+                    Vector2 br = UiToViewport(new Point(m.xPositionOnScreen + m.width, m.yPositionOnScreen + m.height));
+                    int w = (int)Math.Round(br.X - tl.X);
+                    int h = (int)Math.Round(br.Y - tl.Y);
+                    if (w < 24 || h < 24 || w > (int)(_vpW * 0.72f) || h > (int)(_vpH * 0.72f))
+                        continue;
+                    int x = Math.Clamp((int)Math.Round(tl.X), 0, Math.Max(0, _vpW - w));
+                    int y = Math.Clamp((int)Math.Round(tl.Y), 0, Math.Max(0, _vpH - h));
+                    _editUiModRects.Add(new Rectangle(x, y, w, h));
+                }
+            }
+            catch { }
+        }
+
+        private List<PeerSnapRect> BuildMagneticPeerRects(EditTarget excludeTarget, int excludeCustomId)
+        {
+            var peers = new List<PeerSnapRect>(24);
+            for (int i = 0; i < _cfg.CustomKeys.Count; i++)
+            {
+                var cb = _cfg.CustomKeys[i];
+                if (excludeTarget == EditTarget.CustomKey && cb.Id == excludeCustomId) continue;
+                Rectangle r = GetCustomKeyRect(cb);
+                if (r.Width > 0 && r.Height > 0)
+                    peers.Add(new PeerSnapRect(r, EditTarget.CustomKey, cb.Id, isUiMod: false));
+            }
+            if (_cfg.Mode != MobileControlMode.TapToMove)
+            {
+                EditTarget[] std = { EditTarget.Joy, EditTarget.Tool, EditTarget.Act };
+                for (int i = 0; i < std.Length; i++)
+                {
+                    if (std[i] == excludeTarget) continue;
+                    Rectangle r = GetEditRect(std[i]);
+                    if (r.Width > 0 && r.Height > 0)
+                        peers.Add(new PeerSnapRect(r, std[i], -1, isUiMod: false));
+                }
+            }
+            if (_cfg.ShowTopUtility && excludeTarget != EditTarget.TopBar && !_topBarGroupRect.IsEmpty)
+                peers.Add(new PeerSnapRect(_topBarGroupRect, EditTarget.TopBar, -1, isUiMod: false));
+            if (_cfg.VerticalToolbar && excludeTarget != EditTarget.Toolbar && _verticalToolbar.Bounds.Width > 0)
+                peers.Add(new PeerSnapRect(_verticalToolbar.Bounds, EditTarget.Toolbar, -1, isUiMod: false));
+
+            RefreshEditUiModRects();
+            for (int i = 0; i < _editUiModRects.Count; i++)
+                peers.Add(new PeerSnapRect(_editUiModRects[i], EditTarget.None, -1, isUiMod: true));
+
+            return peers;
+        }
+
+        internal int GetMagneticDockGapPx()
+        {
+            return Math.Clamp((int)Math.Round(Math.Max(1, _vpH) * 0.013f), 8, 14);
+        }
+
+        internal Vector2 ApplyMagneticSnapToRect(
+            float rawX,
+            float rawY,
+            float w,
+            float h,
+            List<PeerSnapRect> peers,
+            out bool snappedAny)
+        {
+            _activeSnapGuides.Clear();
+            _activeSnapGaps.Clear();
+            _snappedPeerCustomIds.Clear();
+            _snappedPeerTarget = EditTarget.None;
+            snappedAny = false;
+
+            if (!_cfg.LayoutMagnet)
+            {
+                _snapLockXValid = false;
+                _snapLockYValid = false;
+                return new Vector2(rawX, rawY);
+            }
+
+            float pullPx = Math.Clamp(_vpH * 0.022f, 13f, 22f);
+            float breakPx = pullPx * 1.48f;
+            int dockGap = GetMagneticDockGapPx();
+
+            float bestX = rawX;
+            float bestDistX = float.MaxValue;
+            int bestPrioX = 99;
+            int bestKeyX = 0;
+            SnapGuide bestGuideX = default;
+            bool hasGuideX = false;
+            SnapGapBadge bestGapX = default;
+            bool hasGapX = false;
+            PeerSnapRect bestPeerX = default;
+            bool hasPeerX = false;
+
+            void TryCandX(float candX, int prio, int key, SnapGuide guide, bool hasGap, SnapGapBadge gap, bool hasPeer, PeerSnapRect peer)
+            {
+                float d = Math.Abs(rawX - candX);
+                float limit = (_snapLockXValid && _snapLockXKey == key) ? breakPx : pullPx;
+                if (prio == 3) limit = Math.Min(limit, 6.5f); // Soft grid only when very close
+                if (d > limit) return;
+                // Slightly favor continuing an active hysteresis lock unless a much closer higher-priority peer appears
+                float score = d + prio * 2.2f;
+                if (_snapLockXValid && _snapLockXKey == key) score -= 4.5f;
+                float bestScore = bestDistX + bestPrioX * 2.2f;
+                if (_snapLockXValid && _snapLockXKey == bestKeyX) bestScore -= 4.5f;
+                if (score < bestScore)
+                {
+                    bestX = candX;
+                    bestDistX = d;
+                    bestPrioX = prio;
+                    bestKeyX = key;
+                    bestGuideX = guide;
+                    hasGuideX = true;
+                    bestGapX = gap;
+                    hasGapX = hasGap;
+                    bestPeerX = peer;
+                    hasPeerX = hasPeer;
+                }
+            }
+
+            float bestY = rawY;
+            float bestDistY = float.MaxValue;
+            int bestPrioY = 99;
+            int bestKeyY = 0;
+            SnapGuide bestGuideY = default;
+            bool hasGuideY = false;
+            SnapGapBadge bestGapY = default;
+            bool hasGapY = false;
+            PeerSnapRect bestPeerY = default;
+            bool hasPeerY = false;
+
+            void TryCandY(float candY, int prio, int key, SnapGuide guide, bool hasGap, SnapGapBadge gap, bool hasPeer, PeerSnapRect peer)
+            {
+                float d = Math.Abs(rawY - candY);
+                float limit = (_snapLockYValid && _snapLockYKey == key) ? breakPx : pullPx;
+                if (prio == 3) limit = Math.Min(limit, 6.5f);
+                if (d > limit) return;
+                float score = d + prio * 2.2f;
+                if (_snapLockYValid && _snapLockYKey == key) score -= 4.5f;
+                float bestScore = bestDistY + bestPrioY * 2.2f;
+                if (_snapLockYValid && _snapLockYKey == bestKeyY) bestScore -= 4.5f;
+                if (score < bestScore)
+                {
+                    bestY = candY;
+                    bestDistY = d;
+                    bestPrioY = prio;
+                    bestKeyY = key;
+                    bestGuideY = guide;
+                    hasGuideY = true;
+                    bestGapY = gap;
+                    hasGapY = hasGap;
+                    bestPeerY = peer;
+                    hasPeerY = hasPeer;
+                }
+            }
+
+            // Priority 1: Peer buttons + UI-Mod HUD edges (dock + center + edges)
+            if (peers != null)
+            {
+                for (int i = 0; i < peers.Count; i++)
+                {
+                    var peer = peers[i];
+                    Rectangle pr = peer.Rect;
+                    int pTag = (i + 1) * 16;
+                    SnapGuideKind alignKind = peer.IsUiMod ? SnapGuideKind.UiModEdge : SnapGuideKind.PeerAlign;
+                    SnapGuideKind dockKind = peer.IsUiMod ? SnapGuideKind.UiModEdge : SnapGuideKind.PeerDock;
+                    int prio = peer.IsUiMod ? 1 : 0;
+
+                    float spanY0 = Math.Min(rawY, pr.Top);
+                    float spanY1 = Math.Max(rawY + h, pr.Bottom);
+                    float spanX0 = Math.Min(rawX, pr.Left);
+                    float spanX1 = Math.Max(rawX + w, pr.Right);
+
+                    // Horizontal magnetic docking (when vertically near peer)
+                    float dyOverlap = Math.Abs((rawY + h * 0.5f) - pr.Center.Y);
+                    if (dyOverlap <= Math.Max(h, pr.Height) * 2.4f)
+                    {
+                        int gapYMid = (int)((Math.Max(rawY, pr.Top) + Math.Min(rawY + h, pr.Bottom)) * 0.5f);
+                        if (gapYMid <= 0 || gapYMid >= _vpH) gapYMid = pr.Center.Y;
+
+                        float rightDockX = pr.Right + dockGap;
+                        TryCandX(rightDockX, prio, pTag + 1,
+                            new SnapGuide(true, rightDockX, spanY0, spanY1, dockKind),
+                            true, new SnapGapBadge(new Rectangle(pr.Right, gapYMid - 10, dockGap, 20), true, $"{dockGap}"),
+                            true, peer);
+
+                        float leftDockX = pr.Left - dockGap - w;
+                        TryCandX(leftDockX, prio, pTag + 2,
+                            new SnapGuide(true, pr.Left - dockGap, spanY0, spanY1, dockKind),
+                            true, new SnapGapBadge(new Rectangle(pr.Left - dockGap, gapYMid - 10, dockGap, 20), true, $"{dockGap}"),
+                            true, peer);
+                    }
+
+                    // Horizontal alignment (Center-X, Left, Right)
+                    TryCandX(pr.Center.X - w * 0.5f, prio, pTag + 3,
+                        new SnapGuide(true, pr.Center.X, spanY0, spanY1, alignKind), false, default, true, peer);
+                    TryCandX(pr.Left, prio, pTag + 4,
+                        new SnapGuide(true, pr.Left, spanY0, spanY1, alignKind), false, default, true, peer);
+                    TryCandX(pr.Right - w, prio, pTag + 5,
+                        new SnapGuide(true, pr.Right, spanY0, spanY1, alignKind), false, default, true, peer);
+
+                    // Vertical magnetic docking (when horizontally near peer)
+                    float dxOverlap = Math.Abs((rawX + w * 0.5f) - pr.Center.X);
+                    if (dxOverlap <= Math.Max(w, pr.Width) * 2.4f)
+                    {
+                        int gapXMid = (int)((Math.Max(rawX, pr.Left) + Math.Min(rawX + w, pr.Right)) * 0.5f);
+                        if (gapXMid <= 0 || gapXMid >= _vpW) gapXMid = pr.Center.X;
+
+                        float belowDockY = pr.Bottom + dockGap;
+                        TryCandY(belowDockY, prio, pTag + 6,
+                            new SnapGuide(false, belowDockY, spanX0, spanX1, dockKind),
+                            true, new SnapGapBadge(new Rectangle(gapXMid - 14, pr.Bottom, 28, dockGap), false, $"{dockGap}"),
+                            true, peer);
+
+                        float aboveDockY = pr.Top - dockGap - h;
+                        TryCandY(aboveDockY, prio, pTag + 7,
+                            new SnapGuide(false, pr.Top - dockGap, spanX0, spanX1, dockKind),
+                            true, new SnapGapBadge(new Rectangle(gapXMid - 14, pr.Top - dockGap, 28, dockGap), false, $"{dockGap}"),
+                            true, peer);
+                    }
+
+                    // Vertical alignment (Center-Y, Top, Bottom)
+                    TryCandY(pr.Center.Y - h * 0.5f, prio, pTag + 8,
+                        new SnapGuide(false, pr.Center.Y, spanX0, spanX1, alignKind), false, default, true, peer);
+                    TryCandY(pr.Top, prio, pTag + 9,
+                        new SnapGuide(false, pr.Top, spanX0, spanX1, alignKind), false, default, true, peer);
+                    TryCandY(pr.Bottom - h, prio, pTag + 10,
+                        new SnapGuide(false, pr.Bottom, spanX0, spanX1, alignKind), false, default, true, peer);
+                }
+            }
+
+            // Priority 2: Screen Center & Safe-Area Margins
+            float safeL = Math.Max(10, _safeLeftPx + 8);
+            float safeR = Math.Max(safeL + 40, _vpW - Math.Max(10, _safeRightPx + 8));
+            float safeT = Math.Max(8, _safeTopPx + 8);
+            float safeB = Math.Max(safeT + 40, _vpH - Math.Max(10, _safeBottomPx + 8));
+
+            TryCandX(_vpW * 0.5f - w * 0.5f, 1, 9001, new SnapGuide(true, _vpW * 0.5f, 0, _vpH, SnapGuideKind.ScreenCenter), false, default, false, default);
+            TryCandX(safeL, 2, 9002, new SnapGuide(true, safeL, safeT, safeB, SnapGuideKind.SafeMargin), false, default, false, default);
+            TryCandX(safeR - w, 2, 9003, new SnapGuide(true, safeR, safeT, safeB, SnapGuideKind.SafeMargin), false, default, false, default);
+
+            TryCandY(_vpH * 0.5f - h * 0.5f, 1, 9011, new SnapGuide(false, _vpH * 0.5f, 0, _vpW, SnapGuideKind.ScreenCenter), false, default, false, default);
+            TryCandY(safeT, 2, 9012, new SnapGuide(false, safeT, safeL, safeR, SnapGuideKind.SafeMargin), false, default, false, default);
+            TryCandY(safeB - h, 2, 9013, new SnapGuide(false, safeB, safeL, safeR, SnapGuideKind.SafeMargin), false, default, false, default);
+
+            // Priority 3: Gentle soft-grid fallback in open space (4.5px pull so free dragging stays silky smooth)
+            float gridStep = Math.Max(16f, (float)Math.Round(_vpH / 34f));
+            if (!hasGuideX)
+            {
+                float gx = (float)Math.Round(rawX / gridStep) * gridStep;
+                if (Math.Abs(rawX - gx) <= 4.5f)
+                {
+                    TryCandX(gx, 3, 9500 + (int)Math.Round(gx), default, false, default, false, default);
+                    hasGuideX = false; // Don't clutter screen with lines for soft grid
+                }
+            }
+            if (!hasGuideY)
+            {
+                float gy = (float)Math.Round(rawY / gridStep) * gridStep;
+                if (Math.Abs(rawY - gy) <= 4.5f)
+                {
+                    TryCandY(gy, 3, 9600 + (int)Math.Round(gy), default, false, default, false, default);
+                    hasGuideY = false;
+                }
+            }
+
+            // Hysteresis state + crisp native haptic click on new magnetic lock!
+            bool lockXChanged = false;
+            if (bestKeyX != 0 && bestPrioX <= 2)
+            {
+                if (!_snapLockXValid || _snapLockXKey != bestKeyX)
+                    lockXChanged = true;
+                _snapLockXValid = true;
+                _snapLockXKey = bestKeyX;
+                _snapLockXVal = bestX;
+                snappedAny = true;
+                if (hasGuideX) _activeSnapGuides.Add(bestGuideX);
+                if (hasGapX) _activeSnapGaps.Add(bestGapX);
+                if (hasPeerX)
+                {
+                    if (bestPeerX.CustomId > 0) _snappedPeerCustomIds.Add(bestPeerX.CustomId);
+                    else if (bestPeerX.Target != EditTarget.None) _snappedPeerTarget = bestPeerX.Target;
+                }
+            }
+            else
+            {
+                _snapLockXValid = false;
+                _snapLockXKey = 0;
+            }
+
+            bool lockYChanged = false;
+            if (bestKeyY != 0 && bestPrioY <= 2)
+            {
+                if (!_snapLockYValid || _snapLockYKey != bestKeyY)
+                    lockYChanged = true;
+                _snapLockYValid = true;
+                _snapLockYKey = bestKeyY;
+                _snapLockYVal = bestY;
+                snappedAny = true;
+                if (hasGuideY) _activeSnapGuides.Add(bestGuideY);
+                if (hasGapY) _activeSnapGaps.Add(bestGapY);
+                if (hasPeerY)
+                {
+                    if (bestPeerY.CustomId > 0) _snappedPeerCustomIds.Add(bestPeerY.CustomId);
+                    else if (bestPeerY.Target != EditTarget.None) _snappedPeerTarget = bestPeerY.Target;
+                }
+            }
+            else
+            {
+                _snapLockYValid = false;
+                _snapLockYKey = 0;
+            }
+
+            if (lockXChanged || lockYChanged)
+                ModEntry.TriggerNativeHaptic(0);
+
+            return new Vector2(bestX, bestY);
+        }
+
+        private void ApplyMagneticResizeSnap(CustomKeyButton activeKey, ref float visW, ref float visH, out string tag)
+        {
+            tag = null;
+            if (!_cfg.LayoutMagnet || activeKey == null)
+                return;
+
+            const float tol = 10f;
+            int snapKey = 0;
+
+            if (activeKey.Shape == 1 || activeKey.Shape == 2)
+            {
+                float side = (visW + visH) * 0.5f;
+                float bestSide = side;
+                float bestD = tol + 1f;
+                for (int i = 0; i < _cfg.CustomKeys.Count; i++)
+                {
+                    var o = _cfg.CustomKeys[i];
+                    if (o.Id == activeKey.Id) continue;
+                    Rectangle r = GetCustomKeyRect(o);
+                    float refSide = (o.Shape == 1 || o.Shape == 2) ? r.Height : Math.Min(r.Width, r.Height);
+                    float d = Math.Abs(side - refSide);
+                    if (d <= tol && d < bestD)
+                    {
+                        bestD = d;
+                        bestSide = refSide;
+                        snapKey = 1000 + o.Id;
+                        tag = "=" + o.Label;
+                        _snappedPeerCustomIds.Add(o.Id);
+                    }
+                }
+                visW = bestSide;
+                visH = bestSide;
+            }
+            else
+            {
+                float bestW = visW, bestDW = tol + 1f;
+                float bestH = visH, bestDH = tol + 1f;
+                for (int i = 0; i < _cfg.CustomKeys.Count; i++)
+                {
+                    var o = _cfg.CustomKeys[i];
+                    if (o.Id == activeKey.Id) continue;
+                    Rectangle r = GetCustomKeyRect(o);
+                    float dw = Math.Abs(visW - r.Width);
+                    if (dw <= tol && dw < bestDW) { bestDW = dw; bestW = r.Width; snapKey |= (1 << 1) | (o.Id << 4); _snappedPeerCustomIds.Add(o.Id); }
+                    float dh = Math.Abs(visH - r.Height);
+                    if (dh <= tol && dh < bestDH) { bestDH = dh; bestH = r.Height; snapKey |= (1 << 2) | (o.Id << 10); _snappedPeerCustomIds.Add(o.Id); }
+                }
+                visW = bestW;
+                visH = bestH;
+                if (Math.Abs(visW - visH) <= 8f)
+                {
+                    float sq = (visW + visH) * 0.5f;
+                    visW = sq;
+                    visH = sq;
+                    snapKey = 777;
+                    tag = "1:1";
+                }
+                else if (snapKey != 0)
+                {
+                    tag = GardenLang.L("MATCH", "KHOP");
+                }
+            }
+
+            if (snapKey != 0 && snapKey != _snapLastResizeKey)
+                ModEntry.TriggerNativeHaptic(0);
+            _snapLastResizeKey = snapKey;
+        }
+
+        private void SetCustomKeyFromVpRect(CustomKeyButton b, float visX, float visY, float visW, float visH)
+        {
+            if (b == null || _vpW <= 0 || _vpH <= 0) return;
+            float sc = Math.Max(0.65f, _cfg.EffectivePcKeyScale);
+            float maxVisW = _vpW * 0.35f;
+            float maxVisH = _vpH * 0.45f;
+
+            if (b.Shape == 1 || b.Shape == 2)
+            {
+                float maxSide = Math.Min(maxVisW, maxVisH);
+                float side = Math.Clamp((visW + visH) * 0.5f, 34f, maxSide);
+                visW = side;
+                visH = side;
+                visX = Math.Clamp(visX, 2f, Math.Max(2f, _vpW - side - 2f));
+                visY = Math.Clamp(visY, 2f, Math.Max(2f, _vpH - side - 2f));
+
+                float baseSide = Math.Clamp(side / sc, 36f, Math.Min(_vpW * 0.35f, _vpH * 0.45f));
+                float cx = visX + side * 0.5f;
+                float cy = visY + side * 0.5f;
+                b.H = Math.Clamp(baseSide / _vpH, 0.045f, 0.45f);
+                b.W = Math.Clamp(baseSide / _vpW, 0.025f, 0.35f);
+                b.X = Math.Clamp((cx - baseSide * 0.5f) / _vpW, 0.0f, Math.Max(0.001f, 1.0f - b.W));
+                b.Y = Math.Clamp((cy - baseSide * 0.5f) / _vpH, 0.0f, Math.Max(0.001f, 1.0f - b.H));
+                return;
+            }
+
+            visW = Math.Clamp(visW, 34f, maxVisW);
+            visH = Math.Clamp(visH, 34f, maxVisH);
+            visX = Math.Clamp(visX, 2f, Math.Max(2f, _vpW - visW - 2f));
+            visY = Math.Clamp(visY, 2f, Math.Max(2f, _vpH - visH - 2f));
+
+            float baseW = Math.Clamp(visW / sc, 36f, _vpW * 0.35f);
+            float baseH = Math.Clamp(visH / sc, 36f, _vpH * 0.45f);
+            float rcx = visX + visW * 0.5f;
+            float rcy = visY + visH * 0.5f;
+            b.W = Math.Clamp(baseW / _vpW, 0.035f, 0.35f);
+            b.H = Math.Clamp(baseH / _vpH, 0.050f, 0.45f);
+            b.X = Math.Clamp((rcx - baseW * 0.5f) / _vpW, 0.0f, Math.Max(0.001f, 1.0f - b.W));
+            b.Y = Math.Clamp((rcy - baseH * 0.5f) / _vpH, 0.0f, Math.Max(0.001f, 1.0f - b.H));
+        }
+
+        internal void CycleCustomKeyShape(int customId)
+        {
+            var b = FindCustomKeyById(customId);
+            if (b == null) return;
+            PushEditUndoSnapshot();
+            Rectangle cur = GetCustomKeyRect(b);
+            int nextShape = (b.Shape + 1) % 3; // 0=Rect -> 1=Square -> 2=Circle -> 0=Rect
+            b.Shape = nextShape;
+            if (nextShape == 1 || nextShape == 2)
+            {
+                float side = Math.Clamp((cur.Width + cur.Height) * 0.5f, 36f, Math.Min(_vpW * 0.35f, _vpH * 0.45f));
+                SetCustomKeyFromVpRect(b, cur.Center.X - side * 0.5f, cur.Center.Y - side * 0.5f, side, side);
+            }
+            else
+            {
+                // Switching back to Rectangle keeps clean slightly-wider pill proportion if it was a tiny square
+                float rw = Math.Max(cur.Width, Math.Min(_vpW * 0.35f, cur.Height * 1.18f));
+                float rh = cur.Height;
+                SetCustomKeyFromVpRect(b, cur.Center.X - rw * 0.5f, cur.Center.Y - rh * 0.5f, rw, rh);
+            }
+            _cfg.Save();
+            ComputeLayout(force: true);
+            ModEntry.TriggerNativeHaptic(1);
+            try { Game1.playSound("smallSelect"); } catch { }
+        }
+
+        internal void MatchAllCustomKeySizes(int sourceCustomId)
+        {
+            var src = FindCustomKeyById(sourceCustomId);
+            if (src == null) return;
+            PushEditUndoSnapshot();
+            Rectangle srcR = GetCustomKeyRect(src);
+
+            if (_cfg.CustomKeys.Count <= 1)
+            {
+                // Single key -> quick 1:1 balanced sizing
+                float side = Math.Clamp((srcR.Width + srcR.Height) * 0.5f, 40f, Math.Min(_vpW * 0.35f, _vpH * 0.45f));
+                SetCustomKeyFromVpRect(src, srcR.Center.X - side * 0.5f, srcR.Center.Y - side * 0.5f, side, side);
+            }
+            else
+            {
+                for (int i = 0; i < _cfg.CustomKeys.Count; i++)
+                {
+                    var o = _cfg.CustomKeys[i];
+                    if (o.Id == src.Id) continue;
+                    Rectangle or = GetCustomKeyRect(o);
+                    o.Shape = src.Shape;
+                    SetCustomKeyFromVpRect(o, or.Center.X - srcR.Width * 0.5f, or.Center.Y - srcR.Height * 0.5f, srcR.Width, srcR.Height);
+                }
+            }
+            _cfg.Save();
+            ComputeLayout(force: true);
+            ModEntry.TriggerNativeHaptic(2);
+            try { Game1.playSound("coin"); } catch { }
+        }
+
+        internal void TidyAlignCustomKeys()
+        {
+            if (_cfg.CustomKeys.Count < 2) return;
+            PushEditUndoSnapshot();
+            int gap = GetMagneticDockGapPx();
+            float safeL = Math.Max(10, _safeLeftPx + 8);
+            float safeR = Math.Max(safeL + 80, _vpW - Math.Max(10, _safeRightPx + 8));
+            float safeT = Math.Max(8, _safeTopPx + 8);
+            float safeB = Math.Max(safeT + 80, _vpH - Math.Max(10, _safeBottomPx + 8));
+
+            var entries = new List<(CustomKeyButton Btn, Rectangle Rect)>(_cfg.CustomKeys.Count);
+            float sumW = 0f, sumH = 0f;
+            for (int i = 0; i < _cfg.CustomKeys.Count; i++)
+            {
+                var b = _cfg.CustomKeys[i];
+                var r = GetCustomKeyRect(b);
+                entries.Add((b, r));
+                sumW += r.Width;
+                sumH += r.Height;
+            }
+            float avgW = sumW / entries.Count;
+            float avgH = sumH / entries.Count;
+
+            // Detect if user arranged them mostly as a single vertical column vs horizontal rows
+            float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var c = entries[i].Rect.Center;
+                if (c.X < minX) minX = c.X;
+                if (c.X > maxX) maxX = c.X;
+                if (c.Y < minY) minY = c.Y;
+                if (c.Y > maxY) maxY = c.Y;
+            }
+
+            if ((maxX - minX) <= avgW * 0.85f && (maxY - minY) > avgH * 0.8f)
+            {
+                // Vertical column tidy!
+                entries.Sort((a, b) => a.Rect.Center.Y.CompareTo(b.Rect.Center.Y));
+                float avgCx = 0f;
+                for (int i = 0; i < entries.Count; i++) avgCx += entries[i].Rect.Center.X;
+                avgCx /= entries.Count;
+
+                float totalH = 0f;
+                for (int i = 0; i < entries.Count; i++) totalH += entries[i].Rect.Height + (i > 0 ? gap : 0);
+                float startY = Math.Clamp(entries[0].Rect.Top, safeT, Math.Max(safeT, safeB - totalH));
+                float curY = startY;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    var e = entries[i];
+                    float nx = Math.Clamp(avgCx - e.Rect.Width * 0.5f, safeL, Math.Max(safeL, safeR - e.Rect.Width));
+                    SetCustomKeyFromVpRect(e.Btn, nx, curY, e.Rect.Width, e.Rect.Height);
+                    curY += e.Rect.Height + gap;
+                }
+            }
+            else
+            {
+                // Cluster into horizontal rows (within 0.72 * avgH) and neatly pack each row with exact magnetic gap!
+                entries.Sort((a, b) => a.Rect.Center.Y.CompareTo(b.Rect.Center.Y));
+                var rows = new List<List<(CustomKeyButton Btn, Rectangle Rect)>>();
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    var e = entries[i];
+                    if (rows.Count == 0 || Math.Abs(e.Rect.Center.Y - rows[rows.Count - 1][0].Rect.Center.Y) > avgH * 0.72f)
+                        rows.Add(new List<(CustomKeyButton, Rectangle)> { e });
+                    else
+                        rows[rows.Count - 1].Add(e);
+                }
+
+                float prevRowBottom = -1f;
+                for (int ri = 0; ri < rows.Count; ri++)
+                {
+                    var row = rows[ri];
+                    row.Sort((a, b) => a.Rect.Center.X.CompareTo(b.Rect.Center.X));
+                    float avgCy = 0f;
+                    float rowTotalW = 0f;
+                    float rowMaxH = 0f;
+                    for (int j = 0; j < row.Count; j++)
+                    {
+                        avgCy += row[j].Rect.Center.Y;
+                        rowTotalW += row[j].Rect.Width + (j > 0 ? gap : 0);
+                        if (row[j].Rect.Height > rowMaxH) rowMaxH = row[j].Rect.Height;
+                    }
+                    avgCy /= row.Count;
+                    if (prevRowBottom > 0f && (avgCy - rowMaxH * 0.5f) < prevRowBottom + gap)
+                        avgCy = prevRowBottom + gap + rowMaxH * 0.5f;
+                    avgCy = Math.Clamp(avgCy, safeT + rowMaxH * 0.5f, Math.Max(safeT + rowMaxH * 0.5f, safeB - rowMaxH * 0.5f));
+
+                    float startX = Math.Clamp(row[0].Rect.Left, safeL, Math.Max(safeL, safeR - rowTotalW));
+                    float curX = startX;
+                    for (int j = 0; j < row.Count; j++)
+                    {
+                        var e = row[j];
+                        float ny = avgCy - e.Rect.Height * 0.5f;
+                        SetCustomKeyFromVpRect(e.Btn, curX, ny, e.Rect.Width, e.Rect.Height);
+                        curX += e.Rect.Width + gap;
+                    }
+                    prevRowBottom = avgCy + rowMaxH * 0.5f;
+                }
+            }
+
+            _cfg.Save();
+            ComputeLayout(force: true);
+            ModEntry.TriggerNativeHaptic(2);
+            try { Game1.playSound("coin"); } catch { }
+        }
+
+        private void ApplySelectedNudge(int dxPx, int dyPx, bool pushUndo)
+        {
+            if (_editSelected == EditTarget.None || (dxPx == 0 && dyPx == 0)) return;
+            if (pushUndo) PushEditUndoSnapshot();
+            float dx = dxPx / Math.Max(1f, _vpW);
+            float dy = dyPx / Math.Max(1f, _vpH);
+
+            if (_editSelected == EditTarget.CustomKey)
+            {
+                var b = FindCustomKeyById(_editSelectedCustomId);
+                if (b != null)
+                {
+                    Rectangle r = GetCustomKeyRect(b);
+                    SetCustomKeyFromVpRect(b, r.X + dxPx, r.Y + dyPx, r.Width, r.Height);
+                }
+            }
+            else if (_editSelected == EditTarget.Toolbar)
+            {
+                if (dxPx != 0) _cfg.ToolbarSide = dxPx > 0 ? 1 : 0;
+                if (dyPx != 0) _cfg.ToolbarY = Math.Clamp(_cfg.ToolbarY + dy * 1.4f, 0.0f, 1.0f);
+            }
+            else if (_editSelected == EditTarget.TopBar)
+            {
+                _cfg.TopBarX = Math.Clamp(_cfg.TopBarX + dx, 0.01f, 0.85f);
+                _cfg.TopBarY = Math.Clamp(_cfg.TopBarY + dy, 0.005f, 0.90f);
+            }
+            else
+            {
+                ApplyStandardControlDelta(_editSelected, resize: false, new Vector2(dxPx, dyPx));
+            }
+            ComputeLayout(force: true);
+            ModEntry.TriggerNativeHaptic(0);
+        }
+
+        private void ApplySelectedSizeStep(int sign)
+        {
+            if (_editSelected == EditTarget.None || sign == 0) return;
+            PushEditUndoSnapshot();
+            float factor = sign > 0 ? 1.07f : (1f / 1.07f);
+
+            if (_editSelected == EditTarget.CustomKey)
+            {
+                var b = FindCustomKeyById(_editSelectedCustomId);
+                if (b != null)
+                {
+                    Rectangle r = GetCustomKeyRect(b);
+                    float nw = r.Width * factor;
+                    float nh = r.Height * factor;
+                    if (b.Shape == 1 || b.Shape == 2) { float s = (nw + nh) * 0.5f; nw = s; nh = s; }
+                    SetCustomKeyFromVpRect(b, r.Center.X - nw * 0.5f, r.Center.Y - nh * 0.5f, nw, nh);
+                }
+            }
+            else if (_editSelected == EditTarget.Toolbar)
+            {
+                _cfg.ToolbarSize = Math.Clamp(_cfg.ToolbarSize + sign * 0.06f, 0.55f, 1.50f);
+            }
+            else if (_editSelected == EditTarget.TopBar)
+            {
+                _cfg.HudScale = Math.Clamp(_cfg.HudScale + sign * 0.06f, 0.65f, 1.50f);
+            }
+            else
+            {
+                float stepPx = sign * Math.Max(8f, Math.Min(_vpW, _vpH) * 0.025f);
+                ApplyStandardControlDelta(_editSelected, resize: true, new Vector2(stepPx, stepPx));
+            }
+            _cfg.Save();
+            ComputeLayout(force: true);
+            ModEntry.TriggerNativeHaptic(1);
+            try { Game1.playSound("smallSelect"); } catch { }
+        }
+
         private void UpdateEditLayoutTouches(TouchCollection touches)
         {
             if (touches.Count == 0)
             {
-                _editTouchId = -1;
-                _editDragTarget = EditTarget.None;
-                _editDragCustomId = -1;
-                _editResizing = false;
+                if (_editDragSnapshotPushed && _editDragTarget != EditTarget.None && _editDragTarget != EditTarget.EditMenuBar)
+                    _cfg.Save();
+                if (_editNudgeTouchId >= 0)
+                    _cfg.Save();
+                ClearEditDragAndSnapState();
                 return;
             }
 
-            // If PC Key Picker modal is open inside Edit Layout, handle taps on key tiles
+            // 1. Rapid Multi-Add PC Key Picker Modal
             if (_keyPickerOpen)
             {
                 for (int i = 0; i < touches.Count; i++)
@@ -6301,12 +7398,13 @@ namespace SDVMobileControls
                     Vector2 vp = MapRawToViewport(tl.Position);
                     Point pt = new Point((int)vp.X, (int)vp.Y);
 
-                    if (_pickerCloseRect.Contains(pt) || !_pickerPanelRect.Contains(pt))
+                    if (_pickerCloseRect.Contains(pt) || _pickerDoneRect.Contains(pt) || !_pickerPanelRect.Contains(pt))
                     {
                         _keyPickerOpen = false;
+                        _pickerStatusText = null;
                         _editTouchId = tl.Id;
                         _editDragTarget = EditTarget.None;
-                        try { Game1.playSound("cancel"); } catch { }
+                        try { Game1.playSound("smallSelect"); } catch { }
                         return;
                     }
 
@@ -6316,17 +7414,26 @@ namespace SDVMobileControls
                         if (cell.Contains(pt))
                         {
                             var kc = PcKeyCatalog[k];
-                            var added = _cfg.AddCustomKey(kc.Label, (int)kc.Key);
+                            if (_cfg.CustomKeys.Count >= 16)
+                            {
+                                _pickerStatusText = GardenLang.L("Max 16 keys reached!", "Đã đạt tối đa 16 phím!");
+                                try { Game1.playSound("cancel"); } catch { }
+                                return;
+                            }
+                            PushEditUndoSnapshot();
+                            int anchorId = (_editSelected == EditTarget.CustomKey) ? _editSelectedCustomId : -1;
+                            var added = _cfg.AddCustomKey(kc.Label, (int)kc.Key, anchorId);
                             if (added != null)
                             {
                                 _editSelected = EditTarget.CustomKey;
                                 _editSelectedCustomId = added.Id;
-                                ComputeLayout();
+                                _pickerStatusText = GardenLang.L(
+                                    $"Added {added.Label} ({_cfg.CustomKeys.Count}/16) — tap more or Done",
+                                    $"Đã thêm {added.Label} ({_cfg.CustomKeys.Count}/16) — chạm thêm hoặc Xong");
+                                ComputeLayout(force: true);
+                                ModEntry.TriggerNativeHaptic(1);
                                 try { Game1.playSound("coin"); } catch { }
                             }
-                            _keyPickerOpen = false;
-                            _editTouchId = tl.Id;
-                            _editDragTarget = EditTarget.None;
                             return;
                         }
                     }
@@ -6334,6 +7441,137 @@ namespace SDVMobileControls
                 return;
             }
 
+            // 2. Two-Finger Pinch-to-Resize on currently selected element (outside toolbar & inspector!)
+            if (_editSelected != EditTarget.None && _editSelected != EditTarget.EditMenuBar && touches.Count >= 2)
+            {
+                TouchLocation t0 = default, t1 = default;
+                int activeCount = 0;
+                for (int i = 0; i < touches.Count; i++)
+                {
+                    if (touches[i].State == TouchLocationState.Pressed || touches[i].State == TouchLocationState.Moved)
+                    {
+                        if (activeCount == 0) t0 = touches[i];
+                        else if (activeCount == 1) t1 = touches[i];
+                        activeCount++;
+                    }
+                }
+                if (activeCount >= 2)
+                {
+                    Vector2 p0 = MapRawToViewport(t0.Position);
+                    Vector2 p1 = MapRawToViewport(t1.Position);
+                    float dist = Vector2.Distance(p0, p1);
+                    if (!_editPinchActive && dist >= 36f &&
+                        !_editToolbarRect.Contains(new Point((int)p0.X, (int)p0.Y)) &&
+                        !_editInspectorRect.Contains(new Point((int)p0.X, (int)p0.Y)))
+                    {
+                        ClearEditDragAndSnapState();
+                        PushEditUndoSnapshot();
+                        _editPinchActive = true;
+                        _editPinchIdA = t0.Id;
+                        _editPinchIdB = t1.Id;
+                        _editPinchStartDist = dist;
+                        if (_editSelected == EditTarget.CustomKey)
+                        {
+                            var cb = FindCustomKeyById(_editSelectedCustomId);
+                            if (cb != null)
+                            {
+                                Rectangle cr = GetCustomKeyRect(cb);
+                                _editPinchBaseW = cr.Width;
+                                _editPinchBaseH = cr.Height;
+                                _editPinchCenterVp = new Vector2(cr.Center.X, cr.Center.Y);
+                            }
+                        }
+                        else if (_editSelected == EditTarget.TopBar) _editPinchBaseScale = _cfg.HudScale;
+                        else if (_editSelected == EditTarget.Toolbar) _editPinchBaseScale = _cfg.ToolbarSize;
+                        else
+                        {
+                            Rectangle er = GetEditRect(_editSelected);
+                            _editPinchBaseW = er.Width;
+                            _editPinchBaseH = er.Height;
+                            _editPinchCenterVp = new Vector2(er.Center.X, er.Center.Y);
+                            _editPinchBaseScale = GetStandardRadiusOrScale(_editSelected);
+                        }
+                        return;
+                    }
+                    else if (_editPinchActive && _editPinchStartDist > 10f)
+                    {
+                        float ratio = Math.Clamp(dist / _editPinchStartDist, 0.40f, 2.60f);
+                        _snappedPeerCustomIds.Clear();
+                        if (_editSelected == EditTarget.CustomKey)
+                        {
+                            var cb = FindCustomKeyById(_editSelectedCustomId);
+                            if (cb != null)
+                            {
+                                float nw = _editPinchBaseW * ratio;
+                                float nh = _editPinchBaseH * ratio;
+                                ApplyMagneticResizeSnap(cb, ref nw, ref nh, out string tag);
+                                SetCustomKeyFromVpRect(cb, _editPinchCenterVp.X - nw * 0.5f, _editPinchCenterVp.Y - nh * 0.5f, nw, nh);
+                                Rectangle nr = GetCustomKeyRect(cb);
+                                _editLiveBadgeAnchor = nr;
+                                _editLiveBadgeText = string.IsNullOrEmpty(tag) ? $"{nr.Width}x{nr.Height}" : $"{nr.Width}x{nr.Height} {tag}";
+                            }
+                        }
+                        else if (_editSelected == EditTarget.TopBar)
+                        {
+                            _cfg.HudScale = Math.Clamp(_editPinchBaseScale * ratio, 0.65f, 1.50f);
+                            _editLiveBadgeAnchor = _topBarGroupRect;
+                            _editLiveBadgeText = $"{(int)Math.Round(_cfg.HudScale * 100)}%";
+                        }
+                        else if (_editSelected == EditTarget.Toolbar)
+                        {
+                            _cfg.ToolbarSize = Math.Clamp(_editPinchBaseScale * ratio, 0.55f, 1.50f);
+                            _editLiveBadgeAnchor = _verticalToolbar.Bounds;
+                            _editLiveBadgeText = $"{(int)Math.Round(_cfg.ToolbarSize * 100)}%";
+                        }
+                        else
+                        {
+                            ApplyStandardPinchResize(_editSelected, ratio);
+                            Rectangle nr = GetEditRect(_editSelected);
+                            _editLiveBadgeAnchor = nr;
+                            _editLiveBadgeText = $"{nr.Width}x{nr.Height}";
+                        }
+                        ComputeLayout(force: true);
+                        return;
+                    }
+                }
+            }
+            else if (_editPinchActive)
+            {
+                _cfg.Save();
+                ClearEditDragAndSnapState();
+                return;
+            }
+
+            // 3. Hold-to-Repeat Micro-Nudge Processing
+            if (_editNudgeTouchId >= 0)
+            {
+                bool stillHeld = false;
+                for (int i = 0; i < touches.Count; i++)
+                {
+                    if (touches[i].Id == _editNudgeTouchId && (touches[i].State == TouchLocationState.Pressed || touches[i].State == TouchLocationState.Moved))
+                    {
+                        stillHeld = true;
+                        break;
+                    }
+                }
+                if (stillHeld)
+                {
+                    _editNudgeHoldFrames++;
+                    if (_editNudgeHoldFrames >= 18 && (_editNudgeHoldFrames % 4) == 0)
+                        ApplySelectedNudge(_editNudgeDx, _editNudgeDy, pushUndo: false);
+                    return;
+                }
+                else
+                {
+                    _cfg.Save();
+                    _editNudgeTouchId = -1;
+                    _editNudgeDx = 0;
+                    _editNudgeDy = 0;
+                    _editNudgeHoldFrames = 0;
+                }
+            }
+
+            // 4. Primary Touch Loop (Toolbar, Contextual Inspector, Drag, Resize)
             for (int i = 0; i < touches.Count; i++)
             {
                 TouchLocation tl = touches[i];
@@ -6342,33 +7580,53 @@ namespace SDVMobileControls
 
                 if (tl.State == TouchLocationState.Pressed && _editTouchId < 0)
                 {
-                    // Repositionable Edit Layout toolbar buttons (Move/Flip + +Key / Del / Reset / Cancel / Save)
+                    // --- Primary Movable Toolbar Buttons ---
                     if (_editAddKeyBtnRect.Contains(pt))
                     {
                         _keyPickerOpen = true;
+                        _pickerStatusText = null;
                         _editTouchId = tl.Id;
                         _editDragTarget = EditTarget.None;
+                        ModEntry.TriggerNativeHaptic(1);
                         try { Game1.playSound("smallSelect"); } catch { }
                         return;
                     }
-                    if (_editDelKeyBtnRect.Contains(pt))
+                    if (_editMagnetBtnRect.Contains(pt))
                     {
-                        if (_editSelected == EditTarget.CustomKey && _editSelectedCustomId > 0)
+                        _cfg.LayoutMagnet = !_cfg.LayoutMagnet;
+                        _cfg.Save();
+                        ModEntry.TriggerNativeHaptic(1);
+                        try { Game1.playSound("smallSelect"); } catch { }
+                        return;
+                    }
+                    if (_editUndoBtnRect.Contains(pt))
+                    {
+                        if (_editUndoStack.Count > 0)
                         {
-                            _cfg.RemoveCustomKey(_editSelectedCustomId);
-                            _editSelected = EditTarget.None;
-                            _editSelectedCustomId = -1;
-                            try { Game1.playSound("trashcan"); } catch { }
+                            var snap = _editUndoStack[_editUndoStack.Count - 1];
+                            _editUndoStack.RemoveAt(_editUndoStack.Count - 1);
+                            _cfg.RestoreLayoutSnapshot(snap);
+                            _cfg.Save();
+                            if (_editSelected == EditTarget.CustomKey && FindCustomKeyById(_editSelectedCustomId) == null)
+                            {
+                                _editSelected = EditTarget.None;
+                                _editSelectedCustomId = -1;
+                            }
+                            ComputeLayout(force: true);
+                            ModEntry.TriggerNativeHaptic(2);
+                            try { Game1.playSound("smallSelect"); } catch { }
                         }
                         return;
                     }
                     if (_editResetBtnRect.Contains(pt))
                     {
+                        PushEditUndoSnapshot();
                         _cfg.ResetLayoutDefaults();
                         _editBarNormX = 0.50f;
                         _editBarNormY = 0.03f;
                         _cfg.Save();
                         ComputeLayout(force: true);
+                        ModEntry.TriggerNativeHaptic(2);
                         try { Game1.playSound("smallSelect"); } catch { }
                         return;
                     }
@@ -6383,6 +7641,7 @@ namespace SDVMobileControls
                     {
                         _cfg.Save();
                         ExitEditLayoutMode();
+                        ModEntry.TriggerNativeHaptic(2);
                         try { Game1.playSound("coin"); } catch { }
                         return;
                     }
@@ -6393,49 +7652,158 @@ namespace SDVMobileControls
                         _editDragCustomId = -1;
                         _editResizing = false;
                         _editDragLastVp = vp;
+                        _editDragPressStartVp = vp;
                         _editBarPressStartVp = vp;
                         _editBarDragged = false;
                         continue;
                     }
 
-                    // 1. Hit-test Custom PC Key buttons FIRST (resize handle then body)
+                    // --- Contextual Selected-Element Inspector Bar ---
+                    if (_editSelected != EditTarget.None && !_editInspectorRect.IsEmpty && _editInspectorRect.Contains(pt))
+                    {
+                        int step = Math.Max(2, _vpH / 320);
+                        if (_inspLeftRect.Contains(pt))
+                        {
+                            _editNudgeTouchId = tl.Id; _editNudgeDx = -step; _editNudgeDy = 0; _editNudgeHoldFrames = 0;
+                            ApplySelectedNudge(-step, 0, pushUndo: true);
+                            return;
+                        }
+                        if (_inspRightRect.Contains(pt))
+                        {
+                            _editNudgeTouchId = tl.Id; _editNudgeDx = step; _editNudgeDy = 0; _editNudgeHoldFrames = 0;
+                            ApplySelectedNudge(step, 0, pushUndo: true);
+                            return;
+                        }
+                        if (_inspUpRect.Contains(pt))
+                        {
+                            _editNudgeTouchId = tl.Id; _editNudgeDx = 0; _editNudgeDy = -step; _editNudgeHoldFrames = 0;
+                            ApplySelectedNudge(0, -step, pushUndo: true);
+                            return;
+                        }
+                        if (_inspDownRect.Contains(pt))
+                        {
+                            _editNudgeTouchId = tl.Id; _editNudgeDx = 0; _editNudgeDy = step; _editNudgeHoldFrames = 0;
+                            ApplySelectedNudge(0, step, pushUndo: true);
+                            return;
+                        }
+                        if (_inspMinusRect.Contains(pt)) { ApplySelectedSizeStep(-1); return; }
+                        if (_inspPlusRect.Contains(pt)) { ApplySelectedSizeStep(+1); return; }
+
+                        if (_editSelected == EditTarget.CustomKey && _editSelectedCustomId > 0)
+                        {
+                            if (!_inspShapeRect.IsEmpty && _inspShapeRect.Contains(pt))
+                            {
+                                CycleCustomKeyShape(_editSelectedCustomId);
+                                return;
+                            }
+                            if (!_inspMatchRect.IsEmpty && _inspMatchRect.Contains(pt))
+                            {
+                                MatchAllCustomKeySizes(_editSelectedCustomId);
+                                return;
+                            }
+                            if (!_inspTidyRect.IsEmpty && _inspTidyRect.Contains(pt))
+                            {
+                                TidyAlignCustomKeys();
+                                return;
+                            }
+                            if (!_inspDelRect.IsEmpty && _inspDelRect.Contains(pt))
+                            {
+                                PushEditUndoSnapshot();
+                                _cfg.RemoveCustomKey(_editSelectedCustomId);
+                                _editSelected = _cfg.CustomKeys.Count > 0 ? EditTarget.CustomKey : EditTarget.None;
+                                _editSelectedCustomId = _cfg.CustomKeys.Count > 0 ? _cfg.CustomKeys[_cfg.CustomKeys.Count - 1].Id : -1;
+                                ComputeLayout(force: true);
+                                ModEntry.TriggerNativeHaptic(2);
+                                try { Game1.playSound("trashcan"); } catch { }
+                                return;
+                            }
+                        }
+                        else if (_editSelected == EditTarget.Toolbar && !_inspFlipSideRect.IsEmpty && _inspFlipSideRect.Contains(pt))
+                        {
+                            PushEditUndoSnapshot();
+                            _cfg.ToolbarSide = _cfg.ToolbarSide == 1 ? 0 : 1;
+                            _cfg.Save();
+                            ComputeLayout(force: true);
+                            ModEntry.TriggerNativeHaptic(1);
+                            try { Game1.playSound("smallSelect"); } catch { }
+                            return;
+                        }
+                        // Swallow taps on inspector background
+                        return;
+                    }
+
+                    // --- Hit-Test Controls ---
+                    // CRITICAL UX FIX: ONLY the ALREADY SELECTED element checks its corner resize handle!
+                    // Unselected PC keys ALWAYS select & drag cleanly — never accidentally resizing small keys!
                     EditTarget hit = EditTarget.None;
                     int hitCustomId = -1;
                     bool resize = false;
 
-                    for (int k = _cfg.CustomKeys.Count - 1; k >= 0; k--)
+                    if (_editSelected == EditTarget.CustomKey && _editSelectedCustomId > 0)
                     {
-                        var cb = _cfg.CustomKeys[k];
-                        Rectangle cr = GetCustomKeyRect(cb);
-                        if (HitResizeHandle(cr, vp))
+                        var selBtn = FindCustomKeyById(_editSelectedCustomId);
+                        if (selBtn != null && HitSelectedResizeHandle(GetCustomKeyRect(selBtn), vp))
                         {
                             hit = EditTarget.CustomKey;
-                            hitCustomId = cb.Id;
+                            hitCustomId = selBtn.Id;
                             resize = true;
-                            break;
                         }
-                        if (cr.Contains(pt))
+                    }
+                    else if (_editSelected == EditTarget.Toolbar && _cfg.VerticalToolbar && _verticalToolbar.Bounds.Width > 0)
+                    {
+                        if (HitToolbarResizeHandle(_verticalToolbar.Bounds, _cfg.ToolbarSide, vp))
                         {
-                            hit = EditTarget.CustomKey;
-                            hitCustomId = cb.Id;
-                            break;
+                            hit = EditTarget.Toolbar;
+                            resize = true;
+                        }
+                    }
+                    else if (_editSelected == EditTarget.TopBar && _cfg.ShowTopUtility)
+                    {
+                        if (HitSelectedResizeHandle(_topBarGroupRect, vp))
+                        {
+                            hit = EditTarget.TopBar;
+                            resize = true;
+                        }
+                    }
+                    else if ((_editSelected == EditTarget.Joy || _editSelected == EditTarget.Tool || _editSelected == EditTarget.Act) &&
+                             _cfg.Mode != MobileControlMode.TapToMove)
+                    {
+                        if (HitSelectedResizeHandle(GetEditRect(_editSelected), vp))
+                        {
+                            hit = _editSelected;
+                            resize = true;
                         }
                     }
 
-                    // 2. Hit-test Vertical Toolbar (if enabled: inner corner handle resizes ToolbarSize, body drags side Left<->Right & Y!)
-                    if (hit == EditTarget.None && _cfg.VerticalToolbar && _verticalToolbar.Bounds.Width > 0)
+                    // 1. Hit-test Custom PC Key bodies (expanded +10px touch halo, picking closest center!)
+                    if (hit == EditTarget.None)
                     {
-                        Rectangle tbR = _verticalToolbar.Bounds;
-                        if (HitToolbarResizeHandle(tbR, _cfg.ToolbarSide, vp))
+                        float bestDistSq = float.MaxValue;
+                        for (int k = _cfg.CustomKeys.Count - 1; k >= 0; k--)
                         {
-                            hit = EditTarget.Toolbar;
-                            resize = true;
-                        }
-                        else if (tbR.Contains(pt))
-                        {
-                            hit = EditTarget.Toolbar;
+                            var cb = _cfg.CustomKeys[k];
+                            Rectangle cr = GetCustomKeyRect(cb);
+                            Rectangle expanded = new Rectangle(cr.X - 10, cr.Y - 10, cr.Width + 20, cr.Height + 20);
+                            if (expanded.Contains(pt))
+                            {
+                                float dxC = vp.X - cr.Center.X;
+                                float dyC = vp.Y - cr.Center.Y;
+                                float dSq = dxC * dxC + dyC * dyC;
+                                // Prioritize direct inside hit over halo
+                                if (cr.Contains(pt)) dSq *= 0.25f;
+                                if (dSq < bestDistSq)
+                                {
+                                    bestDistSq = dSq;
+                                    hit = EditTarget.CustomKey;
+                                    hitCustomId = cb.Id;
+                                }
+                            }
                         }
                     }
+
+                    // 2. Hit-test Vertical Toolbar body
+                    if (hit == EditTarget.None && _cfg.VerticalToolbar && _verticalToolbar.Bounds.Width > 0 && _verticalToolbar.Bounds.Contains(pt))
+                        hit = EditTarget.Toolbar;
 
                     // 3. Hit-test standard Mobile controls
                     if (hit == EditTarget.None && _cfg.Mode != MobileControlMode.TapToMove)
@@ -6443,30 +7811,18 @@ namespace SDVMobileControls
                         Rectangle rTool = GetEditRect(EditTarget.Tool);
                         Rectangle rAct = GetEditRect(EditTarget.Act);
                         Rectangle rJoy = GetEditRect(EditTarget.Joy);
-
-                        if (HitResizeHandle(rTool, vp)) { hit = EditTarget.Tool; resize = true; }
-                        else if (HitResizeHandle(rAct, vp)) { hit = EditTarget.Act; resize = true; }
-                        else if (HitResizeHandle(rJoy, vp)) { hit = EditTarget.Joy; resize = true; }
-                        else if (rTool.Contains(pt)) { hit = EditTarget.Tool; }
-                        else if (rAct.Contains(pt)) { hit = EditTarget.Act; }
-                        else if (rJoy.Contains(pt)) { hit = EditTarget.Joy; }
+                        if (rTool.Contains(pt)) hit = EditTarget.Tool;
+                        else if (rAct.Contains(pt)) hit = EditTarget.Act;
+                        else if (rJoy.Contains(pt)) hit = EditTarget.Joy;
                     }
 
-                    if (hit == EditTarget.None && _cfg.ShowTopUtility)
-                    {
-                        if (HitResizeHandle(_topBarGroupRect, vp))
-                        {
-                            hit = EditTarget.TopBar;
-                            resize = true;
-                        }
-                        else if (_topBarGroupRect.Contains(pt))
-                        {
-                            hit = EditTarget.TopBar;
-                        }
-                    }
+                    // 4. Hit-test Top Utility Bar
+                    if (hit == EditTarget.None && _cfg.ShowTopUtility && _topBarGroupRect.Contains(pt))
+                        hit = EditTarget.TopBar;
 
                     if (hit != EditTarget.None)
                     {
+                        bool selectionChanged = (hit != _editSelected || hitCustomId != _editSelectedCustomId);
                         _editTouchId = tl.Id;
                         _editDragTarget = hit;
                         _editDragCustomId = hitCustomId;
@@ -6474,14 +7830,58 @@ namespace SDVMobileControls
                         _editSelectedCustomId = hitCustomId;
                         _editResizing = resize;
                         _editDragLastVp = vp;
+                        _editDragPressStartVp = vp;
+                        _editDragStarted = resize; // Resize starts right away; move uses 5px tap-select deadzone!
+                        _editDragSnapshotPushed = false;
+                        _snapLockXValid = false;
+                        _snapLockYValid = false;
+                        _snapLastResizeKey = 0;
+
+                        // Seed raw unsnapped drag/resize state from exact visual rect
+                        Rectangle startR = (hit == EditTarget.CustomKey)
+                            ? GetCustomKeyRect(FindCustomKeyById(hitCustomId))
+                            : GetEditRect(hit);
+                        _editRawPosVp = new Vector2(startR.X, startR.Y);
+                        _editRawSizeVp = new Vector2(startR.Width, startR.Height);
+                        _editResizeAnchorVp = new Vector2(startR.X, startR.Y);
+
+                        if (selectionChanged)
+                        {
+                            ComputeLayout(force: true);
+                            ModEntry.TriggerNativeHaptic(0);
+                        }
+                    }
+                    else
+                    {
+                        // Tapping empty space clears selection cleanly
+                        _editSelected = EditTarget.None;
+                        _editSelectedCustomId = -1;
+                        ComputeLayout(force: true);
                     }
                 }
                 else if (tl.State == TouchLocationState.Moved && tl.Id == _editTouchId && _editDragTarget != EditTarget.None)
                 {
+                    if (!_editDragStarted && Vector2.Distance(vp, _editDragPressStartVp) < 5f)
+                        continue;
+
+                    if (!_editDragStarted)
+                    {
+                        _editDragStarted = true;
+                        _editDragLastVp = _editDragPressStartVp;
+                    }
+
                     Vector2 d = vp - _editDragLastVp;
                     _editDragLastVp = vp;
+
                     if (_editDragTarget == EditTarget.EditMenuBar && Vector2.Distance(vp, _editBarPressStartVp) >= 12f)
                         _editBarDragged = true;
+
+                    if (!_editDragSnapshotPushed && _editDragTarget != EditTarget.EditMenuBar)
+                    {
+                        PushEditUndoSnapshot();
+                        _editDragSnapshotPushed = true;
+                    }
+
                     ApplyEditDelta(_editDragTarget, _editDragCustomId, _editResizing, d, vp);
                     ComputeLayout(force: true);
                 }
@@ -6491,21 +7891,17 @@ namespace SDVMobileControls
                     {
                         if (!_editBarDragged)
                         {
-                            // Quick tap on Move/Flip button toggles Edit Layout bar instantly between Top <-> Bottom!
                             _editBarNormY = (_editBarNormY < 0.45f) ? 0.86f : 0.03f;
                             ComputeLayout(force: true);
+                            ModEntry.TriggerNativeHaptic(1);
                             try { Game1.playSound("smallSelect"); } catch { }
                         }
                     }
-                    else if (_editDragTarget != EditTarget.None)
+                    else if (_editDragTarget != EditTarget.None && _editDragSnapshotPushed)
                     {
                         _cfg.Save();
                     }
-                    _editTouchId = -1;
-                    _editDragTarget = EditTarget.None;
-                    _editDragCustomId = -1;
-                    _editResizing = false;
-                    _editBarDragged = false;
+                    ClearEditDragAndSnapState();
                 }
             }
         }
@@ -6533,9 +7929,21 @@ namespace SDVMobileControls
             }
         }
 
-        private Rectangle GetCustomKeyRect(CustomKeyButton b)
+        internal Rectangle GetCustomKeyRect(CustomKeyButton b)
         {
+            if (b == null) return Rectangle.Empty;
             float sc = _cfg.EffectivePcKeyScale;
+            if (b.Shape == 1 || b.Shape == 2)
+            {
+                // Locked 1:1 pixel Square / Circle regardless of iPhone/iPad aspect ratio!
+                float baseSide = Math.Max(36f, b.H * _vpH);
+                int side = Math.Max(32, (int)Math.Round(baseSide * sc));
+                int scx = (int)Math.Round(b.X * _vpW + baseSide * 0.5f);
+                int scy = (int)Math.Round(b.Y * _vpH + baseSide * 0.5f);
+                int sx = Math.Clamp(scx - side / 2, 2, Math.Max(2, _vpW - side - 2));
+                int sy = Math.Clamp(scy - side / 2, 2, Math.Max(2, _vpH - side - 2));
+                return new Rectangle(sx, sy, side, side);
+            }
             int baseW = Math.Max(36, (int)Math.Round(b.W * _vpW));
             int baseH = Math.Max(36, (int)Math.Round(b.H * _vpH));
             int w = Math.Max(30, (int)Math.Round(baseW * sc));
@@ -6547,100 +7955,81 @@ namespace SDVMobileControls
             return new Rectangle(x, y, w, h);
         }
 
-        private bool HitResizeHandle(Rectangle r, Vector2 vp)
+        private bool HitSelectedResizeHandle(Rectangle r, Vector2 vp)
         {
             if (r.IsEmpty) return false;
-            float grip = Math.Max(38f, Math.Min(_vpW, _vpH) * 0.048f);
-            return Math.Abs(vp.X - r.Right) <= grip && Math.Abs(vp.Y - r.Bottom) <= grip;
+            // Handle center sits at outer bottom-right corner (+4,+4) with compact radius so >70% of small PC keys remain drag area!
+            float hx = r.Right + 4f;
+            float hy = r.Bottom + 4f;
+            float rad = Math.Clamp(Math.Min(r.Width, r.Height) * 0.36f, 18f, 30f);
+            float dx = vp.X - hx;
+            float dy = vp.Y - hy;
+            return (dx * dx + dy * dy) <= (rad * rad);
         }
 
         private bool HitToolbarResizeHandle(Rectangle r, int side, Vector2 vp)
         {
             if (r.IsEmpty) return false;
-            float grip = Math.Max(42f, Math.Min(_vpW, _vpH) * 0.055f);
+            float grip = Math.Max(34f, Math.Min(_vpW, _vpH) * 0.048f);
             float hx = side == 1 ? r.Left : r.Right;
             float hy = r.Bottom;
             return Math.Abs(vp.X - hx) <= grip && Math.Abs(vp.Y - hy) <= grip;
         }
 
-        private void ApplyEditDelta(EditTarget target, int customId, bool resize, Vector2 deltaPx, Vector2 curVp)
+        private float GetStandardRadiusOrScale(EditTarget target)
+        {
+            if (IsInvisibleBarMode) return 1f;
+            bool swap = _cfg.SwapRightButtons;
+            EditTarget logical = target;
+            if (swap && target == EditTarget.Tool) logical = EditTarget.Act;
+            else if (swap && target == EditTarget.Act) logical = EditTarget.Tool;
+            if (logical == EditTarget.Joy) return _cfg.VisJoyR;
+            if (logical == EditTarget.Tool) return _cfg.VisToolR;
+            return _cfg.VisActR;
+        }
+
+        private void ApplyStandardPinchResize(EditTarget target, float ratio)
+        {
+            bool mirrorX = _cfg.LeftHandedMobile;
+            bool swap = _cfg.SwapRightButtons;
+            EditTarget logical = target;
+            if (swap && target == EditTarget.Tool) logical = EditTarget.Act;
+            else if (swap && target == EditTarget.Act) logical = EditTarget.Tool;
+
+            if (IsInvisibleBarMode)
+            {
+                float nw = Math.Clamp(_editPinchBaseW * ratio / Math.Max(1f, _vpW), 0.06f, logical == EditTarget.Joy ? 0.75f : 0.45f);
+                float nh = Math.Clamp(_editPinchBaseH * ratio / Math.Max(1f, _vpH), 0.14f, 0.95f);
+                float cxN = _editPinchCenterVp.X / Math.Max(1f, _vpW);
+                float cyN = _editPinchCenterVp.Y / Math.Max(1f, _vpH);
+                float nx = mirrorX ? Math.Clamp(1f - cxN - nw * 0.5f, 0.01f, 0.99f - nw) : Math.Clamp(cxN - nw * 0.5f, 0.01f, 0.99f - nw);
+                float ny = Math.Clamp(cyN - nh * 0.5f, 0.01f, 0.99f - nh);
+                if (logical == EditTarget.Joy) { _cfg.InvJoyW = nw; _cfg.InvJoyH = nh; _cfg.InvJoyX = nx; _cfg.InvJoyY = ny; }
+                else if (logical == EditTarget.Tool) { _cfg.InvToolW = nw; _cfg.InvToolH = nh; _cfg.InvToolX = nx; _cfg.InvToolY = ny; }
+                else if (logical == EditTarget.Act) { _cfg.InvActW = nw; _cfg.InvActH = nh; _cfg.InvActX = nx; _cfg.InvActY = ny; }
+            }
+            else
+            {
+                if (logical == EditTarget.Joy) _cfg.VisJoyR = Math.Clamp(_editPinchBaseScale * ratio, 0.07f, 0.22f);
+                else if (logical == EditTarget.Tool) _cfg.VisToolR = Math.Clamp(_editPinchBaseScale * ratio, 0.045f, 0.16f);
+                else if (logical == EditTarget.Act) _cfg.VisActR = Math.Clamp(_editPinchBaseScale * ratio, 0.045f, 0.16f);
+            }
+        }
+
+        private void ApplyStandardControlDelta(EditTarget target, bool resize, Vector2 deltaPx)
         {
             float dx = deltaPx.X / Math.Max(1f, _vpW);
             float dy = deltaPx.Y / Math.Max(1f, _vpH);
             float unit = Math.Max(1f, Math.Min(_vpW, _vpH));
-
-            if (target == EditTarget.EditMenuBar)
-            {
-                _editBarNormX = Math.Clamp(_editBarNormX + dx, 0.05f, 0.95f);
-                _editBarNormY = Math.Clamp(_editBarNormY + dy, 0.01f, 0.92f);
-                return;
-            }
-
-            if (target == EditTarget.Toolbar)
-            {
-                if (resize)
-                {
-                    float signedDx = (_cfg.ToolbarSide == 1 ? -deltaPx.X : deltaPx.X);
-                    float dScale = (signedDx + deltaPx.Y * 0.35f) / Math.Max(120f, unit * 0.28f);
-                    _cfg.ToolbarSize = Math.Clamp(_cfg.ToolbarSize + dScale, 0.55f, 1.50f);
-                }
-                else
-                {
-                    // Drag horizontally past center flips Left <-> Right edge cleanly; drag vertically repositions Y!
-                    if (curVp.X > _vpW * 0.62f) _cfg.ToolbarSide = 1;
-                    else if (curVp.X < _vpW * 0.38f) _cfg.ToolbarSide = 0;
-                    _cfg.ToolbarY = Math.Clamp(_cfg.ToolbarY + dy * 1.35f, 0.0f, 1.0f);
-                }
-                return;
-            }
-
-            if (target == EditTarget.CustomKey)
-            {
-                float sc = Math.Max(0.65f, _cfg.EffectivePcKeyScale);
-                for (int i = 0; i < _cfg.CustomKeys.Count; i++)
-                {
-                    var b = _cfg.CustomKeys[i];
-                    if (b.Id != customId) continue;
-                    if (resize)
-                    {
-                        b.W = Math.Clamp(b.W + dx / sc, 0.035f, Math.Min(0.35f, 0.99f - b.X));
-                        b.H = Math.Clamp(b.H + dy / sc, 0.050f, Math.Min(0.45f, 0.99f - b.Y));
-                    }
-                    else
-                    {
-                        b.X = Math.Clamp(b.X + dx, 0.005f, 0.995f - b.W);
-                        b.Y = Math.Clamp(b.Y + dy, 0.005f, 0.995f - b.H);
-                    }
-                    break;
-                }
-                return;
-            }
-
-            if (target == EditTarget.TopBar)
-            {
-                if (resize)
-                {
-                    float dScale = (deltaPx.X * 0.35f + deltaPx.Y * 0.95f) / Math.Max(80f, unit * 0.22f);
-                    _cfg.HudScale = Math.Clamp(_cfg.HudScale + dScale, 0.65f, 1.50f);
-                }
-                else
-                {
-                    _cfg.TopBarX = Math.Clamp(_cfg.TopBarX + dx, 0.01f, 0.85f);
-                    _cfg.TopBarY = Math.Clamp(_cfg.TopBarY + dy, 0.005f, 0.90f);
-                }
-                return;
-            }
-
             bool mirrorX = _cfg.LeftHandedMobile;
             float moveDx = mirrorX ? -dx : dx;
+            bool swap = _cfg.SwapRightButtons;
+            EditTarget logical = target;
+            if (swap && target == EditTarget.Tool) logical = EditTarget.Act;
+            else if (swap && target == EditTarget.Act) logical = EditTarget.Tool;
 
             if (IsInvisibleBarMode)
             {
-                bool swap = _cfg.SwapRightButtons;
-                EditTarget logical = target;
-                if (swap && target == EditTarget.Tool) logical = EditTarget.Act;
-                else if (swap && target == EditTarget.Act) logical = EditTarget.Tool;
-
                 if (logical == EditTarget.Joy)
                 {
                     if (resize)
@@ -6693,11 +8082,6 @@ namespace SDVMobileControls
             else
             {
                 float dr = (deltaPx.X + deltaPx.Y) * 0.35f / unit;
-                bool swap = _cfg.SwapRightButtons;
-                EditTarget logical = target;
-                if (swap && target == EditTarget.Tool) logical = EditTarget.Act;
-                else if (swap && target == EditTarget.Act) logical = EditTarget.Tool;
-
                 if (logical == EditTarget.Joy)
                 {
                     if (resize) _cfg.VisJoyR = Math.Clamp(_cfg.VisJoyR + dr, 0.07f, 0.22f);
@@ -6714,6 +8098,173 @@ namespace SDVMobileControls
                     else { _cfg.VisActX = Math.Clamp(_cfg.VisActX + moveDx, 0.06f, 0.94f); _cfg.VisActY = Math.Clamp(_cfg.VisActY + dy, 0.10f, 0.92f); }
                 }
             }
+        }
+
+        private void ApplyEditDelta(EditTarget target, int customId, bool resize, Vector2 deltaPx, Vector2 curVp)
+        {
+            float dx = deltaPx.X / Math.Max(1f, _vpW);
+            float dy = deltaPx.Y / Math.Max(1f, _vpH);
+            float unit = Math.Max(1f, Math.Min(_vpW, _vpH));
+
+            if (target == EditTarget.EditMenuBar)
+            {
+                _editBarNormX = Math.Clamp(_editBarNormX + dx, 0.05f, 0.95f);
+                _editBarNormY = Math.Clamp(_editBarNormY + dy, 0.01f, 0.92f);
+                return;
+            }
+
+            if (target == EditTarget.Toolbar)
+            {
+                if (resize)
+                {
+                    float signedDx = (_cfg.ToolbarSide == 1 ? -deltaPx.X : deltaPx.X);
+                    float dScale = (signedDx + deltaPx.Y * 0.35f) / Math.Max(120f, unit * 0.28f);
+                    _cfg.ToolbarSize = Math.Clamp(_cfg.ToolbarSize + dScale, 0.55f, 1.50f);
+                    _editLiveBadgeAnchor = _verticalToolbar.Bounds;
+                    _editLiveBadgeText = $"{(int)Math.Round(_cfg.ToolbarSize * 100)}%";
+                }
+                else
+                {
+                    int oldSide = _cfg.ToolbarSide;
+                    if (curVp.X > _vpW * 0.62f) _cfg.ToolbarSide = 1;
+                    else if (curVp.X < _vpW * 0.38f) _cfg.ToolbarSide = 0;
+                    if (_cfg.ToolbarSide != oldSide) ModEntry.TriggerNativeHaptic(1);
+                    _cfg.ToolbarY = Math.Clamp(_cfg.ToolbarY + dy * 1.35f, 0.0f, 1.0f);
+                    _editLiveBadgeAnchor = _verticalToolbar.Bounds;
+                    _editLiveBadgeText = _cfg.ToolbarSide == 1 ? GardenLang.L("RIGHT", "PHẢI") : GardenLang.L("LEFT", "TRÁI");
+                }
+                return;
+            }
+
+            if (target == EditTarget.CustomKey)
+            {
+                var b = FindCustomKeyById(customId);
+                if (b == null) return;
+                _activeSnapGuides.Clear();
+                _activeSnapGaps.Clear();
+                _snappedPeerCustomIds.Clear();
+
+                if (resize)
+                {
+                    if (b.Shape == 1 || b.Shape == 2)
+                    {
+                        // Strictly locked 1:1 aspect ratio for Square & Circle!
+                        float dSide = (deltaPx.X + deltaPx.Y) * 0.5f;
+                        _editRawSizeVp = new Vector2(
+                            Math.Clamp(_editRawSizeVp.X + dSide, 34f, Math.Min(_vpW * 0.35f, _vpH * 0.45f)),
+                            Math.Clamp(_editRawSizeVp.Y + dSide, 34f, Math.Min(_vpW * 0.35f, _vpH * 0.45f)));
+                    }
+                    else
+                    {
+                        _editRawSizeVp = new Vector2(
+                            Math.Clamp(_editRawSizeVp.X + deltaPx.X, 34f, _vpW * 0.35f),
+                            Math.Clamp(_editRawSizeVp.Y + deltaPx.Y, 34f, _vpH * 0.45f));
+                    }
+
+                    float rw = _editRawSizeVp.X;
+                    float rh = _editRawSizeVp.Y;
+                    ApplyMagneticResizeSnap(b, ref rw, ref rh, out string rTag);
+                    SetCustomKeyFromVpRect(b, _editResizeAnchorVp.X, _editResizeAnchorVp.Y, rw, rh);
+                    Rectangle nr = GetCustomKeyRect(b);
+                    _editLiveBadgeAnchor = nr;
+                    _editLiveBadgeText = string.IsNullOrEmpty(rTag) ? $"{nr.Width}x{nr.Height}" : $"{nr.Width}x{nr.Height} [{rTag}]";
+                }
+                else
+                {
+                    Rectangle curR = GetCustomKeyRect(b);
+                    _editRawPosVp = new Vector2(
+                        Math.Clamp(_editRawPosVp.X + deltaPx.X, 2f, Math.Max(2f, _vpW - curR.Width - 2f)),
+                        Math.Clamp(_editRawPosVp.Y + deltaPx.Y, 2f, Math.Max(2f, _vpH - curR.Height - 2f)));
+
+                    var peers = BuildMagneticPeerRects(EditTarget.CustomKey, b.Id);
+                    Vector2 snapped = ApplyMagneticSnapToRect(_editRawPosVp.X, _editRawPosVp.Y, curR.Width, curR.Height, peers, out bool snappedAny);
+                    SetCustomKeyFromVpRect(b, snapped.X, snapped.Y, curR.Width, curR.Height);
+                    Rectangle nr = GetCustomKeyRect(b);
+                    _editLiveBadgeAnchor = nr;
+                    _editLiveBadgeText = snappedAny ? $"MAG {nr.X},{nr.Y}" : $"{nr.X},{nr.Y}";
+                }
+                return;
+            }
+
+            if (target == EditTarget.TopBar)
+            {
+                if (resize)
+                {
+                    float dScale = (deltaPx.X * 0.35f + deltaPx.Y * 0.95f) / Math.Max(80f, unit * 0.22f);
+                    _cfg.HudScale = Math.Clamp(_cfg.HudScale + dScale, 0.65f, 1.50f);
+                    _editLiveBadgeAnchor = _topBarGroupRect;
+                    _editLiveBadgeText = $"{(int)Math.Round(_cfg.HudScale * 100)}%";
+                }
+                else
+                {
+                    _editRawPosVp = new Vector2(
+                        Math.Clamp(_editRawPosVp.X + deltaPx.X, 4f, Math.Max(4f, _vpW - _topBarGroupRect.Width - 4f)),
+                        Math.Clamp(_editRawPosVp.Y + deltaPx.Y, 4f, Math.Max(4f, _vpH - _topBarGroupRect.Height - 4f)));
+                    var peers = BuildMagneticPeerRects(EditTarget.TopBar, -1);
+                    Vector2 snapped = ApplyMagneticSnapToRect(_editRawPosVp.X, _editRawPosVp.Y, _topBarGroupRect.Width, _topBarGroupRect.Height, peers, out _);
+                    _cfg.TopBarX = Math.Clamp(snapped.X / Math.Max(1f, _vpW), 0.01f, 0.85f);
+                    _cfg.TopBarY = Math.Clamp(snapped.Y / Math.Max(1f, _vpH), 0.005f, 0.90f);
+                    _editLiveBadgeAnchor = new Rectangle((int)snapped.X, (int)snapped.Y, _topBarGroupRect.Width, _topBarGroupRect.Height);
+                    _editLiveBadgeText = $"{(int)snapped.X},{(int)snapped.Y}";
+                }
+                return;
+            }
+
+            // Standard controls (Joy, Tool, Act) — also enjoy magnetic snapping when moving!
+            if (resize)
+            {
+                ApplyStandardControlDelta(target, resize: true, deltaPx);
+                Rectangle nr = GetEditRect(target);
+                _editLiveBadgeAnchor = nr;
+                _editLiveBadgeText = $"{nr.Width}x{nr.Height}";
+                return;
+            }
+
+            Rectangle curStd = GetEditRect(target);
+            _editRawPosVp = new Vector2(
+                Math.Clamp(_editRawPosVp.X + deltaPx.X, 2f, Math.Max(2f, _vpW - curStd.Width - 2f)),
+                Math.Clamp(_editRawPosVp.Y + deltaPx.Y, 2f, Math.Max(2f, _vpH - curStd.Height - 2f)));
+            var stdPeers = BuildMagneticPeerRects(target, -1);
+            Vector2 stdSnapped = ApplyMagneticSnapToRect(_editRawPosVp.X, _editRawPosVp.Y, curStd.Width, curStd.Height, stdPeers, out _);
+
+            bool mirrorX = _cfg.LeftHandedMobile;
+            bool swap = _cfg.SwapRightButtons;
+            EditTarget logical = target;
+            if (swap && target == EditTarget.Tool) logical = EditTarget.Act;
+            else if (swap && target == EditTarget.Act) logical = EditTarget.Tool;
+
+            if (IsInvisibleBarMode)
+            {
+                float nx = stdSnapped.X / Math.Max(1f, _vpW);
+                float ny = stdSnapped.Y / Math.Max(1f, _vpH);
+                if (logical == EditTarget.Joy)
+                {
+                    _cfg.InvJoyX = Math.Clamp(mirrorX ? (1f - nx - _cfg.InvJoyW) : nx, 0.0f, 0.99f - _cfg.InvJoyW);
+                    _cfg.InvJoyY = Math.Clamp(ny, 0.0f, 0.99f - _cfg.InvJoyH);
+                }
+                else if (logical == EditTarget.Tool)
+                {
+                    _cfg.InvToolX = Math.Clamp(mirrorX ? (1f - nx - _cfg.InvToolW) : nx, 0.01f, 0.99f - _cfg.InvToolW);
+                    _cfg.InvToolY = Math.Clamp(ny, 0.01f, 0.99f - _cfg.InvToolH);
+                }
+                else if (logical == EditTarget.Act)
+                {
+                    _cfg.InvActX = Math.Clamp(mirrorX ? (1f - nx - _cfg.InvActW) : nx, 0.01f, 0.99f - _cfg.InvActW);
+                    _cfg.InvActY = Math.Clamp(ny, 0.01f, 0.99f - _cfg.InvActH);
+                }
+            }
+            else
+            {
+                float cxN = (stdSnapped.X + curStd.Width * 0.5f) / Math.Max(1f, _vpW);
+                float cyN = (stdSnapped.Y + curStd.Height * 0.5f) / Math.Max(1f, _vpH);
+                float storeX = Math.Clamp(mirrorX ? (1f - cxN) : cxN, 0.06f, 0.94f);
+                float storeY = Math.Clamp(cyN, 0.10f, 0.92f);
+                if (logical == EditTarget.Joy) { _cfg.VisJoyX = storeX; _cfg.VisJoyY = storeY; }
+                else if (logical == EditTarget.Tool) { _cfg.VisToolX = storeX; _cfg.VisToolY = storeY; }
+                else if (logical == EditTarget.Act) { _cfg.VisActX = storeX; _cfg.VisActY = storeY; }
+            }
+            _editLiveBadgeAnchor = new Rectangle((int)stdSnapped.X, (int)stdSnapped.Y, curStd.Width, curStd.Height);
+            _editLiveBadgeText = $"{(int)stdSnapped.X},{(int)stdSnapped.Y}";
         }
 
         private void ApplyToPad(object pad, Vector2 stick, bool btnX, bool btnA, bool btnMenu)
@@ -8288,37 +9839,65 @@ namespace SDVMobileControls
                 bool held = _customBtnsHeldNow.Contains(btn.Id);
                 int fontSize = Math.Max(1, Math.Min(r.Height / 18, r.Width / Math.Max(1, btn.Label.Length * 9)));
                 fontSize = Math.Clamp(fontSize, 1, Math.Max(2, _vpH / 180));
-                PixelUi.DrawPixelPill(sb, _pixel, _bridge, r, btn.Label, PixelRole.CustomKey, held, _vpH, fontSize, 0.96f);
+                PixelUi.DrawCustomKeyButton(sb, _pixel, _bridge, r, btn.Label, btn.Shape, held, _vpH, fontSize, 0.96f);
             }
         }
 
         private void DrawEditLayoutOverlay(SpriteBatch sb)
         {
-            sb.Draw(_pixel, new Rectangle(0, 0, _vpW, _vpH), Color.Black * 0.48f);
-            Color gridCol = Color.White * 0.07f;
-            int step = Math.Max(60, _vpH / 10);
-            for (int x = step; x < _vpW; x += step)
-                sb.Draw(_pixel, new Rectangle(x, 0, 1, _vpH), gridCol);
-            for (int y = step; y < _vpH; y += step)
-                sb.Draw(_pixel, new Rectangle(0, y, _vpW, 1), gridCol);
+            // Light scrim (26%) so live UI-Mod widgets (UI Info Suite 2, NPC Map Locations, custom clocks) stay crystal clear!
+            sb.Draw(_pixel, new Rectangle(0, 0, _vpW, _vpH), Color.Black * 0.26f);
 
-            // Editable Vertical Toolbar preview (drag Left<->Right or Y, drag inner bottom + corner to resize size!)
+            // Subtle alignment grid when Magnetic Snap is active
+            if (_cfg.LayoutMagnet)
+            {
+                Color gridCol = Color.White * 0.055f;
+                int step = Math.Max(48, _vpH / 12);
+                for (int x = step; x < _vpW; x += step)
+                    sb.Draw(_pixel, new Rectangle(x, 0, 1, _vpH), gridCol);
+                for (int y = step; y < _vpH; y += step)
+                    sb.Draw(_pixel, new Rectangle(0, y, _vpW, 1), gridCol);
+            }
+
+            // Subtle Safe-Area inset boundary (notch / Dynamic Island / home indicator)
+            int sfL = Math.Max(8, _safeLeftPx + 4);
+            int sfR = Math.Max(8, _safeRightPx + 4);
+            int sfT = Math.Max(6, _safeTopPx + 4);
+            int sfB = Math.Max(8, _safeBottomPx + 4);
+            if (_vpW - sfL - sfR > 80 && _vpH - sfT - sfB > 80)
+            {
+                var safeRect = new Rectangle(sfL, sfT, _vpW - sfL - sfR, _vpH - sfT - sfB);
+                DrawDashedRectOutline(sb, safeRect, 1, new Color(255, 214, 98) * 0.34f, 10, 8);
+            }
+
+            // Faint dashed outlines around live UI-Mod HUD regions (Game1.onScreenMenus) so users can snap beside them!
+            for (int i = 0; i < _editUiModRects.Count; i++)
+            {
+                Rectangle ur = _editUiModRects[i];
+                if (ur.Width < 16 || ur.Height < 16) continue;
+                DrawDashedRectOutline(sb, ur, 2, new Color(200, 140, 255) * 0.42f, 8, 6);
+            }
+
+            // Editable Vertical Toolbar preview
             if (_cfg.VerticalToolbar && _verticalToolbar.Bounds.Width > 0)
             {
                 _verticalToolbar.Draw(sb, _pixel, _vpH, _cfg.ToolbarOpacity);
                 Rectangle tbR = _verticalToolbar.Bounds;
                 bool sel = (_editSelected == EditTarget.Toolbar);
-                Color tbAccent = sel ? new Color(255, 224, 96) : new Color(72, 210, 235);
-                DrawRectOutline(sb, tbR, sel ? 4 : 3, tbAccent);
+                bool peer = (_snappedPeerTarget == EditTarget.Toolbar);
+                Color tbAccent = sel ? new Color(255, 224, 96) : (peer ? new Color(69, 230, 255) : new Color(72, 210, 235) * 0.78f);
+                DrawRectOutline(sb, tbR, sel || peer ? 4 : 2, tbAccent);
                 string tbTag = $"{_cfg.ToolbarColumns}C {(int)Math.Round(_cfg.ToolbarSize * 100)}%";
-                var tagR = new Rectangle(tbR.X, tbR.Y + 4, tbR.Width, Math.Max(24, _vpH / 28));
-                sb.Draw(_pixel, tagR, Color.Black * 0.65f);
+                var tagR = new Rectangle(tbR.X, tbR.Y + 4, tbR.Width, Math.Max(22, _vpH / 30));
+                sb.Draw(_pixel, tagR, Color.Black * 0.62f);
                 _bridge?.DrawCenteredString(sb, _pixel, tbTag, tagR, Color.White, Math.Max(1, _vpH / 320));
-                int hs = Math.Max(26, _vpH / 32);
-                int hx = _cfg.ToolbarSide == 1 ? tbR.Left : tbR.Right - hs;
-                var hRect = new Rectangle(hx, tbR.Bottom - hs, hs, hs);
-                sb.Draw(_pixel, hRect, tbAccent);
-                _bridge?.DrawCenteredString(sb, _pixel, "+", hRect, Color.Black, Math.Max(2, _vpH / 280));
+                if (sel)
+                {
+                    int hs = Math.Max(26, _vpH / 32);
+                    int hx = _cfg.ToolbarSide == 1 ? tbR.Left : tbR.Right - hs;
+                    var hRect = new Rectangle(hx, tbR.Bottom - hs, hs, hs);
+                    DrawStardewPixelButton(sb, hRect, "+", new Color(224, 174, 62), new Color(255, 234, 150), new Color(96, 56, 20), Color.White, 1, 2);
+                }
             }
 
             // Standard Mobile controls
@@ -8326,24 +9905,25 @@ namespace SDVMobileControls
             {
                 if (IsInvisibleBarMode)
                 {
-                    DrawEditableRectBox(sb, _invJoyRect, "JOYSTICK", new Color(10, 132, 255), _editSelected == EditTarget.Joy);
-                    DrawEditableRectBox(sb, _invToolRect, "USE", new Color(255, 159, 10), _editSelected == EditTarget.Tool);
-                    DrawEditableRectBox(sb, _invActRect, "ACT", new Color(48, 209, 88), _editSelected == EditTarget.Act);
+                    DrawEditableRectBox(sb, _invJoyRect, "JOYSTICK", new Color(10, 132, 255), _editSelected == EditTarget.Joy, _snappedPeerTarget == EditTarget.Joy);
+                    DrawEditableRectBox(sb, _invToolRect, "USE", new Color(255, 159, 10), _editSelected == EditTarget.Tool, _snappedPeerTarget == EditTarget.Tool);
+                    DrawEditableRectBox(sb, _invActRect, "ACT", new Color(48, 209, 88), _editSelected == EditTarget.Act, _snappedPeerTarget == EditTarget.Act);
                 }
                 else
                 {
-                    DrawEditableCircleBox(sb, _visJoyCenter, _visJoyRadius, "JOY", new Color(10, 132, 255), _editSelected == EditTarget.Joy);
-                    DrawEditableCircleBox(sb, _visToolRect.Center.ToVector2(), _visToolRect.Width * 0.5f, "USE", new Color(255, 159, 10), _editSelected == EditTarget.Tool);
-                    DrawEditableCircleBox(sb, _visActRect.Center.ToVector2(), _visActRect.Width * 0.5f, "ACT", new Color(48, 209, 88), _editSelected == EditTarget.Act);
+                    DrawEditableCircleBox(sb, _visJoyCenter, _visJoyRadius, "JOY", new Color(10, 132, 255), _editSelected == EditTarget.Joy, _snappedPeerTarget == EditTarget.Joy);
+                    DrawEditableCircleBox(sb, _visToolRect.Center.ToVector2(), _visToolRect.Width * 0.5f, "USE", new Color(255, 159, 10), _editSelected == EditTarget.Tool, _snappedPeerTarget == EditTarget.Tool);
+                    DrawEditableCircleBox(sb, _visActRect.Center.ToVector2(), _visActRect.Width * 0.5f, "ACT", new Color(48, 209, 88), _editSelected == EditTarget.Act, _snappedPeerTarget == EditTarget.Act);
                 }
             }
 
-            // User Custom PC Key Buttons (violet boxes — movable & resizable!)
+            // User Custom PC Key Buttons (WYSIWYG Rect / Square / Circle + Magnetic Peer Glow + Selected-Only Outer Resize Handle!)
             for (int i = 0; i < _cfg.CustomKeys.Count; i++)
             {
                 var btn = _cfg.CustomKeys[i];
                 bool sel = (_editSelected == EditTarget.CustomKey && _editSelectedCustomId == btn.Id);
-                DrawEditableRectBox(sb, GetCustomKeyRect(btn), btn.Label, new Color(175, 82, 222), sel);
+                bool peer = _snappedPeerCustomIds.Contains(btn.Id);
+                DrawEditableCustomKey(sb, btn, sel, peer);
             }
 
             // Draggable & resizable top utility bar
@@ -8375,51 +9955,300 @@ namespace SDVMobileControls
                 if (!_btnCollapseRect.IsEmpty)
                     DrawMinimalPill(sb, _btnCollapseRect, _topBarCollapsed ? ">" : "<", false);
                 bool tbSel = (_editSelected == EditTarget.TopBar);
-                Color tbBorder = tbSel ? new Color(255, 224, 110) : new Color(228, 198, 150) * 0.78f;
-                PixelUi.DrawPixelTileTarget(sb, _pixel, _topBarGroupRect, tbBorder, 0.06f);
-                // Bottom-right '+' resize grip to adjust HudScale directly in Edit Layout!
-                int px = PixelUi.Step(_vpH);
-                int g = Math.Clamp(Math.Max(20, _vpH / 32), 18, 32);
-                var gripRect = new Rectangle(_topBarGroupRect.Right - g / 2, _topBarGroupRect.Bottom - g / 2, g, g);
-                DrawStardewPixelButton(sb, gripRect, "+", tbSel ? new Color(224, 174, 62) : new Color(168, 122, 64),
-                    new Color(255, 224, 140), new Color(96, 56, 20), Color.White, 1, Math.Max(1, px / 2));
+                bool tbPeer = (_snappedPeerTarget == EditTarget.TopBar);
+                Color tbBorder = tbSel ? new Color(255, 224, 110) : (tbPeer ? new Color(69, 230, 255) : new Color(228, 198, 150) * 0.72f);
+                PixelUi.DrawPixelTileTarget(sb, _pixel, _topBarGroupRect, tbBorder, 0.05f);
+                if (tbSel)
+                    DrawOuterResizeHandle(sb, _topBarGroupRect);
             }
 
-            // Movable / Top<->Bottom flippable native Stardew Edit Layout toolbar (Move + +Key / Del / Reset / Cancel / Save)
-            PixelUi.DrawNativeDialogBox(sb, _pixel, _editToolbarRect, 0.96f, drawShadow: true);
+            // Glowing Magnetic Snap Guides, Dock Gap Badges & Live Dimensions Pill
+            DrawSnapGuides(sb);
 
-            float tbScale = Math.Clamp(_vpH / 920f, 0.70f, 1.25f);
+            // Movable / Top<->Bottom flippable UI-Mod-compatible Native Stardew Primary Toolbar
+            PixelUi.DrawNativeDialogBox(sb, _pixel, _editToolbarRect, 0.96f, drawShadow: true);
+            float tbScale = Math.Clamp(_vpH / 960f, 0.64f, 1.18f);
             string moveLbl = (_editBarNormY < 0.45f) ? GardenLang.L("Down", "Xuống") : GardenLang.L("Up", "Lên");
             PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editBarMoveBtnRect, moveLbl, new Color(226, 240, 255), tbScale, _vpH, drawShadow: false);
             PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editAddKeyBtnRect, GardenLang.L("+Key", "+Phím"), new Color(244, 232, 255), tbScale, _vpH, drawShadow: false);
-            bool canDel = (_editSelected == EditTarget.CustomKey && _editSelectedCustomId > 0);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editDelKeyBtnRect, GardenLang.L("Del", "Xóa"), canDel ? new Color(255, 228, 224) : (Color.White * 0.55f), tbScale, _vpH, drawShadow: false);
+            Color magTint = _cfg.LayoutMagnet ? new Color(196, 248, 255) : (Color.White * 0.65f);
+            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editMagnetBtnRect, GardenLang.L("MAG", "Hút"), magTint, tbScale, _vpH, drawShadow: false);
+            bool canUndo = _editUndoStack.Count > 0;
+            Color undoTint = canUndo ? new Color(255, 246, 214) : (Color.White * 0.48f);
+            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editUndoBtnRect, GardenLang.L("Undo", "Hoàn"), undoTint, tbScale, _vpH, drawShadow: false);
             PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editResetBtnRect, "Reset", Color.White, tbScale, _vpH, drawShadow: false);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editCancelBtnRect, GardenLang.L("Cancel", "Hủy"), new Color(255, 244, 220), tbScale, _vpH, drawShadow: false);
-            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editSaveBtnRect, GardenLang.L("Save", "Lưu"), new Color(232, 255, 230), tbScale, _vpH, drawShadow: false);
+            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editCancelBtnRect, GardenLang.L("Cancel", "Hủy"), new Color(255, 236, 224), tbScale, _vpH, drawShadow: false);
+            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editSaveBtnRect, GardenLang.L("Save", "Lưu"), new Color(224, 255, 222), tbScale, _vpH, drawShadow: false);
 
-            // In-Game PC Key Picker Modal
+            // Contextual Selected-Element Inspector Bar (Micro-Nudge, Size Step, Shape Lock, Match All, Tidy Align, Delete)
+            if (_editSelected != EditTarget.None && !_editInspectorRect.IsEmpty)
+                DrawEditInspectorBar(sb);
+
+            // Rapid Multi-Add PC Key Picker Modal
             if (_keyPickerOpen)
                 DrawKeyPickerModal(sb);
         }
 
+        private void DrawEditableCustomKey(SpriteBatch sb, CustomKeyButton btn, bool selected, bool snappedPeer)
+        {
+            Rectangle r = GetCustomKeyRect(btn);
+            int fontSize = Math.Max(1, Math.Min(r.Height / 18, r.Width / Math.Max(1, btn.Label.Length * 9)));
+            fontSize = Math.Clamp(fontSize, 1, Math.Max(2, _vpH / 180));
+            PixelUi.DrawCustomKeyButton(sb, _pixel, _bridge, r, btn.Label, btn.Shape, selected, _vpH, fontSize, 1.0f);
+
+            if (snappedPeer && !selected)
+            {
+                Color glow = new Color(69, 230, 255);
+                if (btn.Shape == 2)
+                {
+                    DrawRing(sb, new Vector2(r.Center.X, r.Center.Y), r.Width * 0.5f + 3f, glow * 0.90f);
+                }
+                else
+                {
+                    DrawRectOutline(sb, new Rectangle(r.X - 2, r.Y - 2, r.Width + 4, r.Height + 4), 3, glow * 0.90f);
+                }
+            }
+
+            if (selected)
+            {
+                Color selGold = new Color(255, 226, 98);
+                if (btn.Shape == 2)
+                {
+                    DrawRing(sb, new Vector2(r.Center.X, r.Center.Y), r.Width * 0.5f + 4f, selGold);
+                }
+                else
+                {
+                    var hl = new Rectangle(r.X - 3, r.Y - 3, r.Width + 6, r.Height + 6);
+                    DrawRectOutline(sb, hl, 3, selGold);
+                    PixelUi.DrawPixelTileTarget(sb, _pixel, hl, selGold, 0.04f);
+                }
+                DrawOuterResizeHandle(sb, r);
+            }
+            else if (!snappedPeer)
+            {
+                // Subtle frame for unselected keys so every button is clearly identifiable without clutter
+                if (btn.Shape == 2)
+                    DrawRing(sb, new Vector2(r.Center.X, r.Center.Y), r.Width * 0.5f + 1f, Color.White * 0.28f);
+                else
+                    DrawRectOutline(sb, r, 1, Color.White * 0.26f);
+            }
+        }
+
+        private void DrawOuterResizeHandle(SpriteBatch sb, Rectangle r)
+        {
+            int px = Math.Max(1, PixelUi.Step(_vpH) / 2);
+            int g = Math.Clamp(Math.Max(24, _vpH / 30), 22, 34);
+            // Centered exactly at (r.Right + 4, r.Bottom + 4) to match HitSelectedResizeHandle!
+            int hx = Math.Clamp(r.Right + 4 - g / 2, 2, Math.Max(2, _vpW - g - 2));
+            int hy = Math.Clamp(r.Bottom + 4 - g / 2, 2, Math.Max(2, _vpH - g - 2));
+            var gripRect = new Rectangle(hx, hy, g, g);
+            DrawStardewPixelButton(sb, gripRect, "+", new Color(230, 178, 56), new Color(255, 236, 158), new Color(96, 56, 20), Color.White, Math.Max(1, _vpH / 320), px);
+        }
+
+        private void DrawSnapGuides(SpriteBatch sb)
+        {
+            // 1. Glowing alignment & docking laser guides
+            for (int i = 0; i < _activeSnapGuides.Count; i++)
+            {
+                SnapGuide g = _activeSnapGuides[i];
+                Color col = g.Kind switch
+                {
+                    SnapGuideKind.PeerAlign => new Color(69, 230, 255),
+                    SnapGuideKind.PeerDock => new Color(92, 232, 144),
+                    SnapGuideKind.UiModEdge => new Color(200, 140, 255),
+                    _ => new Color(255, 216, 77)
+                };
+                if (g.Vertical)
+                {
+                    int x = (int)Math.Round(g.Pos);
+                    int y0 = Math.Clamp((int)Math.Floor(g.SpanStart), 0, _vpH);
+                    int y1 = Math.Clamp((int)Math.Ceiling(g.SpanEnd), 0, _vpH);
+                    int h = Math.Max(2, y1 - y0);
+                    sb.Draw(_pixel, new Rectangle(x - 2, y0, 5, h), col * 0.28f);
+                    sb.Draw(_pixel, new Rectangle(x, y0, 2, h), col * 0.96f);
+                }
+                else
+                {
+                    int y = (int)Math.Round(g.Pos);
+                    int x0 = Math.Clamp((int)Math.Floor(g.SpanStart), 0, _vpW);
+                    int x1 = Math.Clamp((int)Math.Ceiling(g.SpanEnd), 0, _vpW);
+                    int w = Math.Max(2, x1 - x0);
+                    sb.Draw(_pixel, new Rectangle(x0, y - 2, w, 5), col * 0.28f);
+                    sb.Draw(_pixel, new Rectangle(x0, y, w, 2), col * 0.96f);
+                }
+            }
+
+            // 2. Peer-dock distance badges (e.g. "10px")
+            Color mint = new Color(92, 232, 144);
+            for (int i = 0; i < _activeSnapGaps.Count; i++)
+            {
+                SnapGapBadge gb = _activeSnapGaps[i];
+                Rectangle gr = gb.GapRect;
+                if (gb.Horizontal)
+                {
+                    int cy = gr.Center.Y;
+                    sb.Draw(_pixel, new Rectangle(gr.X, cy - 1, Math.Max(2, gr.Width), 2), mint * 0.92f);
+                    sb.Draw(_pixel, new Rectangle(gr.X, cy - 6, 2, 12), mint * 0.92f);
+                    sb.Draw(_pixel, new Rectangle(gr.Right - 2, cy - 6, 2, 12), mint * 0.92f);
+                }
+                else
+                {
+                    int cx = gr.Center.X;
+                    sb.Draw(_pixel, new Rectangle(cx - 1, gr.Y, 2, Math.Max(2, gr.Height)), mint * 0.92f);
+                    sb.Draw(_pixel, new Rectangle(cx - 6, gr.Y, 12, 2), mint * 0.92f);
+                    sb.Draw(_pixel, new Rectangle(cx - 6, gr.Bottom - 2, 12, 2), mint * 0.92f);
+                }
+                if (!string.IsNullOrEmpty(gb.Text))
+                {
+                    int bw = Math.Max(34, gb.Text.Length * 9 + 10);
+                    int bh = Math.Max(18, _vpH / 44);
+                    int bx = Math.Clamp(gr.Center.X - bw / 2, 4, Math.Max(4, _vpW - bw - 4));
+                    int by = Math.Clamp(gr.Center.Y - bh / 2, 4, Math.Max(4, _vpH - bh - 4));
+                    var pill = new Rectangle(bx, by, bw, bh);
+                    sb.Draw(_pixel, pill, new Color(16, 24, 20) * 0.86f);
+                    DrawRectOutline(sb, pill, 1, mint * 0.90f);
+                    _bridge?.DrawCenteredString(sb, _pixel, gb.Text, pill, mint, 1);
+                }
+            }
+
+            // 3. Floating live position / size pill above active control while dragging/resizing
+            if (!string.IsNullOrEmpty(_editLiveBadgeText) && !_editLiveBadgeAnchor.IsEmpty)
+            {
+                int bh = Math.Max(24, _vpH / 34);
+                int bw = Math.Max(68, _editLiveBadgeText.Length * 10 + 18);
+                int bx = Math.Clamp(_editLiveBadgeAnchor.Center.X - bw / 2, Math.Max(6, _safeLeftPx + 4), Math.Max(6, _vpW - _safeRightPx - bw - 6));
+                int by = _editLiveBadgeAnchor.Y - bh - 10;
+                if (by < Math.Max(8, _safeTopPx + 6))
+                    by = Math.Min(_vpH - bh - 8, _editLiveBadgeAnchor.Bottom + 12);
+                var badgeR = new Rectangle(bx, by, bw, bh);
+                sb.Draw(_pixel, badgeR, new Color(18, 22, 30) * 0.88f);
+                DrawRectOutline(sb, badgeR, 2, new Color(255, 224, 102) * 0.92f);
+                _bridge?.DrawCenteredString(sb, _pixel, _editLiveBadgeText, badgeR, new Color(255, 246, 210), Math.Max(1, _vpH / 340));
+            }
+        }
+
+        private void DrawEditInspectorBar(SpriteBatch sb)
+        {
+            PixelUi.DrawNativeDialogBox(sb, _pixel, _editInspectorRect, 0.96f, drawShadow: true);
+
+            float fScale = Math.Clamp(_vpH / 980f, 0.60f, 1.12f);
+            int smallFs = Math.Max(1, _vpH / 340);
+
+            // Selected item summary badge
+            string selTitle = _editSelected switch
+            {
+                EditTarget.Joy => "JOY",
+                EditTarget.Tool => "USE",
+                EditTarget.Act => "ACT",
+                EditTarget.TopBar => "HUD",
+                EditTarget.Toolbar => "BAR",
+                EditTarget.CustomKey => FindCustomKeyById(_editSelectedCustomId)?.Label ?? "KEY",
+                _ => ""
+            };
+            string selDim = "";
+            if (_editSelected == EditTarget.CustomKey)
+            {
+                var cb = FindCustomKeyById(_editSelectedCustomId);
+                if (cb != null)
+                {
+                    Rectangle cr = GetCustomKeyRect(cb);
+                    selDim = $"{cr.Width}x{cr.Height}";
+                }
+            }
+            else if (_editSelected == EditTarget.TopBar) selDim = $"{(int)Math.Round(_cfg.HudScale * 100)}%";
+            else if (_editSelected == EditTarget.Toolbar) selDim = $"{(int)Math.Round(_cfg.ToolbarSize * 100)}%";
+            else
+            {
+                Rectangle er = GetEditRect(_editSelected);
+                if (!er.IsEmpty) selDim = $"{er.Width}x{er.Height}";
+            }
+
+            PixelUi.DrawNativeSubBox(sb, _pixel, _inspLabelRect, new Color(246, 232, 204), 0.94f);
+            string fullInfo = string.IsNullOrEmpty(selDim) ? selTitle : $"{selTitle} {selDim}";
+            DrawCenteredGameText(sb, _pixel, _bridge, fullInfo, _inspLabelRect, Game1.textColor, fScale * 0.92f, smallFs);
+
+            // Micro-nudge D-pad buttons (< ^ v >) + Size step (- / +)
+            Color nudgeTint = new Color(240, 244, 255);
+            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspLeftRect, "<", nudgeTint, fScale, _vpH, drawShadow: false);
+            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspUpRect, "^", nudgeTint, fScale, _vpH, drawShadow: false);
+            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspDownRect, "v", nudgeTint, fScale, _vpH, drawShadow: false);
+            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspRightRect, ">", nudgeTint, fScale, _vpH, drawShadow: false);
+
+            Color sizeTint = new Color(255, 244, 218);
+            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspMinusRect, "-", sizeTint, fScale, _vpH, drawShadow: false);
+            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspPlusRect, "+", sizeTint, fScale, _vpH, drawShadow: false);
+
+            if (_editSelected == EditTarget.CustomKey)
+            {
+                var cb = FindCustomKeyById(_editSelectedCustomId);
+                int sh = cb != null ? cb.Shape : 0;
+                string shapeLbl = sh switch
+                {
+                    1 => GardenLang.L("Sq", "Vuông"),
+                    2 => GardenLang.L("Circ", "Tròn"),
+                    _ => GardenLang.L("Rect", "CN")
+                };
+                Color shapeTint = sh == 2 ? new Color(224, 248, 255) : (sh == 1 ? new Color(236, 255, 230) : new Color(248, 238, 255));
+                if (!_inspShapeRect.IsEmpty)
+                    PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspShapeRect, shapeLbl, shapeTint, fScale, _vpH, drawShadow: false);
+
+                if (!_inspMatchRect.IsEmpty)
+                {
+                    string mLbl = _cfg.CustomKeys.Count >= 2 ? GardenLang.L("=ALL", "Đều") : "1:1";
+                    PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspMatchRect, mLbl, new Color(230, 244, 255), fScale, _vpH, drawShadow: false);
+                }
+
+                if (!_inspTidyRect.IsEmpty)
+                {
+                    PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspTidyRect, GardenLang.L("Align", "Xếp"), new Color(226, 255, 242), fScale, _vpH, drawShadow: false);
+                }
+
+                if (!_inspDelRect.IsEmpty)
+                {
+                    PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspDelRect, GardenLang.L("Del", "Xóa"), new Color(255, 224, 220), fScale, _vpH, drawShadow: false);
+                }
+            }
+            else if (_editSelected == EditTarget.Toolbar && !_inspFlipSideRect.IsEmpty)
+            {
+                string sideLbl = _cfg.ToolbarSide == 1 ? GardenLang.L("Left", "Trái") : GardenLang.L("Right", "Phải");
+                PixelUi.DrawNativeButton(sb, _pixel, _bridge, _inspFlipSideRect, sideLbl, new Color(228, 244, 255), fScale, _vpH, drawShadow: false);
+            }
+        }
+
         private void DrawKeyPickerModal(SpriteBatch sb)
         {
-            sb.Draw(_pixel, new Rectangle(0, 0, _vpW, _vpH), Color.Black * 0.54f);
+            sb.Draw(_pixel, new Rectangle(0, 0, _vpW, _vpH), Color.Black * 0.46f);
             PixelUi.DrawNativeDialogBox(sb, _pixel, _pickerPanelRect, 1f, drawShadow: true);
 
-            float fBase = Math.Clamp(_vpH / 840f, 0.72f, 1.35f);
-            int titleFs = Math.Max(2, _vpH / 250);
-            var hdrRect = new Rectangle(_pickerPanelRect.X + 18, _pickerPanelRect.Y + 10, _pickerPanelRect.Width - 120, Math.Max(36, _vpH / 16));
-            DrawCenteredGameText(sb, _pixel, _bridge, GardenLang.L("Choose a PC Key to Add", "Chọn phím PC để thêm"), hdrRect, Game1.textColor, fBase * 0.98f, titleFs);
+            float fBase = Math.Clamp(_vpH / 840f, 0.70f, 1.30f);
+            int titleFs = Math.Max(2, _vpH / 260);
+            int rightReserve = Math.Max(140, (_pickerPanelRect.Right - _pickerDoneRect.Left) + 18);
+            var hdrRect = new Rectangle(_pickerPanelRect.X + 18, _pickerPanelRect.Y + 8, Math.Max(120, _pickerPanelRect.Width - rightReserve - 24), Math.Max(34, _vpH / 16));
+            string hdrText = !string.IsNullOrEmpty(_pickerStatusText)
+                ? _pickerStatusText
+                : GardenLang.L($"Tap PC Keys to Add ({_cfg.CustomKeys.Count}/16)", $"Chạm phím PC để thêm ({_cfg.CustomKeys.Count}/16)");
+            DrawCenteredGameText(sb, _pixel, _bridge, hdrText, hdrRect, Game1.textColor, fBase * 0.92f, titleFs);
+
+            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _pickerDoneRect, GardenLang.L("Done", "Xong"), new Color(224, 255, 222), fBase * 0.88f, _vpH, drawShadow: false);
             PixelUi.DrawNativeCloseX(sb, _pickerCloseRect, 1f);
 
             int cellFs = Math.Max(1, _vpH / 300);
             for (int k = 0; k < PcKeyCatalog.Length; k++)
             {
                 Rectangle cell = GetKeyPickerCellRect(k);
+                int kc = (int)PcKeyCatalog[k].Key;
+                bool alreadyAdded = false;
+                for (int j = 0; j < _cfg.CustomKeys.Count; j++)
+                {
+                    if (_cfg.CustomKeys[j].KeyCode == kc) { alreadyAdded = true; break; }
+                }
                 PixelUi.DrawPixelPill(sb, _pixel, _bridge, cell, PcKeyCatalog[k].Label,
-                    (k < 12) ? PixelRole.Tool : PixelRole.CustomKey, false, _vpH, cellFs, 0.98f);
+                    alreadyAdded ? PixelRole.Action : ((k < 12) ? PixelRole.Tool : PixelRole.CustomKey),
+                    alreadyAdded, _vpH, cellFs, 0.98f);
+                if (alreadyAdded)
+                {
+                    DrawRectOutline(sb, cell, 2, new Color(92, 232, 144));
+                }
             }
         }
 
@@ -8428,7 +10257,7 @@ namespace SDVMobileControls
             const int cols = 12;
             int rows = (PcKeyCatalog.Length + cols - 1) / cols;
             int padX = Math.Max(14, _pickerPanelRect.Width / 50);
-            int topOffset = Math.Max(54, _pickerPanelRect.Height / 8);
+            int topOffset = Math.Max(56, _pickerPanelRect.Height / 8);
             int padB = Math.Max(14, _pickerPanelRect.Height / 28);
             int gap = Math.Max(6, _pickerPanelRect.Width / 120);
 
@@ -8442,33 +10271,51 @@ namespace SDVMobileControls
             return new Rectangle(_pickerPanelRect.X + padX + c * (cw + gap), _pickerPanelRect.Y + topOffset + r * (ch + gap), cw, ch);
         }
 
-        private void DrawEditableRectBox(SpriteBatch sb, Rectangle r, string label, Color accent, bool selected)
+        private void DrawDashedRectOutline(SpriteBatch sb, Rectangle r, int t, Color c, int dashLen, int gapLen)
+        {
+            int step = Math.Max(2, dashLen + gapLen);
+            for (int x = r.X; x < r.Right; x += step)
+            {
+                int w = Math.Min(dashLen, r.Right - x);
+                sb.Draw(_pixel, new Rectangle(x, r.Y, w, t), c);
+                sb.Draw(_pixel, new Rectangle(x, r.Bottom - t, w, t), c);
+            }
+            for (int y = r.Y; y < r.Bottom; y += step)
+            {
+                int h = Math.Min(dashLen, r.Bottom - y);
+                sb.Draw(_pixel, new Rectangle(r.X, y, t, h), c);
+                sb.Draw(_pixel, new Rectangle(r.Right - t, y, t, h), c);
+            }
+        }
+
+        private void DrawEditableRectBox(SpriteBatch sb, Rectangle r, string label, Color accent, bool selected, bool snappedPeer = false)
         {
             int px = PixelUi.Step(_vpH);
-            Color border = selected ? new Color(255, 232, 128) : accent * 0.90f;
-            sb.Draw(_pixel, r, accent * (selected ? 0.30f : 0.16f));
+            Color border = selected ? new Color(255, 232, 128) : (snappedPeer ? new Color(69, 230, 255) : accent * 0.88f);
+            sb.Draw(_pixel, r, accent * (selected ? 0.26f : 0.14f));
             PixelUi.DrawPixelTileTarget(sb, _pixel, r, border, 0.04f);
-            DrawRectOutline(sb, r, px, border * 0.55f);
+            DrawRectOutline(sb, r, selected || snappedPeer ? Math.Max(2, px) : px, border * (selected || snappedPeer ? 0.92f : 0.55f));
 
             int fs = Math.Max(1, Math.Min(r.Height / 18, Math.Max(2, _vpH / 240)));
             _bridge?.DrawCenteredString(sb, _pixel, label, r, Color.White, fs);
 
-            int g = Math.Clamp(Math.Min(r.Width, r.Height) / 3, 18, Math.Max(24, _vpH / 28));
-            var gripRect = new Rectangle(r.Right - g, r.Bottom - g, g, g);
-            DrawStardewPixelButton(sb, gripRect, "+", selected ? new Color(224, 174, 62) : new Color(168, 122, 64), new Color(255, 224, 140), new Color(96, 56, 20), Color.White, Math.Max(1, fs - 1), Math.Max(1, px / 2));
+            if (selected)
+                DrawOuterResizeHandle(sb, r);
         }
 
-        private void DrawEditableCircleBox(SpriteBatch sb, Vector2 center, float radius, string label, Color accent, bool selected)
+        private void DrawEditableCircleBox(SpriteBatch sb, Vector2 center, float radius, string label, Color accent, bool selected, bool snappedPeer = false)
         {
             int d = (int)(radius * 2f);
             var box = new Rectangle((int)(center.X - radius), (int)(center.Y - radius), d, d);
             PixelUi.DrawPixelMedallion(sb, _pixel, _bridge, box, label, selected ? PixelRole.Active : PixelRole.Neutral, selected, _vpH);
-            PixelUi.DrawPixelTileTarget(sb, _pixel, box, selected ? new Color(255, 232, 128) : accent * 0.85f, 0.04f);
+            Color ringCol = selected ? new Color(255, 232, 128) : (snappedPeer ? new Color(69, 230, 255) : accent * 0.85f);
+            if (selected || snappedPeer)
+                DrawRing(sb, center, radius + 3f, ringCol);
+            else
+                PixelUi.DrawPixelTileTarget(sb, _pixel, box, ringCol, 0.03f);
 
-            int px = PixelUi.Step(_vpH);
-            int g = Math.Max(22, _vpH / 28);
-            var gripRect = new Rectangle(box.Right - g, box.Bottom - g, g, g);
-            DrawStardewPixelButton(sb, gripRect, "+", selected ? new Color(224, 174, 62) : new Color(168, 122, 64), new Color(255, 224, 140), new Color(96, 56, 20), Color.White, 1, Math.Max(1, px / 2));
+            if (selected)
+                DrawOuterResizeHandle(sb, box);
         }
 
         private void DrawToolbarActionButton(SpriteBatch sb, Rectangle r, string text, Color tint, int fontSize)
@@ -8567,7 +10414,8 @@ namespace SDVMobileControls
         private void ComputeLayout(bool force = false)
         {
             MobileControlMode effMode = EffectiveMode;
-            bool isMp = Context.IsMultiplayer;
+            bool isMp = false;
+            try { isMp = Context.IsMultiplayer; } catch { }
             int maxItems = Game1.player != null ? Game1.player.MaxItems : 0;
             int uiW = Game1.uiViewport.Width;
             int uiH = Game1.uiViewport.Height;
@@ -8627,6 +10475,8 @@ namespace SDVMobileControls
             // 3. Safe Area + Multi-Column Vertical Toolbar FIRST (so Top Bar, Clock, Joystick & Action Buttons adapt dynamically to Left/Right edge & thickness!)
             _safeLeftPx = ComputeSafeLeftPx();
             _safeRightPx = ComputeSafeRightPx();
+            _safeTopPx = ComputeSafeTopPx();
+            _safeBottomPx = ComputeSafeBottomPx();
             if (_cfg.VerticalToolbar)
             {
                 _verticalToolbar.ComputeLayout(
@@ -8645,7 +10495,7 @@ namespace SDVMobileControls
             int topY = (int)(_cfg.TopBarY * _vpH);
             float hudScale = Math.Clamp(_cfg.HudScale, 0.65f, 1.50f);
             int pillH = (int)Math.Clamp(unit * 0.056f * hudScale, 22f, unit * 0.115f);
-            bool showChatBtn = Context.IsMultiplayer;
+            bool showChatBtn = isMp;
             bool showBag = _cfg.IsHudButtonVisible(0);
             bool showMap = _cfg.IsHudButtonVisible(1);
             bool showQst = _cfg.IsHudButtonVisible(2);
@@ -8898,44 +10748,138 @@ namespace SDVMobileControls
             _saveUpBtnRect = new Rectangle(_saveListRect.Right + sBtnGap, sListTop, sScrollW, sHalfScrollH);
             _saveDnBtnRect = new Rectangle(_saveListRect.Right + sBtnGap, sListTop + sHalfScrollH + sBtnGap, sScrollW, sListH - sHalfScrollH - sBtnGap);
 
-            // 4. Movable / Top<->Bottom flippable Edit Layout toolbar (Move/Flip + +Key / Del / Reset / Cancel / Save)
-            int ebH = (int)Math.Clamp(unit * 0.064f, 34f, unit * 0.088f);
-            int ebW = (int)(ebH * 1.95f);
-            int ebMoveW = (int)(ebH * 1.55f);
-            int ebGap = Math.Max(6, ebH / 6);
-            int pad = Math.Max(8, ebH / 5);
-            int totalW = ebMoveW + ebGap + ebW * 5 + ebGap * 4 + pad * 2;
-            int maxAvailW = Math.Max(260, _vpW - _safeLeftPx - _safeRightPx - 16);
+            // 4. Movable / Top<->Bottom flippable Edit Layout toolbar (Move/Flip + +Key / MAG / Undo / Reset / Cancel / Save)
+            int ebH = (int)Math.Clamp(unit * 0.062f, 34f, unit * 0.084f);
+            int ebW = (int)(ebH * 1.82f);
+            int ebShortW = (int)(ebH * 1.62f);
+            int ebMoveW = (int)(ebH * 1.52f);
+            int ebGap = Math.Max(5, ebH / 7);
+            int pad = Math.Max(7, ebH / 5);
+            int totalW = ebMoveW + ebShortW * 2 + ebW * 4 + ebGap * 6 + pad * 2;
+            int maxAvailW = Math.Max(280, _vpW - _safeLeftPx - _safeRightPx - 16);
             if (totalW > maxAvailW)
             {
                 float sc = maxAvailW / (float)totalW;
-                ebW = Math.Max(46, (int)(ebW * sc));
-                ebMoveW = Math.Max(42, (int)(ebMoveW * sc));
-                ebGap = Math.Max(4, (int)(ebGap * sc));
-                pad = Math.Max(5, (int)(pad * sc));
-                totalW = ebMoveW + ebGap + ebW * 5 + ebGap * 4 + pad * 2;
+                ebW = Math.Max(42, (int)(ebW * sc));
+                ebShortW = Math.Max(38, (int)(ebShortW * sc));
+                ebMoveW = Math.Max(38, (int)(ebMoveW * sc));
+                ebGap = Math.Max(3, (int)(ebGap * sc));
+                pad = Math.Max(4, (int)(pad * sc));
+                totalW = ebMoveW + ebShortW * 2 + ebW * 4 + ebGap * 6 + pad * 2;
             }
             int totalH = ebH + pad * 2;
             int minTbX = Math.Max(6, _safeLeftPx + 4);
             int maxTbX = Math.Max(minTbX, _vpW - totalW - Math.Max(6, _safeRightPx + 4));
             int tbX = Math.Clamp((int)Math.Round(_editBarNormX * _vpW - totalW * 0.5f), minTbX, maxTbX);
-            int tbY = Math.Clamp((int)Math.Round(_editBarNormY * _vpH), 6, Math.Max(6, _vpH - totalH - 6));
+            int tbY = Math.Clamp((int)Math.Round(_editBarNormY * _vpH), Math.Max(6, _safeTopPx + 4), Math.Max(6, _vpH - _safeBottomPx - totalH - 6));
 
             _editToolbarRect = new Rectangle(tbX, tbY, totalW, totalH);
             int bx = tbX + pad;
             _editBarMoveBtnRect = new Rectangle(bx, tbY + pad, ebMoveW, ebH); bx += ebMoveW + ebGap;
             _editAddKeyBtnRect  = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
-            _editDelKeyBtnRect  = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
+            _editMagnetBtnRect  = new Rectangle(bx, tbY + pad, ebShortW, ebH); bx += ebShortW + ebGap;
+            _editUndoBtnRect    = new Rectangle(bx, tbY + pad, ebShortW, ebH); bx += ebShortW + ebGap;
             _editResetBtnRect   = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
             _editCancelBtnRect  = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
             _editSaveBtnRect    = new Rectangle(bx, tbY + pad, ebW, ebH);
 
-            // 5. In-Game PC Key Picker modal rect
+            // 4b. Contextual Selected-Element Inspector Bar (Micro-Nudge, Size Step, Shape Lock, Match All, Tidy Align, Delete)
+            _editInspectorRect = Rectangle.Empty;
+            _inspLabelRect = Rectangle.Empty;
+            _inspLeftRect = Rectangle.Empty;
+            _inspUpRect = Rectangle.Empty;
+            _inspDownRect = Rectangle.Empty;
+            _inspRightRect = Rectangle.Empty;
+            _inspMinusRect = Rectangle.Empty;
+            _inspPlusRect = Rectangle.Empty;
+            _inspShapeRect = Rectangle.Empty;
+            _inspMatchRect = Rectangle.Empty;
+            _inspTidyRect = Rectangle.Empty;
+            _inspFlipSideRect = Rectangle.Empty;
+            _inspDelRect = Rectangle.Empty;
+
+            if (_editMode && _editSelected != EditTarget.None && _editSelected != EditTarget.EditMenuBar)
+            {
+                bool isCk = (_editSelected == EditTarget.CustomKey);
+                bool hasTidy = isCk && _cfg.CustomKeys.Count >= 2;
+                bool isTb = (_editSelected == EditTarget.Toolbar);
+
+                int ih = (int)Math.Clamp(unit * 0.056f, 32f, unit * 0.076f);
+                int iPad = Math.Max(6, ih / 5);
+                int iGap = Math.Max(4, ih / 8);
+                int iLblW = (int)(ih * 2.55f);
+                int iSqW = (int)(ih * 1.04f);
+                int iActW = (int)(ih * 1.58f);
+
+                int countSq = 6; // < ^ v > - +
+                int countAct = isCk ? (hasTidy ? 4 : 3) : (isTb ? 1 : 0);
+                int totalItems = 1 + countSq + countAct;
+                int iTotalW = iPad * 2 + iLblW + iSqW * countSq + iActW * countAct + iGap * (totalItems - 1);
+
+                if (iTotalW > maxAvailW)
+                {
+                    float isc = maxAvailW / (float)iTotalW;
+                    iLblW = Math.Max(54, (int)(iLblW * isc));
+                    iSqW = Math.Max(26, (int)(iSqW * isc));
+                    iActW = Math.Max(40, (int)(iActW * isc));
+                    iGap = Math.Max(2, (int)(iGap * isc));
+                    iPad = Math.Max(4, (int)(iPad * isc));
+                    iTotalW = iPad * 2 + iLblW + iSqW * countSq + iActW * countAct + iGap * (totalItems - 1);
+                }
+                int iTotalH = ih + iPad * 2;
+                int ix = Math.Clamp((_vpW - iTotalW) / 2, minTbX, Math.Max(minTbX, _vpW - iTotalW - Math.Max(6, _safeRightPx + 4)));
+                int bottomY = Math.Max(Math.Max(6, _safeTopPx + 4), _vpH - _safeBottomPx - iTotalH - 8);
+                int topSlotY = Math.Max(6, _safeTopPx + 6);
+                int iy = (_editBarNormY < 0.45f) ? bottomY : topSlotY;
+
+                // Auto-avoid overlapping the currently selected control if possible!
+                Rectangle selR = (_editSelected == EditTarget.CustomKey)
+                    ? GetCustomKeyRect(FindCustomKeyById(_editSelectedCustomId))
+                    : GetEditRect(_editSelected);
+                var candInsp = new Rectangle(ix, iy, iTotalW, iTotalH);
+                if (!selR.IsEmpty && candInsp.Intersects(selR))
+                {
+                    int altY = (iy == bottomY) ? topSlotY : bottomY;
+                    var altCand = new Rectangle(ix, altY, iTotalW, iTotalH);
+                    if (!altCand.Intersects(_editToolbarRect) && !altCand.Intersects(selR))
+                        iy = altY;
+                }
+
+                _editInspectorRect = new Rectangle(ix, iy, iTotalW, iTotalH);
+                int icx = ix + iPad;
+                int icy = iy + iPad;
+                _inspLabelRect = new Rectangle(icx, icy, iLblW, ih); icx += iLblW + iGap;
+                _inspLeftRect  = new Rectangle(icx, icy, iSqW, ih); icx += iSqW + iGap;
+                _inspUpRect    = new Rectangle(icx, icy, iSqW, ih); icx += iSqW + iGap;
+                _inspDownRect  = new Rectangle(icx, icy, iSqW, ih); icx += iSqW + iGap;
+                _inspRightRect = new Rectangle(icx, icy, iSqW, ih); icx += iSqW + iGap;
+                _inspMinusRect = new Rectangle(icx, icy, iSqW, ih); icx += iSqW + iGap;
+                _inspPlusRect  = new Rectangle(icx, icy, iSqW, ih); icx += iSqW + iGap;
+
+                if (isCk)
+                {
+                    _inspShapeRect = new Rectangle(icx, icy, iActW, ih); icx += iActW + iGap;
+                    _inspMatchRect = new Rectangle(icx, icy, iActW, ih); icx += iActW + iGap;
+                    if (hasTidy)
+                    {
+                        _inspTidyRect = new Rectangle(icx, icy, iActW, ih); icx += iActW + iGap;
+                    }
+                    _inspDelRect = new Rectangle(icx, icy, iActW, ih);
+                }
+                else if (isTb)
+                {
+                    _inspFlipSideRect = new Rectangle(icx, icy, iActW, ih);
+                }
+            }
+
+            // 5. In-Game PC Key Picker modal rect (with Done button for rapid multi-add!)
             int pw = (int)(_vpW * 0.84f);
             int ph = (int)(_vpH * 0.78f);
             _pickerPanelRect = new Rectangle((_vpW - pw) / 2, (_vpH - ph) / 2, pw, ph);
             int closeS = Math.Max(34, ph / 11);
             _pickerCloseRect = new Rectangle(_pickerPanelRect.Right - closeS - 12, _pickerPanelRect.Y + 10, closeS, closeS);
+            int doneW = Math.Max(78, (int)(closeS * 2.15f));
+            _pickerDoneRect = new Rectangle(_pickerCloseRect.Left - doneW - 10, _pickerCloseRect.Y, doneW, closeS);
         }
 
         private Rectangle NormToRect(float nx, float ny, float nw, float nh)

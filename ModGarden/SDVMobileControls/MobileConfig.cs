@@ -75,12 +75,13 @@ namespace SDVMobileControls
         public float Y { get; set; } = 0.05f;
         public float W { get; set; } = 0.068f;
         public float H { get; set; } = 0.105f;
+        public int Shape { get; set; } = 0; // 0 = Rectangle, 1 = Square (locked 1:1), 2 = Circle (locked 1:1)
     }
 
     public sealed class MobileConfig
     {
         public MobileControlMode Mode { get; set; } = MobileControlMode.InvisibleJoystick2Btn;
-        public bool AutoTool { get; set; } = false; // Default OFF
+        public bool AutoTool { get; set; } = false; // Auto-ON in Tap-to-Move, OFF by default in Joystick modes
         public bool AutoAttack { get; set; } = false; // Default OFF
         public bool PinchZoom { get; set; } = true;
         public bool ShowTouchHint { get; set; } = false; // Default OFF (no flashing on invisible buttons!)
@@ -119,6 +120,7 @@ namespace SDVMobileControls
         public float ToolbarY { get; set; } = 0.50f;              // 0.0..1.0 vertical alignment when shorter than screen height
         public bool ShowToolHitLocation { get; set; } = false;    // Default OFF: red tool hit box disabled (green/red seed/furniture placement still shows!)
         public bool PureGamepadMode { get; set; } = false;        // Pure Gamepad Mode (disables virtual touch HUD & touch interceptors from boot)
+        public bool LayoutMagnet { get; set; } = true;            // Magnetic snap + smart guides in Edit Layout (default ON!)
 
         // Normalized layout (0..1 of viewport) for Invisible Mode: Left Joystick Rect + 2 Right Vertical Rectangular Bars
         public float InvJoyX { get; set; }
@@ -269,37 +271,156 @@ namespace SDVMobileControls
             Revision++;
         }
 
-        public CustomKeyButton AddCustomKey(string label, int keyCode)
+        public sealed class LayoutSnapshot
+        {
+            public float InvJoyX, InvJoyY, InvJoyW, InvJoyH;
+            public float InvToolX, InvToolY, InvToolW, InvToolH;
+            public float InvActX, InvActY, InvActW, InvActH;
+            public float VisJoyX, VisJoyY, VisJoyR;
+            public float VisToolX, VisToolY, VisToolR;
+            public float VisActX, VisActY, VisActR;
+            public float TopBarX, TopBarY, HudScale, PcKeyScale;
+            public float ToolbarSize, ToolbarY;
+            public int ToolbarSide, ToolbarColumns, ToolbarVisibleRows;
+            public List<CustomKeyButton> CustomKeys;
+        }
+
+        public LayoutSnapshot CaptureLayoutSnapshot()
+        {
+            var copy = new List<CustomKeyButton>(CustomKeys.Count);
+            for (int i = 0; i < CustomKeys.Count; i++)
+            {
+                var b = CustomKeys[i];
+                copy.Add(new CustomKeyButton
+                {
+                    Id = b.Id,
+                    Label = b.Label,
+                    KeyCode = b.KeyCode,
+                    X = b.X,
+                    Y = b.Y,
+                    W = b.W,
+                    H = b.H,
+                    Shape = b.Shape
+                });
+            }
+            return new LayoutSnapshot
+            {
+                InvJoyX = InvJoyX, InvJoyY = InvJoyY, InvJoyW = InvJoyW, InvJoyH = InvJoyH,
+                InvToolX = InvToolX, InvToolY = InvToolY, InvToolW = InvToolW, InvToolH = InvToolH,
+                InvActX = InvActX, InvActY = InvActY, InvActW = InvActW, InvActH = InvActH,
+                VisJoyX = VisJoyX, VisJoyY = VisJoyY, VisJoyR = VisJoyR,
+                VisToolX = VisToolX, VisToolY = VisToolY, VisToolR = VisToolR,
+                VisActX = VisActX, VisActY = VisActY, VisActR = VisActR,
+                TopBarX = TopBarX, TopBarY = TopBarY, HudScale = HudScale, PcKeyScale = PcKeyScale,
+                ToolbarSize = ToolbarSize, ToolbarY = ToolbarY,
+                ToolbarSide = ToolbarSide, ToolbarColumns = ToolbarColumns, ToolbarVisibleRows = ToolbarVisibleRows,
+                CustomKeys = copy
+            };
+        }
+
+        public void RestoreLayoutSnapshot(LayoutSnapshot s)
+        {
+            if (s == null) return;
+            InvJoyX = s.InvJoyX; InvJoyY = s.InvJoyY; InvJoyW = s.InvJoyW; InvJoyH = s.InvJoyH;
+            InvToolX = s.InvToolX; InvToolY = s.InvToolY; InvToolW = s.InvToolW; InvToolH = s.InvToolH;
+            InvActX = s.InvActX; InvActY = s.InvActY; InvActW = s.InvActW; InvActH = s.InvActH;
+            VisJoyX = s.VisJoyX; VisJoyY = s.VisJoyY; VisJoyR = s.VisJoyR;
+            VisToolX = s.VisToolX; VisToolY = s.VisToolY; VisToolR = s.VisToolR;
+            VisActX = s.VisActX; VisActY = s.VisActY; VisActR = s.VisActR;
+            TopBarX = s.TopBarX; TopBarY = s.TopBarY; HudScale = s.HudScale; PcKeyScale = s.PcKeyScale;
+            ToolbarSize = s.ToolbarSize; ToolbarY = s.ToolbarY;
+            ToolbarSide = s.ToolbarSide; ToolbarColumns = s.ToolbarColumns; ToolbarVisibleRows = s.ToolbarVisibleRows;
+            CustomKeys.Clear();
+            if (s.CustomKeys != null)
+            {
+                for (int i = 0; i < s.CustomKeys.Count; i++)
+                {
+                    var b = s.CustomKeys[i];
+                    CustomKeys.Add(new CustomKeyButton
+                    {
+                        Id = b.Id, Label = b.Label, KeyCode = b.KeyCode,
+                        X = b.X, Y = b.Y, W = b.W, H = b.H, Shape = b.Shape
+                    });
+                }
+            }
+            Revision++;
+        }
+
+        public CustomKeyButton AddCustomKey(string label, int keyCode, int anchorKeyId = -1)
         {
             if (CustomKeys.Count >= 16)
                 return null;
 
             int nextId = 1;
+            CustomKeyButton anchor = null;
             foreach (var b in CustomKeys)
+            {
                 if (b.Id >= nextId) nextId = b.Id + 1;
+                if (anchorKeyId > 0 && b.Id == anchorKeyId) anchor = b;
+            }
+            if (anchor == null && CustomKeys.Count > 0)
+                anchor = CustomKeys[CustomKeys.Count - 1];
+
+            float defW = anchor != null ? Math.Clamp(anchor.W, 0.035f, 0.35f) : 0.068f;
+            float defH = anchor != null ? Math.Clamp(anchor.H, 0.050f, 0.45f) : 0.105f;
+            int defShape = anchor != null ? Math.Clamp(anchor.Shape, 0, 2) : 0;
+
+            bool IsSpotFree(float cx, float cy)
+            {
+                if (cx < 0.03f || cy < 0.05f || cx + defW > 0.96f || cy + defH > 0.93f)
+                    return false;
+                for (int i = 0; i < CustomKeys.Count; i++)
+                {
+                    var o = CustomKeys[i];
+                    if (Math.Abs((cx + defW * 0.5f) - (o.X + o.W * 0.5f)) < (defW + o.W) * 0.46f &&
+                        Math.Abs((cy + defH * 0.5f) - (o.Y + o.H * 0.5f)) < (defH + o.H) * 0.46f)
+                        return false;
+                }
+                return true;
+            }
 
             float x = 0.56f;
             float y = 0.16f;
-            for (int slot = 0; slot < 16; slot++)
+            bool found = false;
+
+            // Smart magnetic neighbor spawn: place right next to selected/last PC key with matching size & shape!
+            if (anchor != null)
             {
-                int col = slot % 4;
-                int row = slot / 4;
-                float cx = Math.Clamp(0.56f + col * 0.085f, 0.05f, 0.90f);
-                float cy = Math.Clamp(0.16f + row * 0.135f, 0.08f, 0.84f);
-                bool overlap = false;
-                for (int i = 0; i < CustomKeys.Count; i++)
+                float gapX = 0.012f;
+                float gapY = 0.018f;
+                float[,] candidates = new float[,]
                 {
-                    if (Math.Abs(CustomKeys[i].X - cx) < 0.045f && Math.Abs(CustomKeys[i].Y - cy) < 0.065f)
+                    { anchor.X + anchor.W + gapX, anchor.Y },
+                    { anchor.X, anchor.Y + anchor.H + gapY },
+                    { anchor.X - defW - gapX, anchor.Y },
+                    { anchor.X, anchor.Y - defH - gapY }
+                };
+                for (int ci = 0; ci < 4; ci++)
+                {
+                    if (IsSpotFree(candidates[ci, 0], candidates[ci, 1]))
                     {
-                        overlap = true;
+                        x = candidates[ci, 0];
+                        y = candidates[ci, 1];
+                        found = true;
                         break;
                     }
                 }
-                if (!overlap)
+            }
+
+            if (!found)
+            {
+                for (int slot = 0; slot < 16; slot++)
                 {
-                    x = cx;
-                    y = cy;
-                    break;
+                    int col = slot % 4;
+                    int row = slot / 4;
+                    float cx = Math.Clamp(0.56f + col * (defW + 0.015f), 0.05f, 0.90f);
+                    float cy = Math.Clamp(0.16f + row * (defH + 0.025f), 0.08f, 0.84f);
+                    if (IsSpotFree(cx, cy))
+                    {
+                        x = cx;
+                        y = cy;
+                        break;
+                    }
                 }
             }
 
@@ -311,8 +432,9 @@ namespace SDVMobileControls
                 KeyCode = keyCode,
                 X = x,
                 Y = y,
-                W = 0.068f,
-                H = 0.105f
+                W = defW,
+                H = defH,
+                Shape = defShape
             };
             CustomKeys.Add(btn);
             Save();
@@ -576,6 +698,7 @@ namespace SDVMobileControls
                             sawToolHitbox2 = true;
                             break;
                         case "puregamepad": PureGamepadMode = ParseBool(v, PureGamepadMode); break;
+                        case "layoutmagnet": LayoutMagnet = ParseBool(v, true); break;
 
                         case "inv_joy_x": InvJoyX = ParseFloat(v, InvJoyX, 0.0f, 0.90f); break;
                         case "inv_joy_y": InvJoyY = ParseFloat(v, InvJoyY, 0.0f, 0.90f); break;
@@ -639,7 +762,7 @@ namespace SDVMobileControls
                 if (!sawTouchHint2)
                     ShowTouchHint = false;
                 if (!sawAutoTool2)
-                    AutoTool = false;
+                    AutoTool = (Mode == MobileControlMode.TapToMove);
                 if (!sawToolHitbox2)
                     ShowToolHitLocation = false;
                 Revision++;
@@ -657,6 +780,9 @@ namespace SDVMobileControls
             if (parts.Length < 7) return;
             if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int id)) return;
             if (!int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int kc) || kc <= 0) return;
+            int shape = 0;
+            if (parts.Length >= 8 && int.TryParse(parts[7], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sh))
+                shape = Math.Clamp(sh, 0, 2);
 
             CustomKeys.Add(new CustomKeyButton
             {
@@ -666,7 +792,8 @@ namespace SDVMobileControls
                 X = ParseFloat(parts[3], 0.80f, 0.0f, 0.95f),
                 Y = ParseFloat(parts[4], 0.15f, 0.0f, 0.92f),
                 W = ParseFloat(parts[5], 0.068f, 0.035f, 0.35f),
-                H = ParseFloat(parts[6], 0.105f, 0.050f, 0.45f)
+                H = ParseFloat(parts[6], 0.105f, 0.050f, 0.45f),
+                Shape = shape
             });
         }
 
@@ -717,6 +844,7 @@ namespace SDVMobileControls
                 sb.AppendLine($"tby={ToolbarY.ToString("0.000", CultureInfo.InvariantCulture)}");
                 sb.AppendLine($"toolhitbox2={(ShowToolHitLocation ? 1 : 0)}");
                 sb.AppendLine($"puregamepad={(PureGamepadMode ? 1 : 0)}");
+                sb.AppendLine($"layoutmagnet={(LayoutMagnet ? 1 : 0)}");
                 sb.AppendLine($"inv_joy_x={F(InvJoyX)}");
                 sb.AppendLine($"inv_joy_y={F(InvJoyY)}");
                 sb.AppendLine($"inv_joy_w={F(InvJoyW)}");
@@ -759,7 +887,7 @@ namespace SDVMobileControls
 
                 foreach (var b in CustomKeys)
                 {
-                    sb.AppendLine($"ckey={b.Id}|{SanitizeLabel(b.Label)}|{b.KeyCode}|{F(b.X)}|{F(b.Y)}|{F(b.W)}|{F(b.H)}");
+                    sb.AppendLine($"ckey={b.Id}|{SanitizeLabel(b.Label)}|{b.KeyCode}|{F(b.X)}|{F(b.Y)}|{F(b.W)}|{F(b.H)}|{Math.Clamp(b.Shape, 0, 2)}");
                 }
 
                 string tmpPath = _path + ".tmp";

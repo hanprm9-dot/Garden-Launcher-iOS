@@ -233,6 +233,34 @@ void sdv_copy_to_clipboard(const char *utf8) {
         }
     });
 }
+
+__attribute__((visibility("default")))
+void sdv_trigger_haptic(int32_t style) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static CFAbsoluteTime sLastHapticTime = 0;
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (now - sLastHapticTime < 0.035) return;
+        sLastHapticTime = now;
+        if (@available(iOS 10.0, *)) {
+            if (style <= 0) {
+                static UISelectionFeedbackGenerator *sSelGen = nil;
+                if (!sSelGen) sSelGen = [[UISelectionFeedbackGenerator alloc] init];
+                [sSelGen selectionChanged];
+                [sSelGen prepare];
+            } else if (style == 1) {
+                static UIImpactFeedbackGenerator *sLightGen = nil;
+                if (!sLightGen) sLightGen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+                [sLightGen impactOccurred];
+                [sLightGen prepare];
+            } else {
+                static UIImpactFeedbackGenerator *sMedGen = nil;
+                if (!sMedGen) sMedGen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+                [sMedGen impactOccurred];
+                [sMedGen prepare];
+            }
+        }
+    });
+}
 static volatile int32_t gBootSmapiStarted = 0;
 static double gBootLivePct = 0.02;
 static NSInteger gBootLiveStep = 0;

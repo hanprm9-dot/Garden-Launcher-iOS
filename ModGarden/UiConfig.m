@@ -245,6 +245,7 @@ static long long sdvNextRev(void) {
 @property(nonatomic, copy) NSString *label;
 @property(nonatomic, assign) NSInteger keyCode;
 @property(nonatomic, assign) float x, y, w, h;
+@property(nonatomic, assign) NSInteger shape; // 0=Rect, 1=Square, 2=Circle
 @end
 @implementation SDVCustomKeyEntry @end
 
@@ -401,6 +402,7 @@ static long long sdvNextRev(void) {
     NSString *p = [gd stringByAppendingPathComponent:@"sdv_mobile_ctrl.cfg"];
     NSString *raw = [NSString stringWithContentsOfFile:p encoding:NSUTF8StringEncoding error:nil];
     if (!raw.length) return c;
+    BOOL hasAutoTool2 = NO;
     for (NSString *line in [raw componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
         NSRange eq = [line rangeOfString:@"="];
         if (eq.location == NSNotFound) continue;
@@ -411,6 +413,7 @@ static long long sdvNextRev(void) {
             c.mode = (m >= 1 && m <= 4) ? m : 1;
         } else if ([k isEqualToString:@"autotool2"]) {
             c.autoTool = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
+            hasAutoTool2 = YES;
         } else if ([k isEqualToString:@"autoattack"]) {
             c.autoAttack = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
         } else if ([k isEqualToString:@"pinchzoom"]) {
@@ -526,9 +529,13 @@ static long long sdvNextRev(void) {
                 e.y = sdvClampf(pts[4].floatValue, 0.0f, 0.92f);
                 e.w = sdvClampf(pts[5].floatValue, 0.035f, 0.35f);
                 e.h = sdvClampf(pts[6].floatValue, 0.050f, 0.45f);
+                e.shape = (pts.count >= 8) ? MAX(0, MIN(2, pts[7].integerValue)) : 0;
                 [c.customKeys addObject:e];
             }
         }
+    }
+    if (!hasAutoTool2) {
+        c.autoTool = (c.mode == 3);
     }
     return c;
 }
@@ -597,7 +604,7 @@ static long long sdvNextRev(void) {
         for (NSString *line in [existing componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
             NSString *tr = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (!tr.length) continue;
-            if ([tr hasPrefix:@"inv_"] || [tr hasPrefix:@"vis_"]) {
+            if ([tr hasPrefix:@"inv_"] || [tr hasPrefix:@"vis_"] || [tr hasPrefix:@"layoutmagnet="]) {
                 [extraLines addObject:tr];
             }
         }
@@ -654,8 +661,8 @@ static long long sdvNextRev(void) {
         [s appendFormat:@"%@\n", ex];
     }
     for (SDVCustomKeyEntry *e in self.customKeys) {
-        [s appendFormat:@"ckey=%ld|%@|%ld|%.3f|%.3f|%.3f|%.3f\n",
-            (long)e.keyId, e.label ?: @"KEY", (long)e.keyCode, e.x, e.y, e.w, e.h];
+        [s appendFormat:@"ckey=%ld|%@|%ld|%.3f|%.3f|%.3f|%.3f|%ld\n",
+            (long)e.keyId, e.label ?: @"KEY", (long)e.keyCode, e.x, e.y, e.w, e.h, (long)MAX(0, MIN(2, e.shape))];
     }
     [s writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
 

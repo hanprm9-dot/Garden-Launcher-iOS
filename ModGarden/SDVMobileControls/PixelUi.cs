@@ -393,6 +393,119 @@ namespace SDVMobileControls
             }
         }
 
+        /// <summary>
+        /// Draws a custom PC Key button in Rectangle (0), Square (1), or true Circle (2) shape,
+        /// honoring PcKeyStyle (Pixel 16-bit vs Smooth Glass), PcKeyColor, and PcKeyOpacity.
+        /// </summary>
+        public static void DrawCustomKeyButton(
+            SpriteBatch sb,
+            Texture2D pixel,
+            PadBridge bridge,
+            Rectangle r,
+            string label,
+            int shape,
+            bool pressed,
+            int vpH,
+            int fontSizeOverride = -1,
+            float alphaScale = 1.0f)
+        {
+            if (sb == null || pixel == null || r.Width < 8 || r.Height < 8)
+                return;
+
+            if (shape != 2)
+            {
+                DrawPixelPill(sb, pixel, bridge, r, label, PixelRole.CustomKey, pressed, vpH, fontSizeOverride, alphaScale);
+                return;
+            }
+
+            // Shape 2: Crisp Circular PC Key Button (1:1 circle honoring PcKeyStyle / PcKeyColor / PcKeyOpacity!)
+            EnsurePixelCircleTextures(sb.GraphicsDevice);
+            int style = PcKeyStyle;
+            Color baseCol = PcKeyColor;
+            if (pressed)
+            {
+                float luma0 = Luminance(baseCol);
+                baseCol = (luma0 > 180f)
+                    ? BlendRgb(baseCol, new Color(255, 224, 132), 0.38f)
+                    : ShiftBrightness(baseCol, 1.26f, 18);
+            }
+
+            float finalAlpha = Math.Clamp(alphaScale * PcKeyOpacity, 0.14f, 1.0f);
+            bool lightSurface = Luminance(baseCol) > 168f;
+            int px = Step(vpH);
+            if (r.Width < px * 6 || r.Height < px * 6)
+                px = Math.Max(1, Math.Min(r.Width, r.Height) / 6);
+
+            int side = Math.Min(r.Width, r.Height);
+            var circR = new Rectangle(r.X + (r.Width - side) / 2, r.Y + (r.Height - side) / 2, side, side);
+            var outerR = new Rectangle(circR.X - px, circR.Y - px, circR.Width + px * 2, circR.Height + px * 2);
+            var shadowR = new Rectangle(circR.X, circR.Y + Math.Max(2, px), circR.Width, circR.Height);
+
+            if (_pxCircleFill != null && _pxCircleRing != null)
+            {
+                Color fillCol = style == 1 ? baseCol * (0.86f * finalAlpha) : baseCol * (0.94f * finalAlpha);
+                Color outerCol = ShiftBrightness(baseCol, 0.34f, -18) * (0.94f * finalAlpha);
+                Color rimCol = pressed
+                    ? new Color(255, 232, 138) * (0.96f * finalAlpha)
+                    : ShiftBrightness(baseCol, 1.48f, 36) * (0.86f * finalAlpha);
+
+                sb.Draw(_pxCircleFill, shadowR, new Color(12, 8, 6) * (0.34f * finalAlpha));
+                sb.Draw(_pxCircleRing, outerR, outerCol);
+                sb.Draw(_pxCircleFill, circR, fillCol);
+                sb.Draw(_pxCircleRing, circR, rimCol);
+            }
+
+            if (!string.IsNullOrEmpty(label))
+            {
+                int dy = pressed ? Math.Max(1, px / 2) : 0;
+                Color ink = lightSurface
+                    ? (new Color(38, 22, 12) * Math.Clamp(finalAlpha * 1.12f, 0.45f, 1.0f))
+                    : (new Color(255, 250, 238) * Math.Clamp(finalAlpha * 1.12f, 0.45f, 1.0f));
+                Color shCol = lightSurface
+                    ? (Color.White * (0.45f * finalAlpha))
+                    : (new Color(14, 10, 8) * (0.62f * finalAlpha));
+
+                bool drewSmoothFont = false;
+                if (style == 1)
+                {
+                    try
+                    {
+                        if (Game1.smallFont != null)
+                        {
+                            Vector2 rawSz = Game1.smallFont.MeasureString(label);
+                            if (rawSz.X > 1f && rawSz.Y > 1f)
+                            {
+                                float targetH = side * 0.44f;
+                                float sc = targetH / rawSz.Y;
+                                float maxW = Math.Max(8f, side * 0.72f);
+                                if (rawSz.X * sc > maxW)
+                                    sc = maxW / rawSz.X;
+                                sc = Math.Clamp(sc, 0.36f, 1.25f);
+                                Vector2 scaled = rawSz * sc;
+                                Vector2 pos = new Vector2(
+                                    circR.X + (circR.Width - scaled.X) * 0.5f,
+                                    circR.Y + dy + (circR.Height - scaled.Y) * 0.5f + 1f);
+                                sb.DrawString(Game1.smallFont, label, pos + new Vector2(1f, 1f), shCol, 0f, Vector2.Zero, sc, SpriteEffects.None, 0f);
+                                sb.DrawString(Game1.smallFont, label, pos, ink, 0f, Vector2.Zero, sc, SpriteEffects.None, 0f);
+                                drewSmoothFont = true;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                if (!drewSmoothFont && bridge != null)
+                {
+                    int fs = fontSizeOverride > 0 ? fontSizeOverride : Math.Max(1, Math.Min(side / 18, vpH / 310));
+                    fs = Math.Max(1, fs);
+                    var txSh = new Rectangle(circR.X + Math.Max(1, px / 2), circR.Y + dy + Math.Max(1, px / 2), circR.Width, circR.Height);
+                    var txR = new Rectangle(circR.X, circR.Y + dy, circR.Width, circR.Height);
+                    bridge.DrawCenteredString(sb, pixel, label, txSh, shCol, fs);
+                    bridge.DrawCenteredString(sb, pixel, label, txR, ink, fs);
+                }
+            }
+        }
+
         public static void DrawNativeDialogBox(SpriteBatch sb, Texture2D pixel, Rectangle r, float alpha = 1f, bool drawShadow = true, Color? tintOverride = null)
         {
             if (sb == null || r.Width < 16 || r.Height < 16) return;
