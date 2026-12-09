@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.0.6] — 2026-12-09
+
+- **Tap-to-Move & Auto-Tool Upgrade**:
+  - Added full detection for chairs/benches (`MapSeat`, `Furniture` seats/`ISittable`), missing vanilla 1.6 map actions, and generic modded objects/furniture/terrain features.
+  - Disabled default Auto-Repeat, red tool hitbox square, and auto-hoe / auto-unhoe dirt in Tap-to-Move (tree chopping now uses Mobile press-and-hold).
+  - Fixed **Auto-Tool** to also trigger on the **`USE`** button in Invisible, 2-Button, and Hybrid modes (while protecting Fishing Rod, Slingshot, Bombs, Seeds, and placeables).
+- **Controls, Furniture & Cursor Fixes**:
+  - Fixed **Hybrid** mode to properly combine **Visible Joystick + 2 Buttons + Tap-to-Move**.
+  - Fixed Invisible & 2-Button movement drop when switching toolbar items while walking, and added Mobile-style green/red placement indicators for seeds/saplings/placeables.
+  - Reworked Furniture interaction: direct drag-and-drop preview with green/red grid + `PUT`/`X` pills, room-wide placement, and empty-hand `USE` / long-press pickup (including rugs & wall decor).
+  - Hidden the PC software mouse cursor during touch gameplay & menus (auto-restores only on Bluetooth mouse movement).
+  - Made the **Edit Layout** toolbar freely draggable with a quick **Top ↔ Bottom** flip button.
+- **Mod Stability & Diagnostics**:
+  - Fixed endless Saving screen with SpaceCore / Polyamory Sweet (`LantanaLagoon` `XmlSerializer` crash) via a Zero-Harmony SpaceCore Serializer Bridge.
+  - Upgraded Mod Diagnostics to detect Android `-nrt` forks, legacy Harmony 1.2 mods, GitHub source-code ZIPs (`.csproj` without `.dll`), and translation-only packs.
+
+---
+
 ## [2.0.5] — 2026-12-05
 
 - **iOS 26 & iOS 27 TXM JIT Detection & Activation Fix (5-Tier Universal ARM64 JIT Engine)**:

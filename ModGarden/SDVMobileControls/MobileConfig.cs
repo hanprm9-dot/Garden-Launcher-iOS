@@ -63,7 +63,7 @@ namespace SDVMobileControls
         InvisibleJoystick2Btn = 1, // Floating invisible joystick (left rect) + 2 tall vertical rectangular zones (right)
         VisibleJoystick2Btn = 2,   // Clean minimal joystick + 2 circular buttons
         TapToMove = 3,             // Tap-to-Move A* + Hold-to-Walk + Tap-to-Interact
-        TapAndJoystick = 4         // Hybrid: Tap-to-Move + Floating invisible joystick + 2 vertical rectangular zones
+        TapAndJoystick = 4         // Hybrid: Tap-to-Move + Visible circular joystick & 2 circular buttons
     }
 
     public sealed class CustomKeyButton
@@ -97,7 +97,7 @@ namespace SDVMobileControls
 
         // v7.11 Mobile Pro toggles (all cleanly switchable in Mod Garden!)
         public bool ShowEmoteButton { get; set; } = true;         // Smiley-face pixel Emote button in top utility bar
-        public bool AutoRepeat { get; set; } = true;              // 1-tap auto-repeat chop/mine until broken
+        public bool AutoRepeat { get; set; } = false;             // Default OFF: Mobile press-and-hold chops/mines cleanly without auto-loop
         public bool RestoreToolAfterAuto { get; set; } = false;   // Optional: restore previous slot after Auto-Tool finishes
         public bool ShowSpecButton { get; set; } = true;          // Context SPEC (Parry/Slam) button when holding MeleeWeapon
         public bool AutoCombatMode { get; set; } = false;         // Auto-switch to Joystick in Mines/Volcano + quick CTL toggle pill
@@ -118,7 +118,7 @@ namespace SDVMobileControls
         public int ToolbarVisibleRows { get; set; } = 0;          // 0 = Auto full-height, or 4..12 visible slots per column
         public int ToolbarSide { get; set; } = 0;                 // 0 = Left edge, 1 = Right edge
         public float ToolbarY { get; set; } = 0.50f;              // 0.0..1.0 vertical alignment when shorter than screen height
-        public bool ShowToolHitLocation { get; set; } = true;     // Always show red tool hit box (PC default false -> essential for mobile!)
+        public bool ShowToolHitLocation { get; set; } = false;    // Default OFF: red tool hit box disabled (green/red seed/furniture placement still shows!)
         public bool PureGamepadMode { get; set; } = false;        // Pure Gamepad Mode (disables virtual touch HUD & touch interceptors from boot)
 
         // Normalized layout (0..1 of viewport) for Invisible Mode: Left Joystick Rect + 2 Right Vertical Rectangular Bars
@@ -486,6 +486,8 @@ namespace SDVMobileControls
                 string[] lines = File.ReadAllLines(_path);
                 CustomKeys.Clear();
                 bool sawTouchHint2 = false;
+                bool sawAutoRepeat2 = false;
+                bool sawToolHitbox2 = false;
 
                 foreach (string raw in lines)
                 {
@@ -526,7 +528,11 @@ namespace SDVMobileControls
                             break;
                         case "buttonscale": ButtonScale = ParseFloat(v, 1.0f, 0.75f, 1.45f); break;
                         case "emotebtn": ShowEmoteButton = ParseBool(v, true); break;
-                        case "autorepeat": AutoRepeat = ParseBool(v, true); break;
+                        case "autorepeat": break; // Legacy v2.0.5 key (was default ON) -> migrated to autorepeat2 (default OFF)
+                        case "autorepeat2":
+                            AutoRepeat = ParseBool(v, false);
+                            sawAutoRepeat2 = true;
+                            break;
                         case "restoretool": RestoreToolAfterAuto = ParseBool(v, false); break;
                         case "specbtn": ShowSpecButton = ParseBool(v, true); break;
                         case "autocombatmode": AutoCombatMode = ParseBool(v, false); break;
@@ -563,7 +569,11 @@ namespace SDVMobileControls
                                 ToolbarSide = ts == 1 ? 1 : 0;
                             break;
                         case "tby": ToolbarY = ParseFloat(v, 0.50f, 0.0f, 1.0f); break;
-                        case "toolhitbox": ShowToolHitLocation = ParseBool(v, true); break;
+                        case "toolhitbox": break; // Legacy v2.0.5 key (was default ON) -> migrated to toolhitbox2 (default OFF)
+                        case "toolhitbox2":
+                            ShowToolHitLocation = ParseBool(v, false);
+                            sawToolHitbox2 = true;
+                            break;
                         case "puregamepad": PureGamepadMode = ParseBool(v, PureGamepadMode); break;
 
                         case "inv_joy_x": InvJoyX = ParseFloat(v, InvJoyX, 0.0f, 0.90f); break;
@@ -627,6 +637,10 @@ namespace SDVMobileControls
 
                 if (!sawTouchHint2)
                     ShowTouchHint = false;
+                if (!sawAutoRepeat2)
+                    AutoRepeat = false;
+                if (!sawToolHitbox2)
+                    ShowToolHitLocation = false;
                 Revision++;
             }
             catch
@@ -680,7 +694,7 @@ namespace SDVMobileControls
                 sb.AppendLine($"uiscale={UiScaleOverride.ToString("0.00", CultureInfo.InvariantCulture)}");
                 sb.AppendLine($"buttonscale={ButtonScale.ToString("0.00", CultureInfo.InvariantCulture)}");
                 sb.AppendLine($"emotebtn={(ShowEmoteButton ? 1 : 0)}");
-                sb.AppendLine($"autorepeat={(AutoRepeat ? 1 : 0)}");
+                sb.AppendLine($"autorepeat2={(AutoRepeat ? 1 : 0)}");
                 sb.AppendLine($"restoretool={(RestoreToolAfterAuto ? 1 : 0)}");
                 sb.AppendLine($"specbtn={(ShowSpecButton ? 1 : 0)}");
                 sb.AppendLine($"autocombatmode={(AutoCombatMode ? 1 : 0)}");
@@ -701,7 +715,7 @@ namespace SDVMobileControls
                 sb.AppendLine($"tbrows={(ToolbarVisibleRows <= 0 ? 0 : Math.Clamp(ToolbarVisibleRows, 4, 12))}");
                 sb.AppendLine($"tbside={(ToolbarSide == 1 ? 1 : 0)}");
                 sb.AppendLine($"tby={ToolbarY.ToString("0.000", CultureInfo.InvariantCulture)}");
-                sb.AppendLine($"toolhitbox={(ShowToolHitLocation ? 1 : 0)}");
+                sb.AppendLine($"toolhitbox2={(ShowToolHitLocation ? 1 : 0)}");
                 sb.AppendLine($"puregamepad={(PureGamepadMode ? 1 : 0)}");
                 sb.AppendLine($"inv_joy_x={F(InvJoyX)}");
                 sb.AppendLine($"inv_joy_y={F(InvJoyY)}");

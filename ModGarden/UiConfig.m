@@ -280,7 +280,7 @@ static long long sdvNextRev(void) {
 @property(nonatomic, assign) NSInteger toolbarVisibleRows; // 0=Auto, 4..12
 @property(nonatomic, assign) NSInteger toolbarSide; // 0=Left, 1=Right
 @property(nonatomic, assign) float toolbarY; // 0.0..1.0 (vertical position)
-@property(nonatomic, assign) BOOL showToolHitLocation; // Default YES
+@property(nonatomic, assign) BOOL showToolHitLocation; // Default NO (red tool hit box disabled by default)
 @property(nonatomic, assign) NSInteger batterySaverFpsMode; // 0=60 FPS, 1=30 FPS, 2=45 FPS
 @property(nonatomic, assign) BOOL menuFps30; // Default NO (60 FPS smooth in-game menus), YES = 30 FPS battery saver
 @property(nonatomic, assign) float pixelOpacity; // 0.25..1.00
@@ -364,7 +364,7 @@ static long long sdvNextRev(void) {
     c.uiScaleOverride = 0.0f; // 0 = game default
     c.buttonScale = 1.00f;
     c.showEmoteButton = YES;
-    c.autoRepeat = YES;
+    c.autoRepeat = NO;
     c.restoreToolAfterAuto = NO;
     c.showSpecButton = YES;
     c.autoCombatMode = NO;
@@ -380,7 +380,7 @@ static long long sdvNextRev(void) {
     c.toolbarVisibleRows = 0;
     c.toolbarSide = 0;
     c.toolbarY = 0.50f;
-    c.showToolHitLocation = YES;
+    c.showToolHitLocation = NO;
     c.batterySaverFpsMode = 0;
     c.menuFps30 = NO;
     c.pixelOpacity = 1.00f;
@@ -441,7 +441,7 @@ static long long sdvNextRev(void) {
             c.buttonScale = sdvClampf(v.floatValue, 0.75f, 1.45f);
         } else if ([k isEqualToString:@"emotebtn"]) {
             c.showEmoteButton = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
-        } else if ([k isEqualToString:@"autorepeat"]) {
+        } else if ([k isEqualToString:@"autorepeat2"]) {
             c.autoRepeat = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
         } else if ([k isEqualToString:@"restoretool"]) {
             c.restoreToolAfterAuto = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
@@ -476,7 +476,7 @@ static long long sdvNextRev(void) {
             c.toolbarSide = (v.integerValue == 1) ? 1 : 0;
         } else if ([k isEqualToString:@"tby"]) {
             c.toolbarY = sdvClampf(v.floatValue, 0.0f, 1.0f);
-        } else if ([k isEqualToString:@"toolhitbox"]) {
+        } else if ([k isEqualToString:@"toolhitbox2"]) {
             c.showToolHitLocation = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
         } else if ([k isEqualToString:@"saver30fps"]) {
             NSString *lv = v.lowercaseString;
@@ -614,7 +614,7 @@ static long long sdvNextRev(void) {
     }
 
     NSMutableString *s = [NSMutableString stringWithFormat:
-        @"mode=%ld\nautotool=%d\nautoattack=%d\npinchzoom=%d\ntouchhint2=%d\ntoputility=%d\nswapbuttons=%d\nmobileshopdrag=%d\nautokeyboard=%d\nsafecrafting=%d\nautosavemin=%ld\nreduceweather=%d\nuiscale=%.2f\nbuttonscale=%.2f\nemotebtn=%d\nautorepeat=%d\nrestoretool=%d\nspecbtn=%d\nautocombatmode=%d\nautohidegp=%d\nautopause=%d\nfishhaptic=%d\nsafepadding=%ld\nsafedialogue=%d\nverticaltb=%d\ntbsize=%.2f\ntbopacity=%.2f\ntbcols=%ld\ntbrows=%ld\ntbside=%ld\ntby=%.3f\ntoolhitbox=%d\nsaver30fps=%d\nmenufps30=%d\npixelopacity=%.2f\nlefthanded=%d\njoydeadzone=%.2f\nrespectmute=%d\npuregamepad=%d\n",
+        @"mode=%ld\nautotool=%d\nautoattack=%d\npinchzoom=%d\ntouchhint2=%d\ntoputility=%d\nswapbuttons=%d\nmobileshopdrag=%d\nautokeyboard=%d\nsafecrafting=%d\nautosavemin=%ld\nreduceweather=%d\nuiscale=%.2f\nbuttonscale=%.2f\nemotebtn=%d\nautorepeat2=%d\nrestoretool=%d\nspecbtn=%d\nautocombatmode=%d\nautohidegp=%d\nautopause=%d\nfishhaptic=%d\nsafepadding=%ld\nsafedialogue=%d\nverticaltb=%d\ntbsize=%.2f\ntbopacity=%.2f\ntbcols=%ld\ntbrows=%ld\ntbside=%ld\ntby=%.3f\ntoolhitbox2=%d\nsaver30fps=%d\nmenufps30=%d\npixelopacity=%.2f\nlefthanded=%d\njoydeadzone=%.2f\nrespectmute=%d\npuregamepad=%d\n",
         (long)MAX(1, MIN(4, self.mode)), self.autoTool ? 1 : 0, self.autoAttack ? 1 : 0,
         self.pinchZoom ? 1 : 0, self.showTouchHint ? 1 : 0,
         self.showTopUtility ? 1 : 0, self.swapRightButtons ? 1 : 0,

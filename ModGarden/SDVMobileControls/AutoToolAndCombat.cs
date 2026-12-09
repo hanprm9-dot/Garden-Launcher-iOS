@@ -259,7 +259,7 @@ namespace SDVMobileControls
                 }
             }
 
-            // 4. Objects on tile (chests, machines, breakable mine barrels, stones, twigs, weeds, forageables, artifact spots)
+            // 4. Objects on tile (chests, machines, IndoorPot, Sign, Mannequin, breakable mine barrels, stones, twigs, weeds, forageables, artifact spots, and ALL modded interactive objects)
             if (loc.objects != null && loc.objects.TryGetValue(tv, out SObject obj) && obj != null)
             {
                 if (obj is BreakableContainer)
@@ -274,7 +274,66 @@ namespace SDVMobileControls
                     return intent;
                 }
 
+                // IndoorPot (Garden Pot): harvest ripe crop, auto-water dry crop, plant/fertilize, or interact!
+                if (obj is IndoorPot pot)
+                {
+                    HoeDirt potDirt = pot.hoeDirt.Value;
+                    if (potDirt?.crop != null)
+                    {
+                        if (potDirt.readyForHarvest())
+                        {
+                            bool scytheHarvest = potDirt.crop.GetHarvestMethod() == HarvestMethod.Scythe;
+                            if (scytheHarvest)
+                            {
+                                intent.Kind = TileActionKind.UseTool;
+                                intent.StopAdjacent = true;
+                                if (autoTool)
+                                    intent.PreferredToolSlot = FindScytheOrWeaponSlot(who);
+                            }
+                            else
+                            {
+                                intent.Kind = TileActionKind.Interact;
+                                intent.StopAdjacent = true;
+                            }
+                            return intent;
+                        }
+                        if (!potDirt.crop.dead.Value && potDirt.state.Value == 0)
+                        {
+                            // Allow fertilizing on day-1 before switching to WateringCan
+                            if (potDirt.crop.currentPhase.Value == 0 && !potDirt.HasFertilizer() &&
+                                who.ActiveObject != null && who.ActiveObject.Category == SObject.fertilizerCategory)
+                            {
+                                intent.Kind = TileActionKind.Interact;
+                                intent.StopAdjacent = true;
+                                return intent;
+                            }
+                            int wc = autoTool ? FindToolSlot<WateringCan>(who) : (who.CurrentTool is WateringCan ? who.CurrentToolIndex : -1);
+                            if (wc >= 0)
+                            {
+                                intent.Kind = TileActionKind.UseTool;
+                                intent.StopAdjacent = true;
+                                intent.PreferredToolSlot = autoTool ? wc : -1;
+                                return intent;
+                            }
+                        }
+                        if (potDirt.crop.dead.Value)
+                        {
+                            intent.Kind = TileActionKind.UseTool;
+                            intent.StopAdjacent = true;
+                            if (autoTool)
+                                intent.PreferredToolSlot = FindScytheOrWeaponSlot(who);
+                            return intent;
+                        }
+                    }
+                    intent.Kind = TileActionKind.Interact;
+                    intent.StopAdjacent = true;
+                    return intent;
+                }
+
                 if (obj is Chest || obj is Furniture || obj is CrabPot ||
+                    obj is Sign || obj is Mannequin || obj is ItemPedestal ||
+                    obj is MiniJukebox || obj is Phone || obj is Workbench ||
+                    obj is WoodChipper || obj is Cask ||
                     (obj is Fence fenceObj && fenceObj.isGate.Value) ||
                     obj.readyForHarvest.Value || obj.IsSpawnedObject)
                 {
@@ -329,17 +388,78 @@ namespace SDVMobileControls
                     return intent;
                 }
 
-                // Machines / craftables / signs / beds / shipping bins
-                if (obj.bigCraftable.Value)
+                // Machines / craftables / signs / beds / shipping bins / ALL modded interactive objects!
+                // Generic probe (isActionable + checkForAction(justChecking: true) + drop-in probe + solid non-fence fallback)
+                // guarantees 100% support for custom objects & machines added by SMAPI/SpaceCore/CP mods!
+                bool modInteractive =
+                    obj.bigCraftable.Value ||
+                    SafeIsObjectActionable(obj, who) ||
+                    SafeCheckForActionProbe(obj, who) ||
+                    (who.ActiveObject != null && SafeDropInProbe(obj, who.ActiveObject, who)) ||
+                    (!(obj is Fence) && !SafeIsObjectPassable(obj));
+                if (modInteractive)
                 {
                     intent.Kind = TileActionKind.Interact;
                     intent.StopAdjacent = true;
+                    intent.AllowSameTile = SafeIsObjectPassable(obj);
                     return intent;
                 }
             }
 
-            // 4b. Placed Interior / Exterior Furniture (TV, Bed, Dresser, FishTank, Catalogue, Lamp, Fireplace, Chair, Table)
-            // Stardew stores placed furniture in loc.furniture (NOT loc.objects!). Skip rugs so walking across rugs works normally!
+            // 4a. Map Seats (Town benches, Saloon chairs/stools, Beach seats, SVE/Ridgeside/modded MapSeats — ISittable!)
+            try
+            {
+                if (loc.mapSeats != null && loc.mapSeats.Count > 0)
+                {
+                    MapSeat hitSeat = null;
+                    Point hitSeatTile = tile;
+                    for (int si = 0; si < loc.mapSeats.Count; si++)
+                    {
+                        MapSeat seat = loc.mapSeats[si];
+                        if (seat == null)
+                            continue;
+                        bool blocked = false;
+                        try { blocked = seat.IsBlocked(loc); } catch { }
+                        if (blocked)
+                            continue;
+                        if (seat.OccupiesTile(tile.X, tile.Y))
+                        {
+                            hitSeat = seat;
+                            hitSeatTile = tile;
+                            break;
+                        }
+                        // Also allow tapping upper backrest 1 tile above seat when tapped tile is blocked or has a Front-layer sprite
+                        if (seat.OccupiesTile(tile.X, tile.Y + 1) &&
+                            (!PathFinder.IsTileWalkable(loc, tile.X, tile.Y, who) || HasFrontLayerTile(loc, tile.X, tile.Y)))
+                        {
+                            hitSeat = seat;
+                            hitSeatTile = new Point(tile.X, tile.Y + 1);
+                            break;
+                        }
+                    }
+
+                    if (hitSeat != null)
+                    {
+                        // NOTE: ISittable.GetSeatBounds() returns TILE coordinates (not world pixels)!
+                        Rectangle sb = hitSeat.GetSeatBounds();
+                        Point bestSeatTile = (sb.Width > 0 && sb.Height > 0)
+                            ? FindClosestTileInTileRect(sb, who.TilePoint)
+                            : hitSeatTile;
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        intent.AllowSameTile = true;
+                        intent.HasResolvedTile = true;
+                        intent.ResolvedTile = bestSeatTile;
+                        return intent;
+                    }
+                }
+            }
+            catch { }
+
+            // 4b. Placed Interior / Exterior Furniture (Chairs, Benches, Couches, Stools, TV, Bed, Dresser, FishTank,
+            //     Catalogue, Lamp, Fireplace, Tables, Bookcase, Wall Decor, AND ALL modded Furniture / ISittable!)
+            //     Skip rugs on quick tap so walking across rugs works normally (long-press picks up rugs!).
             try
             {
                 if (loc.furniture != null && loc.furniture.Count > 0)
@@ -351,35 +471,61 @@ namespace SDVMobileControls
                         if (f == null || f.furniture_type.Value == Furniture.rug)
                             continue;
                         Rectangle fbb = f.boundingBox.Value;
+                        bool isSeat = false;
+                        try { isSeat = f.GetSeatCapacity() > 0; } catch { }
+
                         bool directHit = fbb.Contains((int)tileCenter.X, (int)tileCenter.Y);
+                        if (!directHit && isSeat)
+                        {
+                            try
+                            {
+                                // Furniture.GetSeatBounds() returns TILE coordinates!
+                                Rectangle sbb = f.GetSeatBounds();
+                                if (sbb.Width > 0 && sbb.Height > 0 && sbb.Contains(tile.X, tile.Y))
+                                    directHit = true;
+                            }
+                            catch { }
+                        }
+
+                        // Tall sprite / backrest hit (1 tile above boundingBox for tall furniture, chairs/sofas/stools, or modded tall decor)
                         bool tallHit = !directHit &&
-                            (f is TV || f is StorageFurniture || f is FishTankFurniture || f is BedFurniture ||
+                            (isSeat || f is TV || f is StorageFurniture || f is FishTankFurniture || f is BedFurniture ||
                              f.furniture_type.Value == Furniture.lamp || f.furniture_type.Value == Furniture.fireplace ||
-                             f.furniture_type.Value == Furniture.bookcase) &&
-                            fbb.Contains((int)tileCenter.X, (int)(tileCenter.Y + 64f));
+                             f.furniture_type.Value == Furniture.bookcase || f.furniture_type.Value == Furniture.dresser ||
+                             f.furniture_type.Value == Furniture.table || f.furniture_type.Value == Furniture.longTable ||
+                             f.furniture_type.Value == Furniture.other || f.furniture_type.Value == Furniture.decor ||
+                             f.furniture_type.Value == Furniture.painting || f.furniture_type.Value == Furniture.window ||
+                             f.furniture_type.Value == Furniture.sconce) &&
+                            fbb.Contains((int)tileCenter.X, (int)(tileCenter.Y + 64f)) &&
+                            (!PathFinder.IsTileWalkable(loc, tile.X, tile.Y, who) || isSeat || f is TV || f is BedFurniture || f is StorageFurniture || f is FishTankFurniture);
+
                         if (!directHit && !tallHit)
                             continue;
 
                         bool interactive =
+                            isSeat ||
                             (f is TV) ||
                             (f is BedFurniture) ||
                             (f is StorageFurniture) ||
                             (f is FishTankFurniture) ||
+                            f.heldObject.Value != null ||
                             f.furniture_type.Value == Furniture.lamp ||
                             f.furniture_type.Value == Furniture.fireplace ||
                             f.furniture_type.Value == Furniture.chair ||
                             f.furniture_type.Value == Furniture.bench ||
                             f.furniture_type.Value == Furniture.couch ||
                             f.furniture_type.Value == Furniture.armchair ||
+                            f.furniture_type.Value == Furniture.dresser ||
+                            f.furniture_type.Value == Furniture.bookcase ||
                             f.furniture_type.Value == Furniture.table ||
                             f.furniture_type.Value == Furniture.longTable ||
                             f.furniture_type.Value == Furniture.other ||
-                            (f.Name != null && (
-                                f.Name.IndexOf("Catalog", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                f.Name.IndexOf("Phone", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                f.Name.IndexOf("Calendar", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                f.Name.IndexOf("Jukebox", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                f.Name.IndexOf("Coffee", StringComparison.OrdinalIgnoreCase) >= 0));
+                            f.furniture_type.Value == Furniture.decor ||
+                            f.furniture_type.Value == Furniture.painting ||
+                            f.furniture_type.Value == Furniture.window ||
+                            f.furniture_type.Value == Furniture.sconce ||
+                            SafeCheckForActionProbe(f, who) ||
+                            (who.ActiveObject != null && SafeDropInProbe(f, who.ActiveObject, who));
                         if (interactive)
                         {
                             hitFurn = f;
@@ -389,12 +535,16 @@ namespace SDVMobileControls
 
                     if (hitFurn != null)
                     {
+                        bool hitIsSeat = false;
+                        try { hitIsSeat = hitFurn.GetSeatCapacity() > 0; } catch { }
                         Point bestTile = FindClosestRectTile(hitFurn.boundingBox.Value, who.TilePoint);
                         intent.Kind = TileActionKind.Interact;
                         intent.StopAdjacent = true;
                         intent.PreferCardinal = false;
-                        intent.AllowSameTile = (hitFurn is BedFurniture || hitFurn.furniture_type.Value == Furniture.chair ||
-                                                hitFurn.furniture_type.Value == Furniture.bench || hitFurn.furniture_type.Value == Furniture.couch ||
+                        intent.AllowSameTile = (hitFurn is BedFurniture || hitIsSeat ||
+                                                hitFurn.furniture_type.Value == Furniture.chair ||
+                                                hitFurn.furniture_type.Value == Furniture.bench ||
+                                                hitFurn.furniture_type.Value == Furniture.couch ||
                                                 hitFurn.furniture_type.Value == Furniture.armchair);
                         intent.HasResolvedTile = true;
                         intent.ResolvedTile = bestTile;
@@ -404,9 +554,17 @@ namespace SDVMobileControls
             }
             catch { }
 
-            // 5. TerrainFeatures (Trees, FruitTrees, HoeDirt crops, Grass)
+            // 5. TerrainFeatures (Trees, FruitTrees, Tent, HoeDirt crops, Grass, and modded actionable TerrainFeatures)
             if (loc.terrainFeatures != null && loc.terrainFeatures.TryGetValue(tv, out TerrainFeature tf) && tf != null)
             {
+                if (tf is Tent)
+                {
+                    intent.Kind = TileActionKind.Interact;
+                    intent.StopAdjacent = true;
+                    intent.PreferCardinal = false;
+                    return intent;
+                }
+
                 if (tf is Tree tree)
                 {
                     // Stop immediately while the tree is already falling (prevents 2-3 wasted air swings!)
@@ -436,7 +594,8 @@ namespace SDVMobileControls
                         intent.Kind = TileActionKind.UseTool;
                         intent.StopAdjacent = true;
                         intent.PreferCardinal = true;
-                        intent.Repeatable = true;
+                        // Mobile behavior: NO auto-chop loop on single tap; press-and-hold on tree chops continuously!
+                        intent.Repeatable = false;
                         intent.PreferredToolSlot = autoTool ? axeSlot : -1;
                         return intent;
                     }
@@ -565,21 +724,51 @@ namespace SDVMobileControls
                         return intent;
                     }
                 }
+
+                // Generic modded or vanilla actionable TerrainFeature (custom interactables / mod crops / structures)
+                if (SafeTerrainActionable(tf))
+                {
+                    intent.Kind = TileActionKind.Interact;
+                    intent.StopAdjacent = true;
+                    intent.PreferCardinal = false;
+                    intent.AllowSameTile = tf.isPassable(who);
+                    return intent;
+                }
             }
 
-            // 6. Bushes with ripe berries
+            // 6. LargeTerrainFeatures: Bushes (ripe berries, tea saplings, walnut bushes, actionable modded bushes)
+            //    and ANY modded actionable LargeTerrainFeature!
             if (loc.largeTerrainFeatures != null)
             {
-                foreach (LargeTerrainFeature ltf in loc.largeTerrainFeatures)
+                for (int li = 0; li < loc.largeTerrainFeatures.Count; li++)
                 {
-                    if (ltf is Bush bush && bush.getBoundingBox().Contains((int)tileCenter.X, (int)tileCenter.Y))
+                    LargeTerrainFeature ltf = loc.largeTerrainFeatures[li];
+                    if (ltf == null) continue;
+                    Rectangle lbb = ltf.getBoundingBox();
+                    bool hitLtf = lbb.Contains((int)tileCenter.X, (int)tileCenter.Y) ||
+                                  (!PathFinder.IsTileWalkable(loc, tile.X, tile.Y, who) && lbb.Contains((int)tileCenter.X, (int)(tileCenter.Y + 64f)));
+                    if (!hitLtf) continue;
+
+                    if (ltf is Bush bush)
                     {
-                        if (bush.inBloom())
+                        if (bush.inBloom() || SafeTerrainActionable(bush))
                         {
                             intent.Kind = TileActionKind.Interact;
                             intent.StopAdjacent = true;
+                            intent.PreferCardinal = false;
+                            intent.HasResolvedTile = true;
+                            intent.ResolvedTile = FindClosestRectTile(lbb, who.TilePoint);
                             return intent;
                         }
+                    }
+                    else if (SafeTerrainActionable(ltf))
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        intent.HasResolvedTile = true;
+                        intent.ResolvedTile = FindClosestRectTile(lbb, who.TilePoint);
+                        return intent;
                     }
                 }
             }
@@ -633,11 +822,10 @@ namespace SDVMobileControls
             }
             catch { }
 
-            // 8. Building / Action tile (Mailboxes + floating letter envelope, Farm Buildings, Doors, TV, Bed, Calendar, Shipping Bin, Shop Counters)
+            // 8. Building / Action tile (Mailboxes + floating letter envelope, Farm Buildings, Doors, Fridge, TV, Bed, Calendar, Shipping Bin, Shop Counters)
             try
             {
-                // 8a-0. Universal Minecarts (BusStop, Town, Quarry/Mountain, Mine Entrance, modded MinecartTransport, upper-half sprites),
-                //       Ginger Island Parrot Express / Walnut Perches, and Vanilla 1.6 Hardcoded Tile-Index Actions!
+                // 8a-0. Universal Minecarts, Ginger Island Parrot Express / Walnut Perches, and Vanilla 1.6 Hardcoded Tile-Index Actions!
                 if (TryResolveMinecartOrLocationTileAction(loc, tile, who, ref intent))
                     return intent;
 
@@ -697,8 +885,6 @@ namespace SDVMobileControls
                         }
 
                         // ShippingBin overrides doAction() WITHOUT overriding isActionableTile()!
-                        // Match both base tiles (tileX..tileX+tilesWide-1, tileY..tileY+tilesHigh-1) AND lid row (tileY - 1),
-                        // resolving to the closest base tile to the farmer so 1 tap opens the Shipping Bin cleanly from any angle!
                         if (b is ShippingBin sb && sb.daysOfConstructionLeft.Value <= 0)
                         {
                             int sx = sb.tileX.Value;
@@ -798,7 +984,6 @@ namespace SDVMobileControls
                         }
 
                         // Tapping any tile of a non-indoors actionable building (Silo, Mill, Obelisk, Gold Clock, etc.):
-                        // resolve neatly to its closest defined ActionTile so players don't have to pixel-hunt 1 tile!
                         if (b.daysOfConstructionLeft.Value <= 0 && !b.HasIndoors() && b.occupiesTile(tv))
                         {
                             BuildingData bData = b.GetData();
@@ -835,7 +1020,47 @@ namespace SDVMobileControls
                     }
                 }
 
+                // 8b-2. Interior Doors (bedroom/room doors inside villager houses, Farmhouse, SVE/modded interiors)
+                if (loc.interiorDoors != null)
+                {
+                    if (loc.interiorDoors.ContainsKey(tile))
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = true;
+                        return intent;
+                    }
+                    Point doorBelow = new Point(tile.X, tile.Y + 1);
+                    if (!PathFinder.IsTileWalkable(loc, tile.X, tile.Y, who) && loc.interiorDoors.ContainsKey(doorBelow))
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = true;
+                        intent.HasResolvedTile = true;
+                        intent.ResolvedTile = doorBelow;
+                        return intent;
+                    }
+                }
+
+                // 8b-3. Kitchen Fridge (FarmHouse, IslandFarmHouse, modded kitchens — match both base & upper door tile!)
+                Point? fridgePos = loc.GetFridgePosition();
+                if (fridgePos.HasValue)
+                {
+                    Point fp = fridgePos.Value;
+                    if ((tile.X == fp.X && tile.Y == fp.Y) || (tile.X == fp.X && tile.Y == fp.Y - 1))
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = true;
+                        intent.HasResolvedTile = true;
+                        intent.ResolvedTile = fp;
+                        return intent;
+                    }
+                }
+
                 string actionProp = loc.doesTileHaveProperty(tile.X, tile.Y, "Action", "Buildings");
+                if (string.IsNullOrEmpty(actionProp))
+                    actionProp = loc.doesTileHaveProperty(tile.X, tile.Y, "Action", "Back");
                 if (!string.IsNullOrEmpty(actionProp))
                 {
                     intent.Kind = TileActionKind.Interact;
@@ -865,11 +1090,22 @@ namespace SDVMobileControls
                         return intent;
                     }
                 }
+
+                // 8b-4. Universal Stardew 1.6 & Modded GameLocation.isActionableTile check (side-effect-safe!)
+                // Catches custom modded locations (SVE, Ridgeside, East Scarp, Polyamory Sweet, etc.) automatically!
+                if (SafeIsActionableTile(loc, tile.X, tile.Y, who))
+                {
+                    intent.Kind = TileActionKind.Interact;
+                    intent.StopAdjacent = true;
+                    intent.PreferCardinal = false;
+                    intent.AllowSameTile = PathFinder.IsTileWalkable(loc, tile.X, tile.Y, who);
+                    return intent;
+                }
             }
             catch { }
 
             // 8c. Tapping the vertical trunk 1 tile ABOVE a mature standing tree's base (tile.X, tile.Y + 1):
-            // resolve cleanly to the tree base so players can tap the trunk directly without walking behind the tree!
+            // resolve cleanly to the tree base so players can tap or hold the trunk directly without walking behind the tree!
             try
             {
                 Vector2 belowTv = new Vector2(tile.X, tile.Y + 1);
@@ -887,7 +1123,8 @@ namespace SDVMobileControls
                         intent.Kind = TileActionKind.UseTool;
                         intent.StopAdjacent = true;
                         intent.PreferCardinal = true;
-                        intent.Repeatable = true;
+                        // Mobile behavior: NO auto-chop on single tap; press-and-hold chops continuously!
+                        intent.Repeatable = false;
                         intent.PreferredToolSlot = autoTool ? axeSlot : -1;
                         intent.HasResolvedTile = true;
                         intent.ResolvedTile = new Point(tile.X, tile.Y + 1);
@@ -898,7 +1135,6 @@ namespace SDVMobileControls
             catch { }
 
             // 8d. MineShaft / Skull Cavern Ladders (173), Shafts/Holes (174), Exit Ladder (115), Elevator (112), Coal Carts (194), Shrine (284), 1.6 Calico Statues (315..317)
-            // MineShaft.checkAction reads Buildings layer tile indices directly (NOT map "Action" properties!).
             if (loc is MineShaft)
             {
                 try
@@ -912,7 +1148,6 @@ namespace SDVMobileControls
                         intent.AllowSameTile = (mIdx == 173 || mIdx == 174);
                         return intent;
                     }
-                    // Upper half (Front layer sprite) of tall exit ladder (115), elevator (112), coal cart/bag (194), shrine (284), or Calico Statue (315..317)
                     int belowIdx = loc.getTileIndexAt(tile.X, tile.Y + 1, "Buildings", "mine");
                     if (belowIdx == 112 || belowIdx == 115 || belowIdx == 194 || belowIdx == 284 || (belowIdx >= 315 && belowIdx <= 317))
                     {
@@ -927,27 +1162,8 @@ namespace SDVMobileControls
                 catch { }
             }
 
-            // 9. Diggable empty tile when player is actively holding a Hoe (works up to 2 tiles away, including diagonals & under feet!)
-            if (who.CurrentTool is Hoe)
-            {
-                try
-                {
-                    bool occupied = (loc.objects != null && loc.objects.ContainsKey(tv)) ||
-                                    (loc.terrainFeatures != null && loc.terrainFeatures.ContainsKey(tv));
-                    if (!occupied &&
-                        loc.doesTileHaveProperty(tile.X, tile.Y, "Diggable", "Back") != null &&
-                        Math.Max(Math.Abs(who.TilePoint.X - tile.X), Math.Abs(who.TilePoint.Y - tile.Y)) <= 2)
-                    {
-                        intent.Kind = TileActionKind.UseTool;
-                        intent.StopAdjacent = true;
-                        intent.PreferCardinal = false;
-                        intent.AllowSameTile = true;
-                        return intent;
-                    }
-                }
-                catch { }
-            }
-
+            // NOTE: Empty-dirt auto-hoe and auto-unhoe have been intentionally removed from Tap-to-Move.
+            // Digging empty soil or un-tilling dirt is now always an intentional manual tool action.
             return intent;
         }
 
@@ -1223,9 +1439,360 @@ namespace SDVMobileControls
                         return true;
                     }
                 }
+                else if (loc is Farm farmLoc)
+                {
+                    // Grandpa's Shrine (check both shrine tile and 1 tile above statue)
+                    Point shrine = farmLoc.GetGrandpaShrinePosition();
+                    if (shrine.X >= 0 && shrine.Y >= 0 &&
+                        ((tile.X == shrine.X && tile.Y == shrine.Y) || (tile.X == shrine.X && tile.Y == shrine.Y - 1)))
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        intent.HasResolvedTile = true;
+                        intent.ResolvedTile = shrine;
+                        return true;
+                    }
+                }
+                else if (loc is FarmHouse)
+                {
+                    int fhIdx = loc.getTileIndexAt(tile.X, tile.Y, "Buildings", null);
+                    int fhBelow = loc.getTileIndexAt(tile.X, tile.Y + 1, "Buildings", null);
+                    if (fhIdx == 173 || fhIdx == 2173 || fhBelow == 173 || fhBelow == 2173)
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        if (fhIdx != 173 && fhIdx != 2173)
+                        {
+                            intent.HasResolvedTile = true;
+                            intent.ResolvedTile = new Point(tile.X, tile.Y + 1);
+                        }
+                        return true;
+                    }
+                }
+                else if (loc is AnimalHouse)
+                {
+                    if (loc.doesTileHaveProperty(tile.X, tile.Y, "Trough", "Back") != null)
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        return true;
+                    }
+                }
+                else if (loc is Forest forest)
+                {
+                    // Hat Mouse (901), Sewer Grate (1394), Wizard Tower / Forest special tiles (1972)
+                    int fIdx = loc.getTileIndexAt(tile.X, tile.Y, "Buildings", "outdoors");
+                    int fBelow = loc.getTileIndexAt(tile.X, tile.Y + 1, "Buildings", "outdoors");
+                    if (fIdx == 901 || fIdx == 1394 || fIdx == 1972 || fBelow == 901 || fBelow == 1394 || fBelow == 1972)
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        if (fIdx != 901 && fIdx != 1394 && fIdx != 1972)
+                        {
+                            intent.HasResolvedTile = true;
+                            intent.ResolvedTile = new Point(tile.X, tile.Y + 1);
+                        }
+                        return true;
+                    }
+                    // Traveling Cart (Fri/Sun)
+                    if (forest.travelingMerchantDay && forest.travelingMerchantBounds != null)
+                    {
+                        Vector2 tc = new Vector2(tile.X * 64f + 32f, tile.Y * 64f + 32f);
+                        for (int ti = 0; ti < forest.travelingMerchantBounds.Count; ti++)
+                        {
+                            Rectangle tb = forest.travelingMerchantBounds[ti];
+                            if (tb.Contains((int)tc.X, (int)tc.Y))
+                            {
+                                Point cartTile = forest.GetTravelingMerchantCartTile();
+                                intent.Kind = TileActionKind.Interact;
+                                intent.StopAdjacent = true;
+                                intent.PreferCardinal = false;
+                                intent.HasResolvedTile = true;
+                                intent.ResolvedTile = new Point(cartTile.X + 4, cartTile.Y + 1);
+                                return true;
+                            }
+                        }
+                    }
+                }
+                else if (loc is Town)
+                {
+                    // Trash cans, Pierre/Town signs, Special Orders / Calendar boards, Joja truck, Ice Cream Stand
+                    int tIdx = loc.getTileIndexAt(tile.X, tile.Y, "Buildings", null);
+                    if (tIdx == 599 || tIdx == 620 || tIdx == 1080 || tIdx == 1913 || tIdx == 1914 ||
+                        tIdx == 1935 || tIdx == 1945 || tIdx == 1946 || tIdx == 2000 || tIdx == 2032 || tIdx == 2270)
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        return true;
+                    }
+                }
+                else if (loc is AdventureGuild)
+                {
+                    int agIdx = loc.getTileIndexAt(tile.X, tile.Y, "Buildings", null);
+                    int agBelow = loc.getTileIndexAt(tile.X, tile.Y + 1, "Buildings", null);
+                    if (agIdx == 1291 || agIdx == 1306 || agIdx == 1355 ||
+                        agBelow == 1291 || agBelow == 1306 || agBelow == 1355)
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        if (agIdx != 1291 && agIdx != 1306 && agIdx != 1355)
+                        {
+                            intent.HasResolvedTile = true;
+                            intent.ResolvedTile = new Point(tile.X, tile.Y + 1);
+                        }
+                        return true;
+                    }
+                }
+                else if (loc is LibraryMuseum museum)
+                {
+                    if (museum.museumPieces != null && museum.museumPieces.ContainsKey(new Vector2(tile.X, tile.Y)))
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        return true;
+                    }
+                }
+                else if (loc is Caldera)
+                {
+                    // Volcano Forge (133, 156) & Caldera shortcut/shrine (123)
+                    int cIdx = loc.getTileIndexAt(tile.X, tile.Y, "Buildings", "untitled tile sheet");
+                    int cBelow = loc.getTileIndexAt(tile.X, tile.Y + 1, "Buildings", "untitled tile sheet");
+                    if (cIdx == 123 || cIdx == 133 || cIdx == 156 ||
+                        cBelow == 123 || cBelow == 133 || cBelow == 156)
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        if (cIdx != 123 && cIdx != 133 && cIdx != 156)
+                        {
+                            intent.HasResolvedTile = true;
+                            intent.ResolvedTile = new Point(tile.X, tile.Y + 1);
+                        }
+                        return true;
+                    }
+                }
+                else if (loc is IslandWest iw)
+                {
+                    // Island Farm Shipping Bin (2x1 base + lid row above)
+                    Point sbp = iw.shippingBinPosition;
+                    if (sbp.X >= 0 && sbp.Y >= 0 &&
+                        tile.X >= sbp.X && tile.X <= sbp.X + 1 &&
+                        (tile.Y == sbp.Y || tile.Y == sbp.Y - 1))
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        intent.HasResolvedTile = true;
+                        intent.ResolvedTile = new Point(Math.Clamp(who.TilePoint.X, sbp.X, sbp.X + 1), sbp.Y);
+                        return true;
+                    }
+                    // Qi's Walnut Room door (1470 + upper tile)
+                    int iwIdx = loc.getTileIndexAt(tile.X, tile.Y, "Buildings", "untitled tile sheet");
+                    int iwBelow = loc.getTileIndexAt(tile.X, tile.Y + 1, "Buildings", "untitled tile sheet");
+                    if (iwIdx == 1470 || iwBelow == 1470)
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = true;
+                        intent.HasResolvedTile = true;
+                        intent.ResolvedTile = (iwIdx == 1470) ? tile : new Point(tile.X, tile.Y + 1);
+                        return true;
+                    }
+                }
+                else if (loc is IslandNorth)
+                {
+                    // Island Trader booth (2074 + upper half)
+                    int inIdx = loc.getTileIndexAt(tile.X, tile.Y, "Buildings", "untitled tile sheet");
+                    int inBelow = loc.getTileIndexAt(tile.X, tile.Y + 1, "Buildings", "untitled tile sheet");
+                    if (inIdx == 2074 || inBelow == 2074)
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        intent.HasResolvedTile = true;
+                        intent.ResolvedTile = (inIdx == 2074) ? tile : new Point(tile.X, tile.Y + 1);
+                        return true;
+                    }
+                }
+                else if (loc is BeachNightMarket)
+                {
+                    int nmIdx = loc.getTileIndexAt(tile.X, tile.Y, "Buildings", null);
+                    if (nmIdx == 68 || nmIdx == 399 || nmIdx == 595 || nmIdx == 653 || nmIdx == 877 || nmIdx == 1285)
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        return true;
+                    }
+                }
+                else if (loc is DesertFestival)
+                {
+                    int dfIdx = loc.getTileIndexAt(tile.X, tile.Y, "Buildings", null);
+                    if (dfIdx == 792 || dfIdx == 796 || dfIdx == 1073)
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        return true;
+                    }
+                }
+                else if (loc is Submarine)
+                {
+                    int subIdx = loc.getTileIndexAt(tile.X, tile.Y, "Buildings", null);
+                    if (subIdx == 217)
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        return true;
+                    }
+                }
+                else if (loc is MermaidHouse)
+                {
+                    int mhIdx = loc.getTileIndexAt(tile.X, tile.Y, "Buildings", null);
+                    if (mhIdx == 56) // Musical clamshells
+                    {
+                        intent.Kind = TileActionKind.Interact;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        return true;
+                    }
+                }
             }
             catch { }
             return false;
+        }
+
+        private static bool HasFrontLayerTile(GameLocation loc, int tx, int ty)
+        {
+            try
+            {
+                var front = loc?.Map?.GetLayer("Front");
+                if (front != null && tx >= 0 && ty >= 0 && tx < front.LayerWidth && ty < front.LayerHeight)
+                    return front.Tiles[tx, ty] != null;
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool SafeIsObjectPassable(SObject obj)
+        {
+            if (obj == null) return true;
+            try { return obj.isPassable(); }
+            catch { return false; }
+        }
+
+        private static bool SafeIsObjectActionable(SObject obj, Farmer who)
+        {
+            if (obj == null || who == null) return false;
+            try { return obj.isActionable(who); }
+            catch { return false; }
+        }
+
+        private static bool SafeCheckForActionProbe(SObject obj, Farmer who)
+        {
+            if (obj == null || who == null) return false;
+            try { return obj.checkForAction(who, justCheckingForActivity: true); }
+            catch { return false; }
+        }
+
+        private static bool SafeDropInProbe(SObject target, Item dropIn, Farmer who)
+        {
+            if (target == null || dropIn == null || who == null) return false;
+            try { return target.performObjectDropInAction(dropIn, probe: true, who); }
+            catch { return false; }
+        }
+
+        private static bool SafeTerrainActionable(TerrainFeature tf)
+        {
+            if (tf == null) return false;
+            try { return tf.isActionable(); }
+            catch { return false; }
+        }
+
+        private static bool SafeIsActionableTile(GameLocation loc, int tx, int ty, Farmer who)
+        {
+            if (loc == null || who == null) return false;
+            // Save & restore cursor globals mutated by GameLocation.isActionableTile so cursor stays hidden!
+            float prevAlpha = Game1.mouseCursorTransparency;
+            int prevCursor = Game1.mouseCursor;
+            bool prevAction = Game1.isActionAtCurrentCursorTile;
+            try
+            {
+                return loc.isActionableTile(tx, ty, who);
+            }
+            catch { return false; }
+            finally
+            {
+                Game1.mouseCursorTransparency = prevAlpha;
+                Game1.mouseCursor = prevCursor;
+                Game1.isActionAtCurrentCursorTile = prevAction;
+            }
+        }
+
+        /// <summary>
+        /// Finds placed Furniture at a world pixel coordinate (including tall sprites/backrests & optional rugs).
+        /// Used by MobileControlsEngine for direct furniture pickup & tabletop interaction.
+        /// </summary>
+        public static Furniture FindFurnitureAtWorld(GameLocation loc, Vector2 worldPos, bool includeRugs)
+        {
+            if (loc?.furniture == null || loc.furniture.Count == 0)
+                return null;
+            Furniture rugFallback = null;
+            try
+            {
+                int wx = (int)worldPos.X;
+                int wy = (int)worldPos.Y;
+                int tx = (int)Math.Floor(worldPos.X / 64f);
+                int ty = (int)Math.Floor(worldPos.Y / 64f);
+                // Scan in reverse so top-most / most recently placed furniture wins over rugs beneath it
+                for (int i = loc.furniture.Count - 1; i >= 0; i--)
+                {
+                    Furniture f = loc.furniture[i];
+                    if (f == null) continue;
+                    bool isRug = f.furniture_type.Value == Furniture.rug;
+                    if (isRug && !includeRugs) continue;
+
+                    Rectangle bb = f.boundingBox.Value;
+                    bool hit = bb.Contains(wx, wy);
+                    if (!hit && !isRug)
+                    {
+                        try
+                        {
+                            if (f.GetSeatCapacity() > 0)
+                            {
+                                // Furniture.GetSeatBounds() is in TILE coordinates!
+                                Rectangle sb = f.GetSeatBounds();
+                                if (sb.Width > 0 && sb.Height > 0 && sb.Contains(tx, ty))
+                                    hit = true;
+                            }
+                        }
+                        catch { }
+                    }
+                    // Also check visual upper half of tall furniture / wall decor
+                    if (!hit && !isRug && bb.Contains(wx, wy + 64))
+                        hit = true;
+
+                    if (!hit) continue;
+                    if (isRug)
+                    {
+                        if (rugFallback == null) rugFallback = f;
+                    }
+                    else
+                    {
+                        return f;
+                    }
+                }
+            }
+            catch { }
+            return rugFallback;
         }
 
         private static Point FindClosestBuildingTile(Building b, Point fromTile)
@@ -1248,66 +1815,26 @@ namespace SDVMobileControls
             return new Point(Math.Clamp(fromTile.X, minX, maxX), Math.Clamp(fromTile.Y, minY, maxY));
         }
 
+        private static Point FindClosestTileInTileRect(Rectangle tileRect, Point fromTile)
+        {
+            int minX = tileRect.Left;
+            int minY = tileRect.Top;
+            int maxX = Math.Max(minX, tileRect.Right - 1);
+            int maxY = Math.Max(minY, tileRect.Bottom - 1);
+            return new Point(Math.Clamp(fromTile.X, minX, maxX), Math.Clamp(fromTile.Y, minY, maxY));
+        }
+
         /// <summary>
-        /// Mobile-style press-and-hold mining / chopping / digging target detector.
+        /// Mobile-style press-and-hold mining / chopping / clearing target detector.
         /// Lets the player hold their finger on any rock, ore node, boulder, stump, tree, twig, weed,
-        /// mine barrel, monster, artifact spot, diggable dirt (with Hoe), or adjacent breakable tile (with Pickaxe/Axe)
-        /// to continuously swing until broken or finger is lifted!
+        /// mine barrel, monster, or artifact spot to continuously swing until broken or finger is lifted!
+        /// Intentionally does NOT auto-hoe empty dirt or auto-unhoe tilled soil.
         /// </summary>
         public static TileIntent InspectHoldToolTarget(GameLocation loc, Point tile, Farmer who, bool autoTool)
         {
             TileIntent intent = InspectTile(loc, tile, who, autoTool);
             if (intent.Kind == TileActionKind.UseTool)
                 return intent;
-
-            if (loc == null || who == null)
-                return new TileIntent { Kind = TileActionKind.None, PreferredToolSlot = -1 };
-            if (Game1.eventUp && (Game1.CurrentEvent == null || !Game1.CurrentEvent.canPlayerUseTool()))
-                return new TileIntent { Kind = TileActionKind.None, PreferredToolSlot = -1 };
-
-            Vector2 tv = new Vector2(tile.X, tile.Y);
-            int cheb = Math.Max(Math.Abs(who.TilePoint.X - tile.X), Math.Abs(who.TilePoint.Y - tile.Y));
-
-            // Holding on ANY diggable empty dirt tile while holding a Hoe -> walk up and dig it!
-            if (who.CurrentTool is Hoe)
-            {
-                try
-                {
-                    bool occupied = (loc.objects != null && loc.objects.ContainsKey(tv)) ||
-                                    (loc.terrainFeatures != null && loc.terrainFeatures.ContainsKey(tv));
-                    if (!occupied && loc.doesTileHaveProperty(tile.X, tile.Y, "Diggable", "Back") != null)
-                    {
-                        return new TileIntent
-                        {
-                            Kind = TileActionKind.UseTool,
-                            PreferredToolSlot = -1,
-                            StopAdjacent = true,
-                            PreferCardinal = false,
-                            Repeatable = false
-                        };
-                    }
-                }
-                catch { }
-            }
-
-            // Holding directly on an adjacent tile (cheb == 1) while holding Pickaxe/Axe ->
-            // lets player un-till HoeDirt or pick up placed paths/fences/sprinklers/chests/machines cleanly!
-            if (cheb == 1 && (who.CurrentTool is Pickaxe || who.CurrentTool is Axe))
-            {
-                bool hasAnything = (loc.objects != null && loc.objects.ContainsKey(tv)) ||
-                                   (loc.terrainFeatures != null && loc.terrainFeatures.ContainsKey(tv));
-                if (hasAnything)
-                {
-                    return new TileIntent
-                    {
-                        Kind = TileActionKind.UseTool,
-                        PreferredToolSlot = -1,
-                        StopAdjacent = true,
-                        PreferCardinal = false,
-                        Repeatable = true
-                    };
-                }
-            }
 
             return new TileIntent { Kind = TileActionKind.None, PreferredToolSlot = -1 };
         }

@@ -12,6 +12,7 @@ using StardewValley;
 using StardewValley.Locations;
 using StardewValley.Menus;
 using StardewValley.Objects;
+using StardewValley.TerrainFeatures;
 using StardewValley.Tools;
 
 namespace SDVMobileControls
@@ -148,18 +149,35 @@ namespace SDVMobileControls
         private int _toolTouchId = -1;
         private int _interactTouchId = -1;
         private bool _toolPressed;
+        private bool _prevToolPressed;
+        private bool _suppressToolUntilRelease;
         private bool _interactPressed;
         private bool _prevInteractPressed;
         private bool _suppressActUntilRelease;
         private float _toolRippleAlpha;
         private float _interactRippleAlpha;
 
-        // Pinch-to-Zoom state
+        // Pinch-to-Zoom state (pending threshold prevents 2nd finger on Toolbar/HUD from dropping joystick!)
         private bool _pinching;
+        private bool _pinchPending;
         private float _pinchStartDist;
         private float _pinchStartZoom;
         private int _pinchIdA = -1;
         private int _pinchIdB = -1;
+
+        // Mobile Furniture Direct Touch Drag-and-Drop & Placement Preview state
+        private int _furnDragTouchId = -1;
+        private bool _furnPreviewActive;
+        private Furniture _furnPreviewItem;
+        private Point _furnPreviewTile;
+        private bool _furnPreviewValid;
+        private Vector2 _furnDragStartVp;
+        private bool _furnDragMoved;
+        private bool _furnPreviewWasActiveAtPress;
+        private Point _furnPreviewTileAtPress;
+        private Rectangle _btnFurnPlaceRect;
+        private Rectangle _btnFurnCancelRect;
+        private bool _tapFurnPickupDone;
 
         // Tap-to-Move / Hold-to-Walk state
         private int _tapTouchId = -1;
@@ -336,6 +354,7 @@ namespace SDVMobileControls
         private bool _repeatObservedSwing;
         private int _autoToolPrevSlot = -1;
         private int _autoToolRestoreTimer;
+        private int _useAutoToolCooldown;
 
         // Auto-Combat Mode (Mines/Volcano) + Bluetooth GamePad auto-hide + Haptic + SafeArea + 30fps saver + UI Scale restore
         private bool _inCombatAutoSwitched;
@@ -368,7 +387,7 @@ namespace SDVMobileControls
         private string _lastAutoSaveLoc;
 
         // ---- Dedicated Mobile Edit Layout Mode + In-Game PC Key Picker ----
-        private enum EditTarget { None = 0, Joy = 1, Tool = 2, Act = 3, TopBar = 4, CustomKey = 5, Toolbar = 6 }
+        private enum EditTarget { None = 0, Joy = 1, Tool = 2, Act = 3, TopBar = 4, CustomKey = 5, Toolbar = 6, EditMenuBar = 7 }
         private bool _editMode;
         private EditTarget _editSelected = EditTarget.None;
         private int _editSelectedCustomId = -1;
@@ -378,7 +397,14 @@ namespace SDVMobileControls
         private int _editTouchId = -1;
         private Vector2 _editDragLastVp;
 
+        // Movable / Top<->Bottom flippable Edit Layout action bar so it never blocks top buttons!
+        private float _editBarNormX = 0.50f;
+        private float _editBarNormY = 0.03f;
+        private Vector2 _editBarPressStartVp;
+        private bool _editBarDragged;
+
         private Rectangle _editToolbarRect;
+        private Rectangle _editBarMoveBtnRect;
         private Rectangle _editAddKeyBtnRect;
         private Rectangle _editDelKeyBtnRect;
         private Rectangle _editResetBtnRect;
@@ -547,7 +573,10 @@ namespace SDVMobileControls
                 : _cfg.Mode;
 
         private bool IsInvisibleBarMode =>
-            EffectiveMode == MobileControlMode.InvisibleJoystick2Btn ||
+            EffectiveMode == MobileControlMode.InvisibleJoystick2Btn;
+
+        private bool IsVisibleJoystickMode =>
+            EffectiveMode == MobileControlMode.VisibleJoystick2Btn ||
             EffectiveMode == MobileControlMode.TapAndJoystick;
 
         private void SetGuiHidden(bool hide)
@@ -968,6 +997,8 @@ namespace SDVMobileControls
             _toolTouchId = -1;
             _interactTouchId = -1;
             _toolPressed = false;
+            _prevToolPressed = false;
+            _suppressToolUntilRelease = false;
             _interactPressed = false;
             _prevInteractPressed = false;
             _suppressActUntilRelease = false;
@@ -976,8 +1007,14 @@ namespace SDVMobileControls
             _holdSweepCooldown = 0;
             _warpPushStartHudCount = 0;
             _pinching = false;
+            _pinchPending = false;
             _pinchIdA = -1;
             _pinchIdB = -1;
+            _furnDragTouchId = -1;
+            _furnPreviewActive = false;
+            _furnPreviewItem = null;
+            _furnDragMoved = false;
+            _tapFurnPickupDone = false;
             _tapTouchId = -1;
             _holdWalking = false;
             _tapChargingTool = false;
@@ -2021,6 +2058,340 @@ namespace SDVMobileControls
                 }
                 catch { }
             }
+        }
+
+        /// <summary>
+        /// Zero-Harmony iOS cursor hiding + Mobile green/red placement tile synchronization.
+        /// Called right before Game1.drawMouseCursor() (RenderSteps.HUD) and during ticks.
+        /// - Hides PC software cursor in gameplay & all menus unless an external Bluetooth mouse is moving.
+        /// - Anchors native green/red placement tiles (seeds, saplings, fertilizers, craftables, furniture)
+        ///   to Game1.player.GetGrabTile() instead of stale PC mouse coordinates!
+        /// </summary>
+        public void ApplyMobileCursorAndPlacementState(bool externalMouseActive)
+        {
+            if (Game1.options == null)
+                return;
+
+            if (externalMouseActive)
+            {
+                if (Game1.options.hardwareCursor)
+                    Game1.options.hardwareCursor = false;
+                return;
+            }
+
+            // Hide software cursor sprite across gameplay (Game1.drawMouseCursor) AND all menus (IClickableMenu.drawMouse)
+            if (!Game1.options.hardwareCursor)
+                Game1.options.hardwareCursor = true;
+
+            // Keep native Stardew green/red placement tile bounds active for seeds/saplings/fertilizers/placeables!
+            // Suppress vanilla grab-tile furniture ghost while our direct drag-and-drop room preview is active (no double ghost!).
+            bool showNativePlacement = !_furnPreviewActive;
+            if (Game1.options.showPlacementTileForGamepad != showNativePlacement)
+                Game1.options.showPlacementTileForGamepad = showNativePlacement;
+
+            // Zero cursor transparency before Game1.drawMouseCursor() so wasMouseVisibleThisFrame == false ->
+            // Game1.IsPerformingMousePlacement() == false -> GetPlacementGrabTile() uses Farmer.GetGrabTile()!
+            if (Game1.activeClickableMenu == null && Game1.currentMinigame == null)
+                Game1.mouseCursorTransparency = 0f;
+        }
+
+        /// <summary>
+        /// World-space overlays rendered during Display.RenderedWorld:
+        /// 1. Direct touch Furniture drag-and-drop ghost + green/red tile grid.
+        /// 2. Fallback Mobile green/red placement tile for plantable items where Object.isPlaceable() is false
+        ///    (e.g., Coffee Bean (O)433 and edible mod seeds/fertilizers).
+        /// </summary>
+        public void DrawWorldOverlays(SpriteBatch sb)
+        {
+            if (sb == null || !IsMobileModeActive || _editMode || _saveMenuOpen || _guiHidden)
+                return;
+            if (Game1.activeClickableMenu != null || Game1.currentMinigame != null || IsBlockingCutsceneActive() || Game1.fadeToBlack)
+                return;
+
+            Farmer who = Game1.player;
+            GameLocation loc = Game1.currentLocation;
+            if (who == null || loc == null || Game1.mouseCursors == null)
+                return;
+
+            // 1. Live Furniture Drag-and-Drop Ghost Preview + Green/Red footprint tiles
+            if (_furnPreviewActive && _furnPreviewItem != null)
+            {
+                if (!ReferenceEquals(who.ActiveObject, _furnPreviewItem))
+                {
+                    ClearFurniturePreview();
+                }
+                else
+                {
+                    try
+                    {
+                        _furnPreviewValid = IsFurniturePlacementValid(loc, who, _furnPreviewItem, _furnPreviewTile);
+                        int tw = Math.Max(1, _furnPreviewItem.getTilesWide());
+                        int th = Math.Max(1, _furnPreviewItem.getTilesHigh());
+                        Rectangle srcTile = _furnPreviewValid
+                            ? new Rectangle(194, 388, 16, 16)
+                            : new Rectangle(210, 388, 16, 16);
+
+                        for (int dx = 0; dx < tw; dx++)
+                        {
+                            for (int dy = 0; dy < th; dy++)
+                            {
+                                Vector2 pos = Game1.GlobalToLocal(Game1.viewport, new Vector2((_furnPreviewTile.X + dx) * 64f, (_furnPreviewTile.Y + dy) * 64f));
+                                sb.Draw(Game1.mouseCursors, pos, srcTile, Color.White, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0.01f);
+                            }
+                        }
+
+                        _furnPreviewItem.draw(sb, _furnPreviewTile.X, _furnPreviewTile.Y, 0.65f);
+                    }
+                    catch { }
+                    return;
+                }
+            }
+
+            // 2. Fallback green/red placement indicator for plantable seeds/fertilizers/saplings whose Object.isPlaceable() == false
+            //    (vanilla drawMouseCursor() already renders green/red bounds for all items where isPlaceable() == true!)
+            if (who.ActiveObject is StardewValley.Object heldObj && heldObj is not Furniture && !heldObj.isPlaceable())
+            {
+                bool isPlantable = heldObj.Category == StardewValley.Object.SeedsCategory ||
+                                   heldObj.Category == StardewValley.Object.fertilizerCategory ||
+                                   heldObj.isSapling();
+                if (isPlantable)
+                {
+                    try
+                    {
+                        Vector2 grabTile = who.GetGrabTile();
+                        bool canPlace = CanPlantOrFertilizeAtTile(loc, who, heldObj, grabTile);
+                        Rectangle srcTile = canPlace
+                            ? new Rectangle(194, 388, 16, 16)
+                            : new Rectangle(210, 388, 16, 16);
+                        Vector2 pos = Game1.GlobalToLocal(Game1.viewport, grabTile * 64f);
+                        sb.Draw(Game1.mouseCursors, pos, srcTile, Color.White, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0.01f);
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        private static bool CanPlantOrFertilizeAtTile(GameLocation loc, Farmer who, StardewValley.Object item, Vector2 tile)
+        {
+            if (loc == null || who == null || item == null) return false;
+            try
+            {
+                if (Utility.playerCanPlaceItemHere(loc, item, (int)tile.X * 64 + 32, (int)tile.Y * 64 + 32, who))
+                    return true;
+                if (loc.terrainFeatures != null && loc.terrainFeatures.TryGetValue(tile, out TerrainFeature tf) && tf is HoeDirt hd)
+                {
+                    if (item.Category == StardewValley.Object.fertilizerCategory)
+                        return hd.CanApplyFertilizer(item.QualifiedItemId);
+                    if (item.Category == StardewValley.Object.SeedsCategory)
+                        return hd.canPlantThisSeedHere(item.ItemId);
+                }
+                if (loc.objects != null && loc.objects.TryGetValue(tile, out StardewValley.Object obj) && obj is IndoorPot pot && pot.hoeDirt.Value != null)
+                {
+                    HoeDirt phd = pot.hoeDirt.Value;
+                    if (item.Category == StardewValley.Object.fertilizerCategory)
+                        return phd.CanApplyFertilizer(item.QualifiedItemId);
+                    if (item.Category == StardewValley.Object.SeedsCategory)
+                        return phd.canPlantThisSeedHere(item.ItemId);
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private void ClearFurniturePreview()
+        {
+            _furnPreviewActive = false;
+            _furnPreviewItem = null;
+            _furnDragTouchId = -1;
+            _furnDragMoved = false;
+        }
+
+        private void UpdateFurniturePreviewFromWorld(GameLocation loc, Farmer who, Furniture f, Vector2 worldPos)
+        {
+            if (loc == null || who == null || f == null) return;
+            try
+            {
+                int tw = Math.Max(1, f.getTilesWide());
+                int th = Math.Max(1, f.getTilesHigh());
+                int tx = (int)Math.Floor(worldPos.X / 64f - (tw - 1) * 0.5f);
+                int ty = (int)Math.Floor(worldPos.Y / 64f - (th - 1) * 0.5f);
+                if (!f.isGroundFurniture())
+                {
+                    int wallY = f.GetModifiedWallTilePosition(loc, tx, ty);
+                    if (wallY >= 0)
+                        ty = wallY;
+                }
+                _furnPreviewItem = f;
+                _furnPreviewTile = new Point(tx, ty);
+                _furnPreviewValid = IsFurniturePlacementValid(loc, who, f, _furnPreviewTile);
+                _furnPreviewActive = true;
+            }
+            catch { }
+        }
+
+        private static bool IsFurniturePlacementValid(GameLocation loc, Farmer who, Furniture f, Point tile)
+        {
+            if (loc == null || who == null || f == null) return false;
+            Vector2 prevTileLoc = f.TileLocation;
+            try
+            {
+                if (Utility.isPlacementForbiddenHere(loc))
+                    return false;
+                int px = tile.X * 64;
+                int py = tile.Y * 64;
+                bool canHere = f.canBePlacedHere(loc, new Vector2(tile.X, tile.Y));
+                if (!canHere)
+                    return false;
+                int status = f.GetAdditionalFurniturePlacementStatus(loc, px, py, who);
+                return status == 0;
+            }
+            catch { return false; }
+            finally
+            {
+                try
+                {
+                    if (f.TileLocation != prevTileLoc)
+                    {
+                        f.TileLocation = prevTileLoc;
+                        f.RecalculateBoundingBox();
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private bool TryPlaceFurnitureAt(GameLocation loc, Farmer who, Furniture f, Point tile)
+        {
+            if (loc == null || who == null || f == null) return false;
+            if (!ReferenceEquals(who.ActiveObject, f)) return false;
+            try
+            {
+                int px = tile.X * 64;
+                int py = tile.Y * 64;
+                if (!IsFurniturePlacementValid(loc, who, f, tile))
+                {
+                    try { Game1.playSound("cancel"); } catch { }
+                    return false;
+                }
+
+                // Prefer vanilla Utility.tryToPlaceItem when within normal reach (handles full vanilla messages & multiplayer sync)
+                if (Utility.tryToPlaceItem(loc, f, px + 32, py + 32))
+                {
+                    ClearFurniturePreview();
+                    return true;
+                }
+
+                // Room-wide placement inside DecoratableLocation (FarmHouse/Cabin/Shed/IslandFarmHouse) or within generous 4-tile reach
+                int cheb = Math.Max(Math.Abs(who.TilePoint.X - tile.X), Math.Abs(who.TilePoint.Y - tile.Y));
+                if (loc is DecoratableLocation || cheb <= 4)
+                {
+                    Furniture toPlace = f.Stack > 1 ? (Furniture)f.getOne() : f;
+                    if (toPlace != f)
+                    {
+                        try
+                        {
+                            toPlace.currentRotation.Value = f.currentRotation.Value;
+                            toPlace.updateRotation();
+                        }
+                        catch { }
+                    }
+                    if (toPlace.placementAction(loc, px, py, who))
+                    {
+                        who.reduceActiveItemByOne();
+                        ClearFurniturePreview();
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private bool TryPickupFurniture(GameLocation loc, Farmer who, Furniture f)
+        {
+            if (loc == null || who == null || f == null) return false;
+            try
+            {
+                // 1. If a table/furniture holds an object on top, pick up that tabletop item FIRST (matches vanilla PC click!)
+                if (f.heldObject.Value != null)
+                {
+                    if (f.clicked(who) || f.heldObject.Value == null)
+                        return true;
+                }
+
+                // 2. Otherwise pick up the furniture itself (safe: skips occupied beds & non-empty dressers via canBeRemoved!)
+                if (f.canBeRemoved(who) && who.couldInventoryAcceptThisItem(f))
+                {
+                    f.performRemoveAction();
+                    loc.furniture.Remove(f);
+                    f.isOn.Value = false;
+                    if (who.addItemToInventoryBool(f))
+                    {
+                        // Auto-select the picked-up furniture if player's hand was empty so they can drag/re-place immediately!
+                        if (who.ActiveObject == null && who.CurrentTool == null)
+                        {
+                            int maxHot = Math.Min(12, who.Items.Count);
+                            for (int s = 0; s < maxHot; s++)
+                            {
+                                if (ReferenceEquals(who.Items[s], f))
+                                {
+                                    who.CurrentToolIndex = s;
+                                    break;
+                                }
+                            }
+                        }
+                        try { Game1.playSound("coin"); } catch { }
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private bool IsTouchOnHudControl(Vector2 vp, Point vpPt)
+        {
+            if (_cfg.ShowTopUtility && !_topBarGroupRect.IsEmpty && _topBarGroupRect.Contains(vpPt))
+                return true;
+            if (_cfg.VerticalToolbar && _verticalToolbar.Bounds.Width > 0 && _verticalToolbar.Bounds.Contains(vpPt))
+                return true;
+            if (!_btnToolbarRowRect.IsEmpty && _btnToolbarRowRect.Contains(vpPt))
+                return true;
+            if (GetHeldRotatableFurniture() != null && !_btnRotateRect.IsEmpty && _btnRotateRect.Contains(vpPt))
+                return true;
+            if (_furnPreviewActive &&
+                ((!_btnFurnPlaceRect.IsEmpty && _btnFurnPlaceRect.Contains(vpPt)) ||
+                 (!_btnFurnCancelRect.IsEmpty && _btnFurnCancelRect.Contains(vpPt))))
+                return true;
+            if (GetHeldSpecialWeapon() != null && !_btnSpecRect.IsEmpty && _btnSpecRect.Contains(vpPt))
+                return true;
+
+            for (int k = 0; k < _cfg.CustomKeys.Count; k++)
+            {
+                if (GetCustomKeyRect(_cfg.CustomKeys[k]).Contains(vpPt))
+                    return true;
+            }
+
+            // Horizontal PC Toolbar (generous +10px padding so thumb taps near slot edges never trigger pinch-zoom!)
+            if (!_cfg.VerticalToolbar && TryGetToolbarViewportBounds(out Rectangle tbVp))
+            {
+                Rectangle paddedTb = new Rectangle(tbVp.X - 10, tbVp.Y - 10, tbVp.Width + 20, tbVp.Height + 20);
+                if (paddedTb.Contains(vpPt))
+                    return true;
+            }
+
+            // DayTimeMoneyBox (clock / quest journal button)
+            if (Game1.onScreenMenus != null)
+            {
+                Point uiPt = ViewportToUi(vp);
+                for (int i = 0; i < Game1.onScreenMenus.Count; i++)
+                {
+                    if (Game1.onScreenMenus[i] is DayTimeMoneyBox dt && dt.isWithinBounds(uiPt.X, uiPt.Y))
+                        return true;
+                }
+            }
+
+            return false;
         }
 
         private static FieldInfo _syncInputCurMouseField;
@@ -4533,6 +4904,8 @@ namespace SDVMobileControls
                 _tapChargingTool = false;
                 _tapHoldSwinging = false;
                 _tapHoldCooldown = 0;
+                _tapFurnPickupDone = false;
+                _furnDragTouchId = -1;
                 _toolTouchId = -1;
                 _interactTouchId = -1;
                 _toolPressed = false;
@@ -4552,7 +4925,11 @@ namespace SDVMobileControls
             bool sawTap = false;
             bool sawToolbar = false;
             bool sawSlingshot = false;
+            bool sawFurnDrag = false;
             Vector2 stickVec = Vector2.Zero;
+            Furniture activeHeldFurn = Game1.player?.ActiveObject as Furniture;
+            if (_furnPreviewActive && (activeHeldFurn == null || !ReferenceEquals(activeHeldFurn, _furnPreviewItem)))
+                ClearFurniturePreview();
             Furniture heldFurn = GetHeldRotatableFurniture();
             MeleeWeapon heldSpecWeapon = GetHeldSpecialWeapon();
             bool holdingSlingshot = Game1.player?.CurrentTool is Slingshot;
@@ -4693,7 +5070,7 @@ namespace SDVMobileControls
                     }
                 }
 
-                // Optional Mobile Vertical Scrollable 36-Slot Toolbar (left edge)
+                // Optional Mobile Vertical Scrollable 36-Slot Toolbar (left/right edge)
                 if (_cfg.VerticalToolbar && _verticalToolbar.HandleTouch(tl, vp, out bool vSel))
                 {
                     sawVertTb = true;
@@ -4719,7 +5096,6 @@ namespace SDVMobileControls
                         }
                         else
                         {
-                            // Queue special move to fire on the very first frame current swing finishes!
                             _pendingWeaponSpecTicks = 22;
                             ClearPath();
                         }
@@ -4736,11 +5112,37 @@ namespace SDVMobileControls
                 {
                     try { heldFurn.rotate(); } catch { }
                     try { Game1.playSound("smallSelect"); } catch { }
+                    if (_furnPreviewActive && ReferenceEquals(_furnPreviewItem, heldFurn) && Game1.currentLocation != null && Game1.player != null)
+                        _furnPreviewValid = IsFurniturePlacementValid(Game1.currentLocation, Game1.player, heldFurn, _furnPreviewTile);
                     _toolbarTouchId = tl.Id;
                     _toolbarTappedSlot = -1;
                     _toolbarSwiped = true;
                     sawToolbar = true;
                     continue;
+                }
+
+                // Auto-context Furniture Preview Confirm (OK) & Cancel (X) buttons
+                if (_furnPreviewActive && _furnPreviewItem != null && tl.State == TouchLocationState.Pressed)
+                {
+                    if (!_btnFurnPlaceRect.IsEmpty && _btnFurnPlaceRect.Contains(vpPt))
+                    {
+                        TryPlaceFurnitureAt(Game1.currentLocation, Game1.player, _furnPreviewItem, _furnPreviewTile);
+                        _toolbarTouchId = tl.Id;
+                        _toolbarTappedSlot = -1;
+                        _toolbarSwiped = true;
+                        sawToolbar = true;
+                        continue;
+                    }
+                    if (!_btnFurnCancelRect.IsEmpty && _btnFurnCancelRect.Contains(vpPt))
+                    {
+                        ClearFurniturePreview();
+                        try { Game1.playSound("cancel"); } catch { }
+                        _toolbarTouchId = tl.Id;
+                        _toolbarTappedSlot = -1;
+                        _toolbarSwiped = true;
+                        sawToolbar = true;
+                        continue;
+                    }
                 }
 
                 // Compact ROW quick-switch pill beside Toolbar (when MaxItems > 12)
@@ -4804,6 +5206,33 @@ namespace SDVMobileControls
                     continue;
                 }
 
+                // Existing active Furniture Direct Drag-and-Drop finger
+                if (activeHeldFurn != null && tl.Id == _furnDragTouchId)
+                {
+                    if (active)
+                    {
+                        sawFurnDrag = true;
+                        if (Vector2.Distance(vp, _furnDragStartVp) >= 18f)
+                            _furnDragMoved = true;
+                        UpdateFurniturePreviewFromWorld(Game1.currentLocation, Game1.player, activeHeldFurn, ViewportToWorld(vp));
+                    }
+                    else
+                    {
+                        // Tapping again on the already-pinned green ghost footprint confirms placement immediately!
+                        if (!_furnDragMoved && _furnPreviewWasActiveAtPress && _furnPreviewValid && Game1.currentLocation != null && Game1.player != null)
+                        {
+                            Vector2 relWorld = ViewportToWorld(vp);
+                            int tw = Math.Max(1, activeHeldFurn.getTilesWide());
+                            int th = Math.Max(1, activeHeldFurn.getTilesHigh());
+                            Rectangle footWorld = new Rectangle(_furnPreviewTileAtPress.X * 64 - 24, _furnPreviewTileAtPress.Y * 64 - 24, tw * 64 + 48, th * 64 + 48);
+                            if (footWorld.Contains((int)relWorld.X, (int)relWorld.Y))
+                                TryPlaceFurnitureAt(Game1.currentLocation, Game1.player, activeHeldFurn, _furnPreviewTileAtPress);
+                        }
+                        _furnDragTouchId = -1;
+                    }
+                    continue;
+                }
+
                 // Existing active Slingshot touch drag-to-aim finger
                 if (holdingSlingshot && tl.Id == _slingshotTouchId)
                 {
@@ -4848,23 +5277,19 @@ namespace SDVMobileControls
                     if (active)
                     {
                         sawJoy = true;
-                        float moved = Vector2.Distance(vp, _joyTouchStart);
-                        if (!_joyActivated && (!isHybrid || moved >= 16f || (nowSec - _joyTouchStartTime) >= 0.16))
+                        if (!_joyActivated)
                         {
                             _joyActivated = true;
                             ClearPath();
                         }
-                        if (_joyActivated)
-                            stickVec = ComputeStick(vp);
-                    }
-                    else if (isHybrid && !_joyActivated)
-                    {
-                        HandleWorldTap(vp);
+                        stickVec = ComputeStick(vp);
+                        if (_furnPreviewActive && stickVec.LengthSquared() > 0.04f)
+                            ClearFurniturePreview();
                     }
                     continue;
                 }
 
-                // Existing active tap-to-move / hold-to-walk / mobile hold-to-mine-chop-dig / long-press charge-tool finger
+                // Existing active tap-to-move / hold-to-walk / mobile hold-to-mine-chop / long-press furniture pickup & charge-tool finger
                 if (useTap && tl.Id == _tapTouchId)
                 {
                     if (active)
@@ -4874,7 +5299,7 @@ namespace SDVMobileControls
                         float moved = Vector2.Distance(vp, _tapStartScreen);
                         float chargeWobble = Math.Max(56f, _vpH * 0.060f);
                         float tapWobble = Math.Max(38f, _vpH * 0.042f);
-                        if (!_tapChargingTool && !_holdWalking && !_tapHoldSwinging)
+                        if (!_tapChargingTool && !_holdWalking && !_tapHoldSwinging && !_tapFurnPickupDone)
                         {
                             double heldSec = nowSec - _tapStartTime;
                             bool canChargeNow = CanChargeCurrentTool();
@@ -4897,7 +5322,7 @@ namespace SDVMobileControls
                             }
                             else
                             {
-                                // Check if finger is holding on a mineable/choppable/diggable target (cached once per touch press!)
+                                // Check if finger is holding on a mineable/choppable target (cached once per touch press!)
                                 if (!_tapPressIntentComputed)
                                 {
                                     _tapPressStartWorld = ViewportToWorld(_tapStartScreen);
@@ -4910,14 +5335,34 @@ namespace SDVMobileControls
                                 TileIntent holdIntent = _tapPressHoldIntent;
                                 bool isHoldToolTarget = holdIntent.Kind == TileActionKind.UseTool;
 
-                                // Keep 3x1 / 5x1 / 3x3 / 6x3 / 5x5 charge hold for upgraded Hoe (dirt) or upgraded WateringCan (crops/ground)
+                                // Check if finger is long-pressing placed Furniture (including rugs & wall decor!) to pick it up cleanly
+                                Furniture heldPlacedFurn = (!isHoldToolTarget && Game1.currentLocation != null && Game1.player != null && activeHeldFurn == null)
+                                    ? AutoToolAndCombat.FindFurnitureAtWorld(Game1.currentLocation, startWorld, includeRugs: true)
+                                    : null;
+
+                                // Keep 3x1 / 5x1 / 3x3 / 6x3 / 5x5 charge hold for upgraded Hoe or upgraded WateringCan
                                 int curIdx = Game1.player != null ? Game1.player.CurrentToolIndex : -1;
                                 bool usesHeldTool = holdIntent.PreferredToolSlot < 0 || holdIntent.PreferredToolSlot == curIdx;
                                 bool preferChargeUpgraded = canChargeNow && usesHeldTool &&
                                     ((Game1.player?.CurrentTool is Hoe && !holdIntent.Repeatable) ||
                                      (Game1.player?.CurrentTool is WateringCan));
 
-                                if (preferChargeUpgraded && moved < chargeWobble && heldSec >= 0.18)
+                                if (heldPlacedFurn != null && !preferChargeUpgraded && moved < tapWobble)
+                                {
+                                    if (heldSec >= 0.35)
+                                    {
+                                        int fCheb = Math.Max(Math.Abs(Game1.player.TilePoint.X - startTile.X), Math.Abs(Game1.player.TilePoint.Y - startTile.Y));
+                                        if (Game1.currentLocation is DecoratableLocation || fCheb <= 3)
+                                        {
+                                            if (TryPickupFurniture(Game1.currentLocation, Game1.player, heldPlacedFurn))
+                                            {
+                                                _tapFurnPickupDone = true;
+                                                ClearPath();
+                                            }
+                                        }
+                                    }
+                                }
+                                else if (preferChargeUpgraded && moved < chargeWobble && heldSec >= 0.18)
                                 {
                                     _tapChargingTool = true;
                                     ClearPath();
@@ -4948,7 +5393,7 @@ namespace SDVMobileControls
                     }
                     else
                     {
-                        if (!_holdWalking && !_tapChargingTool && !_tapHoldSwinging)
+                        if (!_holdWalking && !_tapChargingTool && !_tapHoldSwinging && !_tapFurnPickupDone)
                             HandleWorldTap(vp);
                         if (_tapHoldSwinging)
                             ClearPath();
@@ -4956,6 +5401,7 @@ namespace SDVMobileControls
                         _tapChargingTool = false;
                         _tapHoldSwinging = false;
                         _tapHoldCooldown = 0;
+                        _tapFurnPickupDone = false;
                         _tapTouchId = -1;
                     }
                     continue;
@@ -5001,12 +5447,17 @@ namespace SDVMobileControls
                         continue;
                     }
 
-                    // Direct Touch Drag-to-Aim when holding a Slingshot (outside Joystick zone — respects Left-Handed flip!
-                    // In pure Tap-to-Move mode without joystick, only capture drag near the farmer's body so tapping ground/ladders/doors walks normally!)
+                    // Joystick zone hit-test:
+                    // - Invisible mode: full _invJoyRect
+                    // - Visible 2-Button mode: generous circle + left half
+                    // - Hybrid mode (Visible Joystick + 2 Buttons + Tap-to-Move): ONLY inside/near the visible joystick circle
+                    //   so tapping outside the circle on the left half still triggers Tap-to-Move!
                     bool joyHalf = _cfg.LeftHandedMobile ? (vp.X > _vpW * 0.56f) : (vp.X < _vpW * 0.44f);
                     bool inJoyZoneCheck = useJoy && (IsInvisibleBarMode
                         ? _invJoyRect.Contains(vpPt)
-                        : (Vector2.Distance(vp, _visJoyCenter) <= _visJoyRadius * 2.0f || (joyHalf && vp.Y >= _vpH * 0.35f)));
+                        : (isHybrid
+                            ? (Vector2.Distance(vp, _visJoyCenter) <= _visJoyRadius * 1.35f)
+                            : (Vector2.Distance(vp, _visJoyCenter) <= _visJoyRadius * 2.0f || (joyHalf && vp.Y >= _vpH * 0.35f))));
                     bool allowSlingPress = useJoy ||
                         (Game1.player != null && Vector2.Distance(vp, WorldToViewport(Game1.player.getStandingPosition() - new Vector2(0f, 32f))) <= Math.Max(104f, _vpH * 0.17f));
 
@@ -5062,12 +5513,12 @@ namespace SDVMobileControls
                         _joyTouchStartTime = nowSec;
                         if (!IsInvisibleBarMode)
                         {
-                            // Visible 2-Button Pixel mode: ALWAYS stay firmly anchored at _visJoyCenter (never jump to bottom edge!)
+                            // Visible 2-Button & Hybrid mode: stay firmly anchored at _visJoyCenter
                             _joyOrigin = _visJoyCenter;
                         }
                         else
                         {
-                            // Floating invisible joystick: clamp cleanly inside screen edges so ring never clips off bottom/sides
+                            // Floating invisible joystick: clamp cleanly inside screen edges
                             float jr = _activeJoyRadius;
                             float cx = Math.Clamp(vp.X, jr + 10f, Math.Max(jr + 10f, _vpW - jr - 10f));
                             float cy = Math.Clamp(vp.Y, jr + 10f, Math.Max(jr + 10f, _vpH - jr - 10f));
@@ -5076,21 +5527,33 @@ namespace SDVMobileControls
                         _joyOriginNorm = new Vector2(_joyOrigin.X / Math.Max(1f, _vpW), _joyOrigin.Y / Math.Max(1f, _vpH));
                         _joyKnob = _joyOrigin;
                         _joyKnobNorm = _joyOriginNorm;
-                        _joyActivated = !isHybrid;
-                        // Cancel any active Auto-Repeat immediately on joystick/hybrid press so movement never hitches!
+                        // Both Invisible, Visible 2-Button, and Hybrid (visible circle) activate immediately on press!
+                        _joyActivated = true;
                         _repeatActive = false;
-                        if (_joyActivated)
-                        {
-                            ClearPath();
-                            stickVec = ComputeStick(vp);
-                        }
+                        ClearPath();
+                        stickVec = ComputeStick(vp);
                         sawJoy = true;
+                        continue;
+                    }
+
+                    // Direct Touch Furniture Drag-and-Drop & Ghost Positioning (ALL Mobile modes: Invisible, 2-Btn, Tap-to-Move, Hybrid!)
+                    if (activeHeldFurn != null && _furnDragTouchId < 0 && Game1.currentLocation != null && Game1.player != null)
+                    {
+                        _furnDragTouchId = tl.Id;
+                        _furnDragStartVp = vp;
+                        _furnDragMoved = false;
+                        _furnPreviewWasActiveAtPress = _furnPreviewActive;
+                        _furnPreviewTileAtPress = _furnPreviewTile;
+                        UpdateFurniturePreviewFromWorld(Game1.currentLocation, Game1.player, activeHeldFurn, ViewportToWorld(vp));
+                        sawFurnDrag = true;
+                        _repeatActive = false;
+                        ClearPath();
                         continue;
                     }
 
                     if (useTap && _tapTouchId < 0)
                     {
-                        // Cancel Auto-Repeat immediately on touch-down (not waiting for release/hold threshold!)
+                        // Cancel Auto-Repeat immediately on touch-down
                         _repeatActive = false;
                         _tapTouchId = tl.Id;
                         _tapStartScreen = vp;
@@ -5100,12 +5563,11 @@ namespace SDVMobileControls
                         _tapChargingTool = false;
                         _tapHoldSwinging = false;
                         _tapHoldCooldown = 0;
+                        _tapFurnPickupDone = false;
                         _tapPressIntentComputed = false;
                         sawTap = true;
 
                         // Tap-to-Move Instant Fishing Rod Charge:
-                        // When holding a FishingRod near water and pressing on water, begin charging IMMEDIATELY
-                        // (0ms delay, wobble-proof) and hold ButtonX continuously until finger is lifted!
                         if (CanChargeCurrentTool() && Game1.player?.CurrentTool is FishingRod pressRod &&
                             !pressRod.isCasting && !pressRod.castedButBobberStillInAir &&
                             Game1.currentLocation != null && !Game1.player.UsingTool)
@@ -5136,8 +5598,9 @@ namespace SDVMobileControls
             if (!sawJoy) { _joyTouchId = -1; _joyActivated = false; }
             if (!sawTool) _toolTouchId = -1;
             if (!sawInteract) _interactTouchId = -1;
-            if (!sawTap) { _tapTouchId = -1; _holdWalking = false; _tapChargingTool = false; _tapHoldSwinging = false; _tapHoldCooldown = 0; _tapPressIntentComputed = false; }
+            if (!sawTap) { _tapTouchId = -1; _holdWalking = false; _tapChargingTool = false; _tapHoldSwinging = false; _tapHoldCooldown = 0; _tapFurnPickupDone = false; _tapPressIntentComputed = false; }
             if (!sawSlingshot) _slingshotTouchId = -1;
+            if (!sawFurnDrag) _furnDragTouchId = -1;
 
             _toolPressed = sawTool || _tapChargingTool;
             _interactPressed = sawInteract;
@@ -5293,19 +5756,72 @@ namespace SDVMobileControls
                 }
             }
 
-            // --- 4. Action Pulses + Direct Animal/Pet Petting Assist + Auto-Repeat 1-tap chop/mine until broken ---
+            // --- 4. Action Pulses + Furniture Confirm/Pickup + Direct Animal/Pet Petting Assist + Auto-Repeat ---
+            bool freshToolPress = _toolPressed && !_prevToolPressed;
+            _prevToolPressed = _toolPressed;
+            if (!_toolPressed)
+            {
+                _suppressToolUntilRelease = false;
+                _useAutoToolCooldown = 0;
+            }
+            else if (_useAutoToolCooldown > 0)
+            {
+                _useAutoToolCooldown--;
+            }
+
             bool freshActPress = _interactPressed && !_prevInteractPressed;
             _prevInteractPressed = _interactPressed;
             if (!_interactPressed)
                 _suppressActUntilRelease = false;
-            if (freshActPress && Game1.currentLocation != null && Game1.player != null &&
+
+            // Confirm direct furniture drag preview cleanly when player taps USE or ACT
+            if (_furnPreviewActive && _furnPreviewItem != null && (freshToolPress || freshActPress) &&
+                Game1.currentLocation != null && Game1.player != null)
+            {
+                TryPlaceFurnitureAt(Game1.currentLocation, Game1.player, _furnPreviewItem, _furnPreviewTile);
+                if (freshToolPress) _suppressToolUntilRelease = true;
+                if (freshActPress) _suppressActUntilRelease = true;
+            }
+            // Empty-hand USE press picks up tabletop item or placed furniture in front of / underfoot of farmer (including rugs!)
+            else if (freshToolPress && !_suppressToolUntilRelease &&
+                     Game1.currentLocation != null && Game1.player != null &&
+                     Game1.player.CurrentTool == null && Game1.player.ActiveObject == null &&
+                     !Game1.player.UsingTool && !Game1.player.isRidingHorse())
+            {
+                Farmer pw = Game1.player;
+                GameLocation ploc = Game1.currentLocation;
+                Vector2 grabCenter = pw.GetGrabTile() * 64f + new Vector2(32f, 32f);
+                Furniture grabF = AutoToolAndCombat.FindFurnitureAtWorld(ploc, grabCenter, includeRugs: true);
+                if (grabF == null)
+                {
+                    Vector2 feetCenter = new Vector2(pw.TilePoint.X * 64f + 32f, pw.TilePoint.Y * 64f + 32f);
+                    grabF = AutoToolAndCombat.FindFurnitureAtWorld(ploc, feetCenter, includeRugs: true);
+                }
+                if (grabF != null && TryPickupFurniture(ploc, pw, grabF))
+                {
+                    _suppressToolUntilRelease = true;
+                }
+            }
+
+            // Auto-Tool for the USE button in ALL modes (Invisible, Visible 2-Button, Hybrid, Tap-to-Move)
+            if (_cfg.AutoTool && _toolPressed && !_suppressToolUntilRelease && !_tapChargingTool &&
+                !sawSlingshot && !_furnPreviewActive && (freshToolPress || _useAutoToolCooldown == 0) &&
+                Game1.currentLocation != null && Game1.player != null &&
+                !Game1.player.UsingTool && !Game1.player.isRidingHorse() && Game1.player.CanMove &&
+                Game1.activeClickableMenu == null && !Game1.dialogueUp && !Game1.fadeToBlack && !IsBlockingCutsceneActive())
+            {
+                if (TryApplyUseButtonAutoTool(Game1.currentLocation, Game1.player))
+                    _useAutoToolCooldown = 6;
+            }
+
+            if (freshActPress && !_suppressActUntilRelease && Game1.currentLocation != null && Game1.player != null &&
                 TryDirectPetAnimalOrPet(Game1.currentLocation, Game1.player, null, onlyIfNoBlockingObject: true))
             {
                 // Suppress raw ButtonA until release so petting an animal NEVER double-opens AnimalQueryMenu on the same tap!
                 _suppressActUntilRelease = true;
             }
 
-            bool fireX = _toolPressed || sawSlingshot;
+            bool fireX = (_toolPressed && !_suppressToolUntilRelease) || sawSlingshot;
             bool fireA = _interactPressed && !_suppressActUntilRelease;
             if (_actionPulseXFrames > 0) { _actionPulseXFrames--; fireX = true; }
             if (_actionPulseAFrames > 0) { _actionPulseAFrames--; fireA = true; }
@@ -5696,6 +6212,110 @@ namespace SDVMobileControls
             }
         }
 
+        private static bool IsManualUsePriorityObject(StardewValley.Object obj)
+        {
+            if (obj == null)
+                return false;
+            if (obj is Furniture || obj is CrabPot || obj is Wallpaper)
+                return true;
+            if (obj.bigCraftable.Value)
+                return true;
+            int cat = obj.Category;
+            if (cat == StardewValley.Object.SeedsCategory ||
+                cat == StardewValley.Object.fertilizerCategory ||
+                cat == StardewValley.Object.CraftingCategory)
+                return true;
+            string qid = obj.QualifiedItemId;
+            if (qid == "(O)286" || qid == "(O)287" || qid == "(O)288" || // Bombs
+                qid == "(O)805" ||                                       // Tree Fertilizer
+                qid == "(O)297" || qid == "(O)BlueGrassStarter" ||       // Grass Starters
+                qid == "(O)681" || qid == "(O)688" || qid == "(O)689" || // Rain / Warp Totems
+                qid == "(O)690" || qid == "(O)886" || qid == "(O)TreasureTotem" ||
+                qid == "(O)872" || qid == "(O)TentKit" ||                // Fairy Dust / Tent Kit
+                qid == "(O)879" || qid == "(O)772")                      // Monster Musk / Oil of Garlic
+                return true;
+            return false;
+        }
+
+        internal bool TryApplyUseButtonAutoTool(GameLocation loc, Farmer who)
+        {
+            if (!_cfg.AutoTool || loc == null || who == null || who.Items == null)
+                return false;
+            if (who.CurrentTool is FishingRod || who.CurrentTool is Slingshot)
+                return false;
+            if (who.ActiveObject != null && IsManualUsePriorityObject(who.ActiveObject))
+                return false;
+
+            Point toolTile;
+            try
+            {
+                Vector2 toolWorld = who.GetToolLocation(ignoreClick: true);
+                toolTile = new Point((int)Math.Floor(toolWorld.X / 64f), (int)Math.Floor(toolWorld.Y / 64f));
+            }
+            catch
+            {
+                Vector2 gv = who.GetGrabTile();
+                toolTile = new Point((int)gv.X, (int)gv.Y);
+            }
+
+            int chosenSlot = -1;
+            TileIntent intent = AutoToolAndCombat.InspectTile(loc, toolTile, who, autoTool: true);
+            if (intent.Kind == TileActionKind.UseTool && intent.PreferredToolSlot >= 0 &&
+                (!intent.HasResolvedTile || intent.ResolvedTile == toolTile))
+            {
+                chosenSlot = intent.PreferredToolSlot;
+            }
+
+            Point underTile = who.TilePoint;
+            if (chosenSlot < 0)
+            {
+                Vector2 grabVec = who.GetGrabTile();
+                Point grabTile = new Point((int)grabVec.X, (int)grabVec.Y);
+                if (grabTile != toolTile && grabTile != underTile)
+                {
+                    TileIntent grabIntent = AutoToolAndCombat.InspectTile(loc, grabTile, who, autoTool: true);
+                    if (grabIntent.Kind == TileActionKind.UseTool && grabIntent.PreferredToolSlot >= 0 &&
+                        (!grabIntent.HasResolvedTile || grabIntent.ResolvedTile == grabTile))
+                    {
+                        chosenSlot = grabIntent.PreferredToolSlot;
+                    }
+                }
+            }
+
+            // Underfoot fallback: only for sweeping Scythe/MeleeWeapon targets (weeds, dead crops, scythe crops, overlapping monsters)
+            // so we never steal WateringCan aim away from the tile the player is facing.
+            if (chosenSlot < 0)
+            {
+                if (underTile != toolTile)
+                {
+                    TileIntent underIntent = AutoToolAndCombat.InspectTile(loc, underTile, who, autoTool: true);
+                    if (underIntent.Kind == TileActionKind.UseTool &&
+                        underIntent.AllowSameTile &&
+                        underIntent.PreferredToolSlot >= 0 &&
+                        underIntent.PreferredToolSlot < who.Items.Count &&
+                        (!underIntent.HasResolvedTile || underIntent.ResolvedTile == underTile) &&
+                        who.Items[underIntent.PreferredToolSlot] is MeleeWeapon)
+                    {
+                        chosenSlot = underIntent.PreferredToolSlot;
+                    }
+                }
+            }
+
+            if (chosenSlot < 0 || chosenSlot >= who.Items.Count)
+                return false;
+
+            if (who.CurrentToolIndex != chosenSlot)
+            {
+                if (_cfg.RestoreToolAfterAuto && _autoToolPrevSlot < 0)
+                {
+                    _autoToolPrevSlot = who.CurrentToolIndex;
+                    _autoToolRestoreTimer = 36;
+                }
+                who.CurrentToolIndex = chosenSlot;
+            }
+            return true;
+        }
+
         private void TryPeriodicAutoSave(PadBridge br, Vector2 stickVec, bool anyAction, double nowSec)
         {
             if (_cfg.AutoSaveMinutes <= 0 || br == null || Game1.player == null || Game1.currentLocation == null || Game1.eventUp || Game1.dialogueUp ||
@@ -5817,7 +6437,7 @@ namespace SDVMobileControls
 
                 if (tl.State == TouchLocationState.Pressed && _editTouchId < 0)
                 {
-                    // Top center Edit Layout toolbar buttons (+PHIM / XOA / RESET / HUY / LUU)
+                    // Repositionable Edit Layout toolbar buttons (Move/Flip + +Key / Del / Reset / Cancel / Save)
                     if (_editAddKeyBtnRect.Contains(pt))
                     {
                         _keyPickerOpen = true;
@@ -5840,8 +6460,10 @@ namespace SDVMobileControls
                     if (_editResetBtnRect.Contains(pt))
                     {
                         _cfg.ResetLayoutDefaults();
+                        _editBarNormX = 0.50f;
+                        _editBarNormY = 0.03f;
                         _cfg.Save();
-                        ComputeLayout();
+                        ComputeLayout(force: true);
                         try { Game1.playSound("smallSelect"); } catch { }
                         return;
                     }
@@ -5858,6 +6480,17 @@ namespace SDVMobileControls
                         ExitEditLayoutMode();
                         try { Game1.playSound("coin"); } catch { }
                         return;
+                    }
+                    if (_editBarMoveBtnRect.Contains(pt) || _editToolbarRect.Contains(pt))
+                    {
+                        _editTouchId = tl.Id;
+                        _editDragTarget = EditTarget.EditMenuBar;
+                        _editDragCustomId = -1;
+                        _editResizing = false;
+                        _editDragLastVp = vp;
+                        _editBarPressStartVp = vp;
+                        _editBarDragged = false;
+                        continue;
                     }
 
                     // 1. Hit-test Custom PC Key buttons FIRST (resize handle then body)
@@ -5942,17 +6575,32 @@ namespace SDVMobileControls
                 {
                     Vector2 d = vp - _editDragLastVp;
                     _editDragLastVp = vp;
+                    if (_editDragTarget == EditTarget.EditMenuBar && Vector2.Distance(vp, _editBarPressStartVp) >= 12f)
+                        _editBarDragged = true;
                     ApplyEditDelta(_editDragTarget, _editDragCustomId, _editResizing, d, vp);
-                    ComputeLayout();
+                    ComputeLayout(force: true);
                 }
                 else if ((tl.State == TouchLocationState.Released || tl.State == TouchLocationState.Invalid) && tl.Id == _editTouchId)
                 {
-                    if (_editDragTarget != EditTarget.None)
+                    if (_editDragTarget == EditTarget.EditMenuBar)
+                    {
+                        if (!_editBarDragged)
+                        {
+                            // Quick tap on Move/Flip button toggles Edit Layout bar instantly between Top <-> Bottom!
+                            _editBarNormY = (_editBarNormY < 0.45f) ? 0.86f : 0.03f;
+                            ComputeLayout(force: true);
+                            try { Game1.playSound("smallSelect"); } catch { }
+                        }
+                    }
+                    else if (_editDragTarget != EditTarget.None)
+                    {
                         _cfg.Save();
+                    }
                     _editTouchId = -1;
                     _editDragTarget = EditTarget.None;
                     _editDragCustomId = -1;
                     _editResizing = false;
+                    _editBarDragged = false;
                 }
             }
         }
@@ -5973,6 +6621,8 @@ namespace SDVMobileControls
                     return _topBarGroupRect;
                 case EditTarget.Toolbar:
                     return _verticalToolbar.Bounds;
+                case EditTarget.EditMenuBar:
+                    return _editToolbarRect;
                 default:
                     return Rectangle.Empty;
             }
@@ -6013,6 +6663,13 @@ namespace SDVMobileControls
             float dx = deltaPx.X / Math.Max(1f, _vpW);
             float dy = deltaPx.Y / Math.Max(1f, _vpH);
             float unit = Math.Max(1f, Math.Min(_vpW, _vpH));
+
+            if (target == EditTarget.EditMenuBar)
+            {
+                _editBarNormX = Math.Clamp(_editBarNormX + dx, 0.05f, 0.95f);
+                _editBarNormY = Math.Clamp(_editBarNormY + dy, 0.01f, 0.92f);
+                return;
+            }
 
             if (target == EditTarget.Toolbar)
             {
@@ -6293,8 +6950,16 @@ namespace SDVMobileControls
                 var tl = touches[i];
                 if (tl.State != TouchLocationState.Pressed && tl.State != TouchLocationState.Moved)
                     continue;
-                if (tl.Id == _toolTouchId || tl.Id == _interactTouchId || IsTouchOwnedByCustomButton(tl.Id))
+                // Never hijack pinch when any active finger belongs to action buttons, toolbar, vertical toolbar, furniture drag, slingshot, or custom PC keys!
+                if (tl.Id == _toolTouchId || tl.Id == _interactTouchId ||
+                    tl.Id == _toolbarTouchId || tl.Id == _slingshotTouchId ||
+                    tl.Id == _furnDragTouchId || tl.Id == _ctxTouchId ||
+                    IsTouchOwnedByCustomButton(tl.Id))
+                {
+                    _pinchPending = false;
+                    _pinching = false;
                     return false;
+                }
 
                 Vector2 vp = MapRawToViewport(tl.Position);
                 if (activeCount == 0) { idA = tl.Id; posA = vp; activeCount = 1; }
@@ -6302,7 +6967,7 @@ namespace SDVMobileControls
                 else { activeCount++; }
             }
 
-            if (activeCount != 2)
+            if (_verticalToolbar.IsTouchActive || activeCount != 2)
             {
                 if (_pinchDirtySave && _pendingPinchZoom >= 0.70f)
                 {
@@ -6312,31 +6977,65 @@ namespace SDVMobileControls
                     _bridge?.SetTargetZoomLevel(_pendingPinchZoom);
                 }
                 _pinching = false;
+                _pinchPending = false;
                 _pinchIdA = -1;
                 _pinchIdB = -1;
                 return false;
             }
 
-            if (_joyTouchId >= 0 && _joyActivated && EffectiveMode != MobileControlMode.TapToMove)
+            Point ptA = new Point((int)posA.X, (int)posA.Y);
+            Point ptB = new Point((int)posB.X, (int)posB.Y);
+
+            // If EITHER finger is on ANY HUD element (horizontal Toolbar, Vertical Toolbar, ROW, TopBar, ROT, SPEC, Clock, CustomKeys),
+            // NEVER enter pinch-to-zoom — this keeps Joystick walking 100% uninterrupted while switching hotbar items!
+            if (IsTouchOnHudControl(posA, ptA) || IsTouchOnHudControl(posB, ptB))
+            {
+                _pinchPending = false;
+                _pinching = false;
+                return false;
+            }
+
+            // While dragging joystick, also ignore any 2nd finger on USE/ACT zones
+            if (_joyTouchId >= 0 && EffectiveMode != MobileControlMode.TapToMove)
             {
                 Vector2 other = (idA == _joyTouchId) ? posB : posA;
                 Point opt = new Point((int)other.X, (int)other.Y);
                 if (HitTestToolZone(other, opt) || HitTestActZone(other, opt))
+                {
+                    _pinchPending = false;
+                    _pinching = false;
                     return false;
+                }
             }
 
             float dist = Vector2.Distance(posA, posB);
-            if (!_pinching || _pinchIdA != idA || _pinchIdB != idB)
+            if ((!_pinching && !_pinchPending) || _pinchIdA != idA || _pinchIdB != idB)
             {
                 if (dist < 40f)
                     return false;
-                _pinching = true;
+                // Record candidate pinch pair WITHOUT stealing joystick/touch yet — require real spread/pinch delta!
+                _pinchPending = true;
+                _pinching = false;
                 _pinchIdA = idA;
                 _pinchIdB = idB;
                 _pinchStartDist = dist;
                 _pinchStartZoom = Game1.options != null ? Game1.options.desiredBaseZoomLevel : 1.0f;
                 _pendingPinchZoom = _pinchStartZoom;
                 _pinchDirtySave = false;
+                _lastPinchApplySec = nowSec;
+                return false;
+            }
+
+            if (!_pinching)
+            {
+                // Confirm intentional pinch-to-zoom only once fingers actually spread/pinch by >= 26px!
+                if (Math.Abs(dist - _pinchStartDist) < 26f)
+                    return false;
+                _pinching = true;
+                _pinchPending = false;
+                _pinchStartDist = dist;
+                _pinchStartZoom = Game1.options != null ? Game1.options.desiredBaseZoomLevel : 1.0f;
+                _pendingPinchZoom = _pinchStartZoom;
                 _lastPinchApplySec = nowSec;
                 return true;
             }
@@ -6434,6 +7133,15 @@ namespace SDVMobileControls
             Point tappedTile = new Point((int)Math.Floor(worldPos.X / 64f), (int)Math.Floor(worldPos.Y / 64f));
             Point playerTile = who.TilePoint;
             int cheb = Math.Max(Math.Abs(playerTile.X - tappedTile.X), Math.Abs(playerTile.Y - tappedTile.Y));
+
+            // If currently sitting on a chair/bench/sofa, tapping anywhere smoothly stands up first!
+            if (who.IsSitting())
+            {
+                try { who.StopSitting(animate: true); } catch { }
+                ClearPath();
+                if (cheb == 0)
+                    return;
+            }
 
             TileIntent intent = AutoToolAndCombat.InspectTile(loc, tappedTile, who, _cfg.AutoTool);
 
@@ -7532,7 +8240,7 @@ namespace SDVMobileControls
             // 3. Mode-specific Pixel-Art Overlay (subtle & low-opacity idle -> zero distraction!)
             // Reconstruct active joystick strictly from normalized 0..1 coordinates so Update vs Draw Viewport scaling
             // (e.g., UIScale=1.35 or Zoom=0.90) can NEVER shift the joystick to the bottom edge!
-            if (EffectiveMode == MobileControlMode.VisibleJoystick2Btn)
+            if (IsVisibleJoystickMode)
             {
                 bool joyAct = (_joyTouchId >= 0 && _joyActivated);
                 Vector2 jCenter = _visJoyCenter;
@@ -7583,10 +8291,15 @@ namespace SDVMobileControls
                 DrawMinimalPill(sb, _btnToolbarRowRect, "ROW", false);
             }
 
-            // 4c. Auto-Context Furniture Rotate Button (ROT)
+            // 4c. Auto-Context Furniture Rotate (ROT) & Direct Drag Preview Confirm (OK) / Cancel (X) buttons
             if (GetHeldRotatableFurniture() != null && !_saveMenuOpen)
             {
                 PixelUi.DrawPixelPill(sb, _pixel, _bridge, _btnRotateRect, "ROT", PixelRole.Tool, false, _vpH, Math.Max(1, _vpH / 290), 0.92f);
+            }
+            if (_furnPreviewActive && _furnPreviewItem != null && !_saveMenuOpen)
+            {
+                PixelUi.DrawPixelPill(sb, _pixel, _bridge, _btnFurnPlaceRect, GardenLang.L("PUT", "DAT"), PixelRole.Action, false, _vpH, Math.Max(1, _vpH / 290), _furnPreviewValid ? 0.96f : 0.42f);
+                PixelUi.DrawPixelPill(sb, _pixel, _bridge, _btnFurnCancelRect, "X", PixelRole.Neutral, false, _vpH, Math.Max(1, _vpH / 290), 0.90f);
             }
 
             // 4d. Auto-Context Weapon Special Move Button (SPEC: Parry / Slam / Flurry)
@@ -7743,10 +8456,12 @@ namespace SDVMobileControls
                     new Color(255, 224, 140), new Color(96, 56, 20), Color.White, 1, Math.Max(1, px / 2));
             }
 
-            // Top-center native Stardew Edit Layout toolbar (+PHIM / XOA / RESET / HUY / LUU)
+            // Movable / Top<->Bottom flippable native Stardew Edit Layout toolbar (Move + +Key / Del / Reset / Cancel / Save)
             PixelUi.DrawNativeDialogBox(sb, _pixel, _editToolbarRect, 0.96f, drawShadow: true);
 
             float tbScale = Math.Clamp(_vpH / 920f, 0.70f, 1.25f);
+            string moveLbl = (_editBarNormY < 0.45f) ? GardenLang.L("Down", "Xuống") : GardenLang.L("Up", "Lên");
+            PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editBarMoveBtnRect, moveLbl, new Color(226, 240, 255), tbScale, _vpH, drawShadow: false);
             PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editAddKeyBtnRect, GardenLang.L("+Key", "+Phím"), new Color(244, 232, 255), tbScale, _vpH, drawShadow: false);
             bool canDel = (_editSelected == EditTarget.CustomKey && _editSelectedCustomId > 0);
             PixelUi.DrawNativeButton(sb, _pixel, _bridge, _editDelKeyBtnRect, GardenLang.L("Del", "Xóa"), canDel ? new Color(255, 228, 224) : (Color.White * 0.55f), tbScale, _vpH, drawShadow: false);
@@ -8097,12 +8812,16 @@ namespace SDVMobileControls
             _btnCollapseRect = new Rectangle(cx, topY, colW, pillH);
             _topBarGroupRect = new Rectangle(leftX - 4, topY - 4, (_btnCollapseRect.Right - leftX) + 8, pillH + 8);
 
-            // Auto-Context Furniture Rotate (ROT), Weapon Special Move (SPEC) & Cutscene SKIP (clear of right Notch/Dynamic Island!)
+            // Auto-Context Furniture Rotate (ROT), Preview Confirm (PUT/DAT) & Cancel (X), Weapon Special Move (SPEC) & Cutscene SKIP
             int rotW = (int)(pillH * 2.15f);
             int rotH = (int)(pillH * 1.18f);
             int rightEdgePad = Math.Max(_safeRightPx + 12, Math.Max(16, (int)(_vpW * 0.025f)));
-            _btnRotateRect = new Rectangle(_vpW - rotW - rightEdgePad, (int)(_vpH * 0.34f), rotW, rotH);
-            _btnSpecRect = new Rectangle(_vpW - rotW - rightEdgePad, (int)(_vpH * 0.34f), rotW, rotH);
+            int rotY = (int)(_vpH * 0.34f);
+            int furnGap = Math.Max(8, pillH / 4);
+            _btnRotateRect = new Rectangle(_vpW - rotW - rightEdgePad, rotY, rotW, rotH);
+            _btnFurnPlaceRect = new Rectangle(_vpW - rotW - rightEdgePad, rotY + rotH + furnGap, rotW, rotH);
+            _btnFurnCancelRect = new Rectangle(_vpW - rotW - rightEdgePad, rotY + (rotH + furnGap) * 2, rotW, rotH);
+            _btnSpecRect = new Rectangle(_vpW - rotW - rightEdgePad, rotY, rotW, rotH);
             // Exact 22:15 pixel-perfect integer scale matching vanilla/Cat Valley UI Skip sprite (Game1.mouseCursors 205,406,22,15)
             int skipScale = Math.Clamp((int)Math.Round(unit * 0.0068f), 3, 6);
             int skipW = 22 * skipScale;
@@ -8122,6 +8841,8 @@ namespace SDVMobileControls
                 _visToolRect = MirrorX(_visToolRect);
                 _visActRect = MirrorX(_visActRect);
                 _btnRotateRect = MirrorX(_btnRotateRect);
+                _btnFurnPlaceRect = MirrorX(_btnFurnPlaceRect);
+                _btnFurnCancelRect = MirrorX(_btnFurnCancelRect);
                 _btnSpecRect = MirrorX(_btnSpecRect);
             }
 
@@ -8158,6 +8879,8 @@ namespace SDVMobileControls
                             _visActRect = new Rectangle(_visActRect.X + shift, _visActRect.Y, _visActRect.Width, _visActRect.Height);
                         }
                         if (_btnRotateRect.X < minX) _btnRotateRect = new Rectangle(minX, _btnRotateRect.Y, _btnRotateRect.Width, _btnRotateRect.Height);
+                        if (_btnFurnPlaceRect.X < minX) _btnFurnPlaceRect = new Rectangle(minX, _btnFurnPlaceRect.Y, _btnFurnPlaceRect.Width, _btnFurnPlaceRect.Height);
+                        if (_btnFurnCancelRect.X < minX) _btnFurnCancelRect = new Rectangle(minX, _btnFurnCancelRect.Y, _btnFurnCancelRect.Width, _btnFurnCancelRect.Height);
                         if (_btnSpecRect.X < minX) _btnSpecRect = new Rectangle(minX, _btnSpecRect.Y, _btnSpecRect.Width, _btnSpecRect.Height);
                     }
                 }
@@ -8181,6 +8904,8 @@ namespace SDVMobileControls
                             _visActRect = new Rectangle(Math.Max(8, _visActRect.X - shift), _visActRect.Y, _visActRect.Width, _visActRect.Height);
                         }
                         if (_btnRotateRect.Right > maxX) _btnRotateRect = new Rectangle(Math.Max(8, maxX - _btnRotateRect.Width), _btnRotateRect.Y, _btnRotateRect.Width, _btnRotateRect.Height);
+                        if (_btnFurnPlaceRect.Right > maxX) _btnFurnPlaceRect = new Rectangle(Math.Max(8, maxX - _btnFurnPlaceRect.Width), _btnFurnPlaceRect.Y, _btnFurnPlaceRect.Width, _btnFurnPlaceRect.Height);
+                        if (_btnFurnCancelRect.Right > maxX) _btnFurnCancelRect = new Rectangle(Math.Max(8, maxX - _btnFurnCancelRect.Width), _btnFurnCancelRect.Y, _btnFurnCancelRect.Width, _btnFurnCancelRect.Height);
                         if (_btnSpecRect.Right > maxX) _btnSpecRect = new Rectangle(Math.Max(8, maxX - _btnSpecRect.Width), _btnSpecRect.Y, _btnSpecRect.Width, _btnSpecRect.Height);
                     }
                     else
@@ -8244,23 +8969,37 @@ namespace SDVMobileControls
             _saveUpBtnRect = new Rectangle(_saveListRect.Right + sBtnGap, sListTop, sScrollW, sHalfScrollH);
             _saveDnBtnRect = new Rectangle(_saveListRect.Right + sBtnGap, sListTop + sHalfScrollH + sBtnGap, sScrollW, sListH - sHalfScrollH - sBtnGap);
 
-            // 4. Edit Layout top-center toolbar (+PHIM / XOA / RESET / HUY / LUU)
-            int ebH = (int)Math.Clamp(unit * 0.066f, 36f, unit * 0.09f);
-            int ebW = (int)(ebH * 2.05f);
-            int ebGap = Math.Max(8, ebH / 5);
+            // 4. Movable / Top<->Bottom flippable Edit Layout toolbar (Move/Flip + +Key / Del / Reset / Cancel / Save)
+            int ebH = (int)Math.Clamp(unit * 0.064f, 34f, unit * 0.088f);
+            int ebW = (int)(ebH * 1.95f);
+            int ebMoveW = (int)(ebH * 1.55f);
+            int ebGap = Math.Max(6, ebH / 6);
             int pad = Math.Max(8, ebH / 5);
-            int totalW = ebW * 5 + ebGap * 4 + pad * 2;
+            int totalW = ebMoveW + ebGap + ebW * 5 + ebGap * 4 + pad * 2;
+            int maxAvailW = Math.Max(260, _vpW - _safeLeftPx - _safeRightPx - 16);
+            if (totalW > maxAvailW)
+            {
+                float sc = maxAvailW / (float)totalW;
+                ebW = Math.Max(46, (int)(ebW * sc));
+                ebMoveW = Math.Max(42, (int)(ebMoveW * sc));
+                ebGap = Math.Max(4, (int)(ebGap * sc));
+                pad = Math.Max(5, (int)(pad * sc));
+                totalW = ebMoveW + ebGap + ebW * 5 + ebGap * 4 + pad * 2;
+            }
             int totalH = ebH + pad * 2;
-            int tbX = (_vpW - totalW) / 2;
-            int tbY = (int)Math.Max(unit * 0.024f, 14f);
+            int minTbX = Math.Max(6, _safeLeftPx + 4);
+            int maxTbX = Math.Max(minTbX, _vpW - totalW - Math.Max(6, _safeRightPx + 4));
+            int tbX = Math.Clamp((int)Math.Round(_editBarNormX * _vpW - totalW * 0.5f), minTbX, maxTbX);
+            int tbY = Math.Clamp((int)Math.Round(_editBarNormY * _vpH), 6, Math.Max(6, _vpH - totalH - 6));
 
             _editToolbarRect = new Rectangle(tbX, tbY, totalW, totalH);
             int bx = tbX + pad;
-            _editAddKeyBtnRect = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
-            _editDelKeyBtnRect = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
-            _editResetBtnRect  = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
-            _editCancelBtnRect = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
-            _editSaveBtnRect   = new Rectangle(bx, tbY + pad, ebW, ebH);
+            _editBarMoveBtnRect = new Rectangle(bx, tbY + pad, ebMoveW, ebH); bx += ebMoveW + ebGap;
+            _editAddKeyBtnRect  = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
+            _editDelKeyBtnRect  = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
+            _editResetBtnRect   = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
+            _editCancelBtnRect  = new Rectangle(bx, tbY + pad, ebW, ebH); bx += ebW + ebGap;
+            _editSaveBtnRect    = new Rectangle(bx, tbY + pad, ebW, ebH);
 
             // 5. In-Game PC Key Picker modal rect
             int pw = (int)(_vpW * 0.84f);

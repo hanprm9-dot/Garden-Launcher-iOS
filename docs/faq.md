@@ -5,9 +5,10 @@
 ---
 
 ### Which iOS / iPadOS versions are supported?
-Garden Launcher supports **iOS & iPadOS 14.0 through 27+** via **two dedicated official IPAs**:
-- **`Garden-Launcher-2.0.2-iOS14-15.ipa`** — for **iOS / iPadOS 14.0 – 15.x** *(Classic `UIApplicationDelegate` lifecycle)*.
-- **`Garden-Launcher-2.0.2-iOS16-27.ipa`** — for **iOS / iPadOS 16.0 – 27+** *(Modern `UIScene` / `SDVSceneDelegate` lifecycle)*.
+Garden Launcher supports **iOS & iPadOS 14.0 through 27+** via **three official IPAs**:
+- **`Garden-Launcher-2.0.6-iOS14-15.ipa`** — for **iOS / iPadOS 14.0 – 15.x** *(0% JIT · Classic `UIApplicationDelegate`)*.
+- **`Garden-Launcher-2.0.6-iOS16-27.ipa`** — for **iOS / iPadOS 16.0 – 27+** *(0% JIT · Modern `UIScene` / `SDVSceneDelegate`)*.
+- **`Garden-Launcher-2.0.6-JIT-iOS16-27.ipa`** — for **iOS / iPadOS 16.0 – 27+** *(⚡ ARM64 Mono JIT via StikDebug / LiveContainer / TrollStore)*.
 
 ---
 

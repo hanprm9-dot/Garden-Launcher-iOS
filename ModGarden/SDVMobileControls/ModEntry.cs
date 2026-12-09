@@ -1,9 +1,13 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading.Tasks;
+using System.Xml.Serialization;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Audio;
 using Microsoft.Xna.Framework.Content;
@@ -19,6 +23,10 @@ using StardewValley.Extensions;
 using StardewValley.Locations;
 using StardewValley.Menus;
 using StardewValley.Mods;
+using StardewValley.Quests;
+using StardewValley.SaveMigrations;
+using StardewValley.SaveSerialization;
+using StardewValley.TerrainFeatures;
 using StardewValley.Tools;
 
 namespace SDVMobileControls
@@ -43,6 +51,9 @@ namespace SDVMobileControls
         private static bool _audioDiagWroteThisSession;
         private static bool _harmonyPatchesInstalled;
         private static bool _extHarmonyPatchesInstalled;
+        private static int _spaceCoreSyncTicks;
+        private static int _spaceCoreSyncedTypeCount = -1;
+        private static XmlSerializer _spaceCoreSyncedMainRef;
         private static long _fishingHoldStartMs;
         private static FishingRod _fishingHoldRod;
         private static int _fishingTraceCount;
@@ -386,6 +397,8 @@ namespace SDVMobileControls
             helper.Events.Display.RenderedWorld += OnRenderedWorldRestoreMineFloor;
             helper.Events.Display.RenderingStep += OnRenderingStepHudRelocate;
             helper.Events.Display.RenderedStep += OnRenderedStepHudRelocate;
+            helper.Events.Display.MenuChanged += OnMenuChanged;
+            helper.Events.GameLoop.Saving += OnSaving;
             helper.Events.GameLoop.Saved += OnSaved;
             helper.Events.GameLoop.SaveLoaded += OnSaveLoaded;
             helper.Events.GameLoop.DayStarted += OnDayStarted;
@@ -492,9 +505,158 @@ namespace SDVMobileControls
             try { RamOptimizer?.OnGameLaunched(); } catch { }
         }
 
+        private void OnMenuChanged(object sender, MenuChangedEventArgs e)
+        {
+            if (e?.NewMenu is LoadGameMenu || (e?.NewMenu is TitleMenu && TitleMenu.subMenu is LoadGameMenu))
+            {
+                TrySyncSpaceCoreSerializers("LoadGameMenu", allowBlockingWait: true);
+            }
+        }
+
+        private void OnSaving(object sender, SavingEventArgs e)
+        {
+            // Ensure SpaceCore custom types (e.g., PolyamorySweetLove.LantanaLagoon) are bound to SaveGame.*Serializer
+            // even on 0% JIT where SpaceCore's Harmony patch on SaveSerializer.GetSerializer() does not run!
+            TrySyncSpaceCoreSerializers("Saving", allowBlockingWait: true);
+        }
+
         private void OnSaved(object sender, SavedEventArgs e)
         {
             try { Engine?.OnGameSaved(); } catch { }
+        }
+
+        /// <summary>
+        /// Zero-Harmony SpaceCore Serializer Bridge (works on 0% JIT & ARM64 JIT, official PC SpaceCore & Android SpaceCore-nrt).
+        /// Prevents endless Saving screen / XmlUnxpectedType crashes for custom mod locations/items/NPCs registered with SpaceCore.ModTypes.
+        /// </summary>
+        internal static bool TrySyncSpaceCoreSerializers(string reason, bool allowBlockingWait)
+        {
+            try
+            {
+                Assembly scAsm = null;
+                foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    string an = a.GetName()?.Name;
+                    if (string.Equals(an, "SpaceCore", StringComparison.OrdinalIgnoreCase))
+                    {
+                        scAsm = a;
+                        break;
+                    }
+                }
+                if (scAsm == null)
+                    return false;
+
+                Type scMainType = scAsm.GetType("SpaceCore.SpaceCore");
+                if (scMainType == null)
+                    return false;
+
+                const BindingFlags staticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+                object rawModTypes = scMainType.GetField("ModTypes", staticFlags)?.GetValue(null)
+                                  ?? scMainType.GetProperty("ModTypes", staticFlags)?.GetValue(null);
+                if (rawModTypes is not IEnumerable enumTypes)
+                    return false;
+
+                var modTypes = new List<Type>();
+                foreach (object item in enumTypes)
+                {
+                    if (item is Type t && !modTypes.Contains(t))
+                        modTypes.Add(t);
+                }
+                if (modTypes.Count == 0)
+                    return false;
+
+                if (modTypes.Count == _spaceCoreSyncedTypeCount && ReferenceEquals(SaveGame.serializer, _spaceCoreSyncedMainRef))
+                    return true;
+
+                XmlSerializer serSave = null;
+                XmlSerializer serFarmer = null;
+                XmlSerializer serLoc = null;
+
+                // Reuse already-built serializers from SpaceCore-nrt's SerializerManager if available
+                Type mgrType = scAsm.GetType("SpaceCore.SerializerManager")
+                            ?? scAsm.GetTypes().FirstOrDefault(t => string.Equals(t.Name, "SerializerManager", StringComparison.Ordinal));
+                if (mgrType != null)
+                {
+                    // If SpaceCore-nrt is still building serializers asynchronously on background tasks, wait or defer cleanly
+                    FieldInfo taskField = mgrType.GetField("m_taskInitializeSerializers", staticFlags)
+                                       ?? mgrType.GetFields(staticFlags).FirstOrDefault(f => typeof(Task).IsAssignableFrom(f.FieldType));
+                    if (taskField?.GetValue(null) is Task initTask && !initTask.IsCompleted)
+                    {
+                        if (!allowBlockingWait)
+                            return false;
+                        try { initTask.Wait(TimeSpan.FromSeconds(15)); } catch { }
+                    }
+
+                    object doneObj = mgrType.GetField("serializersAlreadyDone", staticFlags)?.GetValue(null);
+                    if (doneObj is IDictionary doneDict)
+                    {
+                        if (doneDict.Contains(typeof(SaveGame)) && doneDict[typeof(SaveGame)] is XmlSerializer s0) serSave = s0;
+                        if (doneDict.Contains(typeof(Farmer)) && doneDict[typeof(Farmer)] is XmlSerializer s1) serFarmer = s1;
+                        if (doneDict.Contains(typeof(GameLocation)) && doneDict[typeof(GameLocation)] is XmlSerializer s2) serLoc = s2;
+                    }
+                }
+
+                // Exact Stardew Valley 1.6.15 vanilla extra-type sets combined with SpaceCore.ModTypes
+                // (Also constructs DescriptionElement & LegacyDescriptionElement cleanly to avoid SpaceCore-nrt's key collision!)
+                serSave ??= new XmlSerializer(
+                    typeof(SaveGame),
+                    new[] { typeof(Character), typeof(GameLocation), typeof(Item), typeof(Quest), typeof(TerrainFeature) }
+                        .Concat(modTypes).Distinct().ToArray());
+                serFarmer ??= new XmlSerializer(
+                    typeof(Farmer),
+                    new[] { typeof(Item) }
+                        .Concat(modTypes).Distinct().ToArray());
+                serLoc ??= new XmlSerializer(
+                    typeof(GameLocation),
+                    new[] { typeof(Character), typeof(Item), typeof(TerrainFeature) }
+                        .Concat(modTypes).Distinct().ToArray());
+                var serDesc = new XmlSerializer(
+                    typeof(DescriptionElement),
+                    new[] { typeof(Character), typeof(Item) }
+                        .Concat(modTypes).Distinct().ToArray());
+                var serLegacyDesc = new XmlSerializer(
+                    typeof(SaveMigrator_1_6.LegacyDescriptionElement),
+                    new[] { typeof(DescriptionElement), typeof(Character), typeof(Item) }
+                        .Concat(modTypes).Distinct().ToArray());
+
+                SaveGame.serializer = serSave;
+                SaveGame.farmerSerializer = serFarmer;
+                SaveGame.locationSerializer = serLoc;
+                SaveGame.descriptionElementSerializer = serDesc;
+                SaveGame.legacyDescriptionElementSerializer = serLegacyDesc;
+
+                try
+                {
+                    if (Game1.otherFarmers != null)
+                        Game1.otherFarmers.Serializer = serFarmer;
+                }
+                catch { }
+
+                // Clear any stale cached serializer entries in SaveSerializer._serializerLookup so GetSerializer(Type) uses our synced fields
+                try
+                {
+                    FieldInfo lookupField = typeof(SaveSerializer).GetField("_serializerLookup", staticFlags);
+                    if (lookupField?.GetValue(null) is Dictionary<Type, XmlSerializer> lookup)
+                    {
+                        lookup.Remove(typeof(SaveGame));
+                        lookup.Remove(typeof(Farmer));
+                        lookup.Remove(typeof(GameLocation));
+                        lookup.Remove(typeof(DescriptionElement));
+                        lookup.Remove(typeof(SaveMigrator_1_6.LegacyDescriptionElement));
+                    }
+                }
+                catch { }
+
+                _spaceCoreSyncedTypeCount = modTypes.Count;
+                _spaceCoreSyncedMainRef = SaveGame.serializer;
+                _monitor?.Log($"[SDVMobileControls] Zero-Harmony SpaceCore Serializer Bridge synced {modTypes.Count} custom type(s) ({reason}).", LogLevel.Info);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _monitor?.Log($"[SDVMobileControls] SpaceCore Serializer Bridge error ({reason}): {ex.Message}", LogLevel.Warn);
+                return false;
+            }
         }
 
         private void OnSaveLoaded(object sender, SaveLoadedEventArgs e)
@@ -823,6 +985,7 @@ namespace SDVMobileControls
             // Fires right AFTER GameLocation.drawAboveAlwaysFrontLayer() finishes, so vanilla clipped corner floor text was skipped
             // while normal HUD rendering proceeds with takingMapScreenshot == false!
             RestoreMineFloorRelocateIfNeeded();
+            try { Engine?.DrawWorldOverlays(e.SpriteBatch); } catch { }
         }
 
         private void OnRenderingStepHudRelocate(object sender, RenderingStepEventArgs e)
@@ -878,6 +1041,9 @@ namespace SDVMobileControls
                 return;
 
             RestoreMineFloorRelocateIfNeeded();
+
+            // Zero-Harmony cursor hide + Mobile placement box anchoring (runs every frame right BEFORE DrawOverlays -> Game1.drawMouseCursor()!)
+            try { Engine?.ApplyMobileCursorAndPlacementState(ExternalInput != null && ExternalInput.IsExternalMouseActive); } catch { }
 
             if (_mineFloorPendingHudDraw)
             {
@@ -1023,7 +1189,12 @@ namespace SDVMobileControls
                 }
             }
             catch { }
+            try { Engine?.ApplyMobileCursorAndPlacementState(ExternalInput != null && ExternalInput.IsExternalMouseActive); } catch { }
             try { Engine?.OnUpdateTickedGlobal(); } catch { }
+            if (_bootGameLaunched && _spaceCoreSyncedTypeCount < 0 && (++_spaceCoreSyncTicks == 5 || _spaceCoreSyncTicks == 60 || _spaceCoreSyncTicks == 180))
+            {
+                TrySyncSpaceCoreSerializers("GameLaunched+" + _spaceCoreSyncTicks + "t", allowBlockingWait: false);
+            }
             try
             {
                 // Zero-Harmony 0% JIT BobberBar physics + orphaned isReeling post-BobberBar rescue

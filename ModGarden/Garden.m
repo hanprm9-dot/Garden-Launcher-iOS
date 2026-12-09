@@ -2492,6 +2492,13 @@ static NSArray<NSDictionary *> *sdvDiagnoseMods(NSString *root) {
                     [NSString stringWithFormat:SDVL(@"Legacy C# mod (< SMAPI 3.0): %@", @"Mod C# rất cũ (< SMAPI 3.0): %@"), dispName],
                     [NSString stringWithFormat:SDVL(@"Targets SMAPI %@ — may not be compatible with Stardew 1.6.15.", @"Khai báo SMAPI %@ — có thể không tương thích Stardew 1.6.15."), minApi], nil);
             }
+            NSString *modVer = field(m, @"Version");
+            NSString *modVerLow = modVer.lowercaseString;
+            if ([modVerLow containsString:@"-nrt"] || [modVerLow containsString:@"nrt."] || [modVerLow containsString:@"-android"]) {
+                addIssue([@"androidfork:" stringByAppendingString:uidLow], @"warn",
+                    [NSString stringWithFormat:SDVL(@"Android fork build detected: %@ (%@)", @"Phát hiện bản fork Android: %@ (%@)"), dispName, modVer],
+                    SDVL(@"Garden Launcher runs Stardew Valley PC 1.6.15 — install the official PC version from Nexus Mods instead of SMAPI Android (-nrt) forks.", @"Garden Launcher chạy lõi Stardew Valley PC 1.6.15 — khuyên tải bản PC chính thức từ Nexus Mods thay vì bản fork SMAPI Android (-nrt)."), nil);
+            }
             if (entryDll.length) {
                 if ([uidLow containsString:@"portraiture"] || [uidLow containsString:@"hdportraits"] || [uidLow containsString:@"hd.portraits"]) {
                     addIssue([@"harmonyportrait:" stringByAppendingString:uidLow], @"warn",
@@ -2500,15 +2507,37 @@ static NSArray<NSDictionary *> *sdvDiagnoseMods(NSString *root) {
                 }
                 NSString *dllFull = join(packDir, entryDll);
                 if (![fm() fileExistsAtPath:dllFull]) {
+                    NSArray<NSString *> *pItems = [fm() contentsOfDirectoryAtPath:packDir error:nil] ?: @[];
+                    BOOL looksLikeSourceRepo = NO;
+                    BOOL hasI18nOnly = NO;
+                    for (NSString *it in pItems) {
+                        NSString *itLow = it.lowercaseString;
+                        if ([itLow hasSuffix:@".csproj"] || [itLow hasSuffix:@".sln"] || [itLow hasSuffix:@".cs"]) {
+                            looksLikeSourceRepo = YES;
+                            break;
+                        }
+                        if ([itLow isEqualToString:@"i18n"]) hasI18nOnly = YES;
+                    }
+                    if (!looksLikeSourceRepo && dir(join(packDir, @"src"))) looksLikeSourceRepo = YES;
+                    NSString *missDetail = looksLikeSourceRepo
+                        ? [NSString stringWithFormat:SDVL(@"This folder is GitHub source code (contains .csproj/src, no compiled %@). Delete it and download the compiled ZIP from Nexus Mods / Releases.", @"Thư mục này là mã nguồn GitHub (chứa .csproj/src, chưa biên dịch %@). Hãy xóa và tải bản đã đóng gói (.zip có .dll) từ Nexus Mods."), entryDll]
+                        : (hasI18nOnly
+                            ? [NSString stringWithFormat:SDVL(@"manifest.json declares %@ which is missing (looks like a translation pack without the base mod). Install the main mod ZIP from Nexus Mods first.", @"manifest.json khai báo %@ nhưng không có tệp (có thể mới cài gói dịch i18n mà thiếu mod gốc). Hãy tải bản mod chính từ Nexus Mods."), entryDll]
+                            : [NSString stringWithFormat:SDVL(@"manifest.json declares %@ but the file was not found (incomplete extraction or source repo). Download the compiled release ZIP from Nexus Mods.", @"manifest.json khai báo %@ nhưng không tìm thấy tệp trong thư mục mod (có thể giải nén thiếu hoặc nhầm mã nguồn). Hãy tải bản đóng gói từ Nexus Mods."), entryDll]);
                     addIssue([@"missdll:" stringByAppendingString:uidLow], @"error",
                         [NSString stringWithFormat:SDVL(@"Missing DLL file: %@", @"Thiếu tệp DLL: %@"), dispName],
-                        [NSString stringWithFormat:SDVL(@"manifest.json declares %@ but the file was not found (incomplete extraction or source repo).", @"manifest.json khai báo %@ nhưng không tìm thấy tệp trong thư mục mod (có thể giải nén thiếu hoặc nhầm mã nguồn)."), entryDll], nil);
+                        missDetail, nil);
                 } else {
                     NSData *dd = [NSData dataWithContentsOfFile:dllFull options:NSDataReadingMappedIfSafe error:nil];
                     if (sdvDataContainsAscii(dd, "Mono.Android") || sdvDataContainsAscii(dd, "SMAPI.Android")) {
                         addIssue([@"androiddll:" stringByAppendingString:uidLow], @"error",
                             [NSString stringWithFormat:SDVL(@"Android-only build: %@", @"Mod biên dịch riêng Android: %@"), dispName],
                             [NSString stringWithFormat:SDVL(@"%@ targets SMAPI Android and may fail on PC 1.6.15 — install the PC version instead.", @"%@ dùng SMAPI Android, có thể lỗi trên bản PC 1.6.15 — khuyên tải bản PC."), entryDll], nil);
+                    }
+                    if (sdvDataContainsAscii(dd, "Harmony.HarmonyInstance")) {
+                        addIssue([@"harmony12:" stringByAppendingString:uidLow], @"error",
+                            [NSString stringWithFormat:SDVL(@"Outdated Harmony 1.2 mod: %@", @"Mod dùng Harmony 1.2 quá cũ: %@"), dispName],
+                            [NSString stringWithFormat:SDVL(@"%@ calls legacy Harmony 1.2 (SMAPI 3.x / SDV 1.5) and cannot run on Stardew Valley 1.6 / SMAPI 4.x — update or remove it.", @"%@ dùng Harmony 1.2 cũ (SMAPI 3.x / SDV 1.5), không tương thích Stardew Valley 1.6 / SMAPI 4.x — hãy cập nhật hoặc gỡ bỏ."), entryDll], nil);
                     }
                     // Group Harmony C# mods into ONE calm info summary instead of spamming scary per-mod warnings!
                     BOOL isSafeHarmonyUser = [uidLow hasPrefix:@"pathoschild.contentpatcher"] ||
@@ -3307,8 +3336,8 @@ static NSDictionary *plan(NSString *root, NSString *stage, NSArray *preferences,
 // ============================================================================
 // GARDEN LAUNCHER UPDATE CHECKER + OTA HOT-PATCH ENGINE (0% IPA Re-Signing!)
 // ============================================================================
-#define kSDVAppVersion @"2.0.5"
-#define kSDVAppBuild   20500
+#define kSDVAppVersion @"2.0.6"
+#define kSDVAppBuild   20600
 static NSString *const kSDVUpdateNotification = @"SDVLauncherUpdateDidChangeNotification";
 static NSString *const kSDVDismissedUpdatePrefKey = @"sdv_dismissed_update_id";
 static NSString *const kSDVDefaultDiscordURL = @"https://discord.gg/tuTKv9xQ2Z";

@@ -37,10 +37,24 @@ WORK = PROBE / "build_jit"
 WORK.mkdir(parents=True, exist_ok=True)
 
 BUILD_TOOLS = Path(os.environ.get("GARDEN_IOS_TOOLS", str(TEMP / "sv-ios-build")))
-ZIG = BUILD_TOOLS / "zig17" / "ziglang" / "zig.exe"
-LLD = BUILD_TOOLS / "lld23" / "ld64.lld.exe"
+IS_WIN = (os.name == "nt")
+ZIG = Path(os.environ.get("GARDEN_IOS_ZIG", str(BUILD_TOOLS / "zig17" / "ziglang" / ("zig.exe" if IS_WIN else "zig"))))
+CC_OVERRIDE = os.environ.get("GARDEN_IOS_CC", "")
+if CC_OVERRIDE:
+    CC_CMD_PREFIX = [CC_OVERRIDE]
+    CC_TARGET = "arm64-apple-ios16.0"
+elif ZIG.is_file() and os.access(ZIG, os.X_OK):
+    CC_CMD_PREFIX = [str(ZIG), "cc"]
+    CC_TARGET = "aarch64-ios.16.0-none"
+else:
+    CC_CMD_PREFIX = [shutil.which("clang") or "clang"]
+    CC_TARGET = "arm64-apple-ios16.0"
+
+LLD_DEFAULT = BUILD_TOOLS / "lld23" / "ld64.lld.exe" if IS_WIN else Path(shutil.which("ld64.lld") or "ld64.lld")
+LLD = Path(os.environ.get("GARDEN_IOS_LLD", str(LLD_DEFAULT)))
 SDK = BUILD_TOOLS / "sdkrepo" / "iPhoneOS16.5.sdk"
-ZSIGN = BUILD_TOOLS / "zsign.exe"
+ZSIGN_DEFAULT = BUILD_TOOLS / "zsign.exe" if IS_WIN else Path(shutil.which("zsign") or "zsign")
+ZSIGN = Path(os.environ.get("GARDEN_ZSIGN", str(ZSIGN_DEFAULT)))
 SEC_HDR = Path(os.environ.get("GARDEN_BUG_REPORT_HDR", str(TEMP / "sdv_bug_report_local.h")))
 
 BASE_IPA = Path(os.environ.get("GARDEN_BASE_IPA", str(REPO.parent / "SVE-iOS" / "Stardew-Valley-Base-Clean-UI.ipa")))
@@ -49,9 +63,9 @@ HOST_DLL = CLEAN_UI / "v7-host.dll"
 TCH_DLL = CLEAN_UI / "v7-touch.dll"
 MG_DLL = CLEAN_UI / "v7-monogame.dll"
 LID_DLL = CLEAN_UI / "Lidgren.Network.dll"
-OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v2.0.5")))
+OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v2.0.6")))
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-OUT_IPA = OUT_DIR / "Garden-Launcher-2.0.5-JIT-iOS16-27.ipa"
+OUT_IPA = OUT_DIR / "Garden-Launcher-2.0.6-JIT-iOS16-27.ipa"
 
 # Official StikDebug / StikJIT universal.js protocol for iOS 26 / iOS 27 TXM devices
 UNIVERSAL_JS = r'''// Universal JIT Script for StikDebug / LiveContainer (iOS 26 / iOS 27 TXM)
@@ -2446,14 +2460,16 @@ def main():
 
     # 1. Compile main_jit.m (strict ARMv8.0 target so SIGILL emulator itself never uses LSE/SHA3/DotProd)
     main_o = WORK / "main_jit.o"
+    is_zig_cc = (len(CC_CMD_PREFIX) >= 2 and CC_CMD_PREFIX[1] == "cc")
+    sdk_isystem = ["-isystem", str(SDK / "usr" / "include")] if is_zig_cc else []
     cc_cmd = [
-        str(ZIG), "cc", "-c", str(main_m),
+        *CC_CMD_PREFIX, "-c", str(main_m),
         "-ObjC", "-fobjc-arc", "-O2", "-Wall", "-Wextra",
         "-Wno-unused-parameter", "-Wno-nullability-completeness",
-        "-target", "aarch64-ios.16.0-none",
+        "-target", CC_TARGET,
         "-miphoneos-version-min=16.0",
         "-isysroot", str(SDK),
-        "-isystem", str(SDK / "usr" / "include"),
+        *sdk_isystem,
         "-iframework", str(SDK / "System" / "Library" / "Frameworks"),
         "-I", str(LIBS / "mios"),
         "-I", str(LIBS / "maccat" / "include" / "mono-2.0"),
@@ -2527,15 +2543,15 @@ def main():
 
     # 3. Compile unified ModGarden Embedded.m directly (runtime-aware of GARDEN_JIT_BUILD/ACTIVE/MODE!)
     mod_dir = REPO / "ModGarden"
-    emb_o = WORK / "Embedded_jit_v205.o"
+    emb_o = WORK / "Embedded_jit_v206.o"
     cc_emb = [
-        str(ZIG), "cc", "-c", str(mod_dir / "Embedded.m"),
+        *CC_CMD_PREFIX, "-c", str(mod_dir / "Embedded.m"),
         "-ObjC", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Wunguarded-availability-new",
         "-Wno-unused-parameter", "-Wno-nullability-completeness",
-        "-isysroot", str(SDK), "-isystem", str(SDK / "usr" / "include"),
+        "-isysroot", str(SDK), *sdk_isystem,
         "-iframework", str(SDK / "System" / "Library" / "Frameworks"),
-        "-I", str(mod_dir),
-        "-target", "aarch64-ios.16.0-none", "-miphoneos-version-min=16.0",
+        "-I", str(mod_dir), "-I", str(mod_dir / "vendor"),
+        "-target", CC_TARGET, "-miphoneos-version-min=16.0",
         "-o", str(emb_o),
     ]
     if SEC_HDR.is_file():
@@ -2546,7 +2562,7 @@ def main():
     if r3.returncode != 0:
         raise RuntimeError(f"Embedded.m JIT compile failed ({r3.returncode})")
 
-    jit_dylib = WORK / "SDVModGarden_jit_v205.dylib"
+    jit_dylib = WORK / "SDVModGarden_jit_v206.dylib"
     miniz_o = TEMP / "garden_build_v710" / "miniz_ios26.o"
     ld_dy = [
         str(LLD), str(emb_o), str(miniz_o),
@@ -2565,7 +2581,7 @@ def main():
     if r4.stdout: print(r4.stdout)
     if r4.stderr: print(r4.stderr)
     if r4.returncode != 0:
-        raise RuntimeError(f"SDVModGarden_jit_v205.dylib link failed ({r4.returncode})")
+        raise RuntimeError(f"SDVModGarden_jit_v206.dylib link failed ({r4.returncode})")
 
     # 4. Package, Sign (get-task-allow=true), Verify
     sys.path.insert(0, str(REPO / "scripts"))
@@ -2616,7 +2632,7 @@ def main():
         (fw / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleExecutable=FRAMEWORK, CFBundleName=FRAMEWORK,
             CFBundleIdentifier="dev.stardewmobile.gardenkit.jit",
-            CFBundlePackageType="FMWK", CFBundleVersion="205", CFBundleShortVersionString="2.0.5",
+            CFBundlePackageType="FMWK", CFBundleVersion="206", CFBundleShortVersionString="2.0.6",
             MinimumOSVersion="16.0", CFBundleSupportedPlatforms=["iPhoneOS"],
         )))
 
@@ -2652,7 +2668,7 @@ def main():
         info.update(
             UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
-            CFBundleVersion="205", CFBundleShortVersionString="2.0.5", MinimumOSVersion="16.0",
+            CFBundleVersion="206", CFBundleShortVersionString="2.0.6", MinimumOSVersion="16.0",
             CFBundleDisplayName="Garden JIT", CFBundleName="Garden JIT",
             CFBundleIdentifier="com.gardenlauncher.sdvios.jit",
             NSLocalNetworkUsageDescription="Garden JIT uses Local Network access to host and join Stardew Valley Co-op sessions over LAN or direct IP.",

@@ -40,16 +40,16 @@
 <br />
 
 <p>
-  <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.5/Garden-Launcher-2.0.5-iOS14-15.ipa">
-    <img src="https://img.shields.io/badge/⬇%20Download%20IPA%20(v2.0.5)-iOS%2014–15%20(0%25%20JIT)-22c55e?style=for-the-badge" alt="Download iOS 14-15 IPA" />
+  <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-iOS14-15.ipa">
+    <img src="https://img.shields.io/badge/⬇%20Download%20IPA%20(v2.0.6)-iOS%2014–15%20(0%25%20JIT)-22c55e?style=for-the-badge" alt="Download iOS 14-15 IPA" />
   </a>
   &nbsp;
-  <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.5/Garden-Launcher-2.0.5-iOS16-27.ipa">
-    <img src="https://img.shields.io/badge/⬇%20Download%20IPA%20(v2.0.5)-iOS%2016–27+%20(0%25%20JIT)-0ea5e9?style=for-the-badge" alt="Download iOS 16-27+ IPA" />
+  <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-iOS16-27.ipa">
+    <img src="https://img.shields.io/badge/⬇%20Download%20IPA%20(v2.0.6)-iOS%2016–27+%20(0%25%20JIT)-0ea5e9?style=for-the-badge" alt="Download iOS 16-27+ IPA" />
   </a>
   &nbsp;
-  <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.5/Garden-Launcher-2.0.5-JIT-iOS16-27.ipa">
-    <img src="https://img.shields.io/badge/⚡%20Download%20JIT%20(v2.0.5)-iOS%2016–27+%20(ARM64%20JIT)-f59e0b?style=for-the-badge" alt="Download ARM64 JIT IPA" />
+  <a href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-JIT-iOS16-27.ipa">
+    <img src="https://img.shields.io/badge/⚡%20Download%20JIT%20(v2.0.6)-iOS%2016–27+%20(ARM64%20JIT)-f59e0b?style=for-the-badge" alt="Download ARM64 JIT IPA" />
   </a>
 </p>
 
@@ -106,7 +106,7 @@
 
 | Step | Action | Details |
 | :--- | :--- | :--- |
-| **1. Install IPA** | Download [`iOS 14–15 (0% JIT)`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.5/Garden-Launcher-2.0.5-iOS14-15.ipa), [`iOS 16–27+ (0% JIT)`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.5/Garden-Launcher-2.0.5-iOS16-27.ipa), or [`⚡ ARM64 JIT`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.5/Garden-Launcher-2.0.5-JIT-iOS16-27.ipa) | Pick **0% JIT** for zero-setup sideloading (TrollStore, SideStore, AltStore, Sideloadly, KSign, ESign) or **⚡ ARM64 JIT** (`com.gardenlauncher.sdvios.jit`, A10–A19 / M1–M4) with **LiveContainer + StikDebug**. |
+| **1. Install IPA** | Download [`iOS 14–15 (0% JIT)`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-iOS14-15.ipa), [`iOS 16–27+ (0% JIT)`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-iOS16-27.ipa), or [`⚡ ARM64 JIT`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-JIT-iOS16-27.ipa) | Pick **0% JIT** for zero-setup sideloading (TrollStore, SideStore, AltStore, Sideloadly, KSign, ESign) or **⚡ ARM64 JIT** (`com.gardenlauncher.sdvios.jit`, A10–A19 / M1–M4) with **LiveContainer + StikDebug**. |
 | **2. Import Game Data** | Supply your own legal **Stardew Valley PC 1.6.15** files | Open Garden Launcher → choose language (`English` / `Tiếng Việt`) → tap **Import Game Data** and pick your PC `.zip`/`.rar`/`.7z` or folder (`Content/` + core PC `.dll`s). |
 | **3. Mod & Play** | Close & reopen the app, then **3-finger double-tap** once loaded | Open **Mod Garden** after loading completes to install mods, switch profiles, customize controls & up to 200% Smart UI Scale, manage saves, or inspect live SMAPI logs. |
 
@@ -121,7 +121,7 @@
 - 🧩 **[Modding Guide](docs/modding.md)** — Installing SMAPI mods, Content Patcher packs, `.XNB` files, Profiles & Conflict Diagnostics
 - 🤝 **[Multiplayer & Co-op Guide](docs/coop.md)** — Hosting & joining over Wi-Fi LAN, Tailscale, and ZeroTier
 - ❓ **[FAQ & Troubleshooting](docs/faq.md)** — Common fixes, RAM tuning for 4GB/6GB devices, and bug reporting
-- 📋 **[Changelog](CHANGELOG.md)** — Full release history from `v1.0.0` to `v2.0.5`
+- 📋 **[Changelog](CHANGELOG.md)** — Full release history from `v1.0.0` to `v2.0.6`
 
 ---
 
@@ -166,12 +166,12 @@ flowchart LR
 dotnet build ModGarden/SDVMobileControls/SDVMobileControls.csproj -c Release
 # Build iOS 14–15 (Classic UIApplicationDelegate)
 python scripts/package_embedded.py --launcher --no-scene --min-ios=14.0 \
-  <base.ipa> <SDVModGarden_ios14.dylib> <zsign> Garden-Launcher-2.0.5-iOS14-15.ipa \
+  <base.ipa> <SDVModGarden_ios14.dylib> <zsign> Garden-Launcher-2.0.6-iOS14-15.ipa \
   <v7-host.dll> <v7-touch.dll> <Lidgren.Network.dll>
 
 # Build iOS 16–27+ (Modern UIScene / SDVSceneDelegate)
 python scripts/package_embedded.py --launcher --min-ios=16.0 \
-  <base.ipa> <SDVModGarden_ios16.dylib> <zsign> Garden-Launcher-2.0.5-iOS16-27.ipa \
+  <base.ipa> <SDVModGarden_ios16.dylib> <zsign> Garden-Launcher-2.0.6-iOS16-27.ipa \
   <v7-host.dll> <v7-touch.dll> <Lidgren.Network.dll>
 ```
 
