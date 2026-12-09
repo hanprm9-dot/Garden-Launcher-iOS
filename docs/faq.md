@@ -1,50 +1,62 @@
-# ❓ FAQ & Troubleshooting
+# FAQ & Troubleshooting
 
-[← Back to README](../README.md)
+[← Back to README](../README.md) · [Installation Hub](../INSTALL.md)
 
 ---
 
-### Which iOS / iPadOS versions are supported?
-Garden Launcher supports **iOS & iPadOS 14.0 through 27+** via **three official IPAs**:
-- **`Garden-Launcher-2.0.6-iOS14-15.ipa`** — for **iOS / iPadOS 14.0 – 15.x** *(0% JIT · Classic `UIApplicationDelegate`)*.
-- **`Garden-Launcher-2.0.6-iOS16-27.ipa`** — for **iOS / iPadOS 16.0 – 27+** *(0% JIT · Modern `UIScene` / `SDVSceneDelegate`)*.
-- **`Garden-Launcher-2.0.6-JIT-iOS16-27.ipa`** — for **iOS / iPadOS 16.0 – 27+** *(⚡ ARM64 Mono JIT via StikDebug / LiveContainer / TrollStore)*.
+### Which iOS / iPadOS versions and editions are available?
+Garden Launcher `v2.0.6` ships **three official IPAs** for **iOS & iPadOS 14.0 – 27+**:
+- **`Garden-Launcher-2.0.6-iOS14-15.ipa`** — **0% JIT**, Classic `UIApplicationDelegate` (`iOS 14.0 – 15.x`).
+- **`Garden-Launcher-2.0.6-iOS16-27.ipa`** — **0% JIT**, Modern `UIScene` (`iOS 16.0 – 27+`).
+- **`Garden-Launcher-2.0.6-JIT-iOS16-27.ipa`** — **⚡ ARM64 Mono JIT** (`iOS 16.0 – 27+`, A10–A19 / M1–M4 via LiveContainer + StikDebug or TrollStore).
 
 ---
 
 ### Will updating erase my Saves or Mods?
-**No!** Install the new `.ipa` directly **over** your existing app using the **same Bundle ID** (`com.gardenlauncher.sdvios`). Do **not** uninstall the old version first.
+**No!** Install the new `.ipa` directly **over** your existing app using the **same Bundle ID** (`com.gardenlauncher.sdvios` for 0% JIT, or `com.gardenlauncher.sdvios.jit` for JIT). **Never uninstall the old app first.**
 
 ---
 
 ### How do I switch language between English and Tiếng Việt?
-- On first launch of `v2.0.0`, a language picker lets you choose **English** (default) or **Tiếng Việt**.
-- Anytime afterward, open **Mod Garden** (3-finger double-tap) and tap the **`EN | VI`** pill in the topbar (or switch inside **Controls → Engine** / **About**). Everything updates live — no restart required!
+- On first launch, choose **English** or **Tiếng Việt**.
+- Anytime afterward, open **Mod Garden** (3-finger double-tap) and tap the **`EN | VI`** toggle in the top-right bar. Everything updates live without restarting.
 
 ---
 
-### Why were the Restart buttons removed in v2.0.0?
-Calling `_exit(0)` to force-quit an iOS app can look like a crash to iOS Jetsam / SpringBoard and interrupt pending background file flushes. Simply swipe the app closed from the iOS App Switcher and reopen it whenever SMAPI needs to reload newly installed mods.
+### Mod Garden says `Missing DLL file` (e.g., `SDV-Radiance`)
+This means the installed mod folder has `manifest.json` declaring an `EntryDll`, but the compiled `.dll` is missing — usually because:
+1. You downloaded a **GitHub `Source code (zip)`** (contains `.csproj`/`src/` without `.dll`), **or**
+2. You installed a **translation-only pack (`i18n/`)** without installing the main mod first.
+
+**Fix:** Delete the broken mod folder in **Mod Garden → Library**, download the compiled **Main Files `.zip`** from **Nexus Mods**, and install it again.
+*(Tip for **SDV-Radiance**: since iOS runs the PC engine, open Generic Mod Config Menu or bind `F6` and set the performance preset to **Low Spec** or **Performance** for smooth FPS.)*
 
 ---
 
-### My game crashes on launch or runs out of RAM (4GB / 6GB iPhones)
-Heavy expansion modpacks (SVE + Ridgeside + East Scarp + HD assets) can approach iOS's per-app memory ceiling (Jetsam). To maximize stability:
-1. Open **Mod Garden → Controls & HUD → Engine**:
+### Endless "Saving..." screen with SpaceCore / Polyamory Sweet
+- Garden Launcher `v2.0.6+` includes an automatic **Zero-Harmony SpaceCore Serializer Bridge** that fixes custom location serialization crashes (e.g., `LantanaLagoon`).
+- Make sure you installed the **official PC 1.6 version** of **SpaceCore** from Nexus Mods — **not** an Android SMAPI `-nrt` fork.
+
+---
+
+### Touch Controls Tips (`v2.0.6`)
+- **Auto-Tool** works both when tapping targets in Tap-to-Move **and** when pressing the **`USE`** button in Invisible, 2-Button, and Hybrid modes (while keeping Fishing Rod, Slingshot, Bombs, Seeds, and placeables protected).
+- **Chopping Trees:** Press and **hold** on trees/rocks to chop or mine like Stardew Mobile (release to stop).
+- **Moving Furniture:** Hold a piece of furniture and drag directly anywhere in the room (green/red grid + `PUT`/`X` confirmation pills). To pick up placed furniture (including rugs & wall decor), press **`USE` with an empty hand** or **long-press** on it in Tap-to-Move.
+- **Edit Layout Bar blocking a button?** Drag the **Edit Layout** top toolbar anywhere on screen, or tap **`Down` / `Up`** (`Xuống` / `Lên`) to flip it instantly.
+
+---
+
+### Game crashes or runs out of RAM on 4GB / 6GB iPhones
+Heavy expansion packs (SVE + Ridgeside + East Scarp) can approach iOS's Jetsam memory ceiling:
+1. Open **Mod Garden → Controls & Engine**:
    - Enable **Reduce Rain / Weather** and **RAM Warning Alerts (85% / 90%)**.
    - Set **Battery Saver FPS** to **45 FPS** or **30 FPS**.
-   - Keep **Auto-Trim Large Logs** enabled.
-2. When the **85% / 90% RAM alert** appears, tap **SAVE** in-game immediately to protect your day's progress.
-3. Open **Mod Garden → Library** and check **Diagnostics** for broken/duplicate/Android-edition mods.
-
----
-
-### How do I transfer a Save from PC or Android?
-1. Zip your save folder (e.g. `MyFarm_123456789.zip`).
-2. Open **Mod Garden → Saves → Import Save**.
-3. Garden Launcher automatically strips UTF-8 BOMs, fixes APFS filename casing, synthesizes missing `SaveGameInfo`, and backs up any existing save to `Documents/Saves_Backup/`.
+   - Keep **Telemetry HUD** optional (you can toggle it ON in Settings to monitor live RAM & real game FPS).
+2. When an **85% / 90% RAM warning** appears, tap **SAVE** in-game to protect your progress.
+3. Open **Mod Garden → Library** and check **Diagnostics** for duplicate, broken, or Android-edition mods.
 
 ---
 
 ### How do I report a bug?
-Open **Mod Garden → Bug Report** directly inside the app! Describe the issue, optionally attach up to 3 screenshots or short clips, and tap **Send Bug Report**. Your iOS container UUID and LAN IPs are automatically masked before `ErrorLogs.zip` is uploaded.
+Open a **[GitHub Issue](https://github.com/hanprm9-dot/Garden-Launcher-iOS/issues/new/choose)** or ask in our **[Discord Server](https://discord.gg/tuTKv9xQ2Z)** — attach your **`SMAPI-latest.txt`** (copyable directly from **Mod Garden → Console Log**).

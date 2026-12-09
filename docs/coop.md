@@ -1,37 +1,34 @@
-# 🤝 Multiplayer & Co-op Guide
+# Multiplayer & Co-op Guide (2-Way PC ↔ iOS)
 
-[← Back to README](../README.md)
+[← Back to README](../README.md) · [Installation Hub](../INSTALL.md)
 
-Garden Launcher ships a patched **Lidgren.Network** layer designed for reliable iOS / iPadOS multiplayer over **Wi-Fi LAN**, **Tailscale**, and **ZeroTier** (UDP port `24642`).
+Garden Launcher ships a patched **Lidgren.Network** stack with native Apple `libcompression` LZ4 (`liblwjgl_lz4`) and an automatic **LAN UDP Radar (`24642`)** for seamless **2-way Co-op** between **iPhone/iPad and PC (Windows / macOS / Linux)**.
 
 ---
 
 ## Prerequisites
 
-1. **Allow Local Network Access**: When iOS prompts *"Garden Launcher would like to find and connect to devices on your local network"*, tap **Allow** (or enable it in **iOS Settings → Garden Launcher → Local Network**).
-2. **Match Your Modlist (`#COOP` Code)**:
-   - Open **Mod Garden → Co-op IP**.
-   - Compare your **`#COOP-XXXXXX`** fingerprint with your friends (tap **Copy List** to share in Discord/chat).
-   - If the codes match, everyone has identical gameplay mods & versions!
+1. **Allow Local Network Access:** When iOS asks to find and connect to devices on your local network, tap **Allow** *(or enable **iOS Settings → Garden Launcher → Local Network**)*.
+2. **Same Game Version & Gameplay Mods (`#COOP` Code):**
+   - Both Host and Farmhands must run **Stardew Valley `1.6.15`**.
+   - Open **Mod Garden → Co-op LAN** and compare your **`#COOP-XXXXXX`** modlist fingerprint (tap **Copy List** to share with friends).
+   - Purely visual client-side packs (recolors, portraits) don't need to match, but content/gameplay expansions (e.g., SVE, FTM, SpaceCore) must match.
 
 ---
 
-## Option 1 — Same Wi-Fi / Hotspot (LAN)
+## Option 1 — Same Wi-Fi / Hotspot (Auto LAN Radar)
 
-1. **Host**: Open **Co-op → Host** in Stardew Valley and start your farm (ensure you have Cabins built!).
-2. Open **Mod Garden → Co-op IP** and tap **Copy IP** next to your **`Wi-Fi / LAN`** address (e.g. `192.168.1.42`).
-3. **Friends**: Open **Co-op → Join LAN Game**, enter the Host's IP address, and join!
+1. **Host (PC or iOS):** Open **Co-op → Host** in Stardew Valley and load your farm *(make sure Cabins are built for farmhands)*.
+2. **Farmhand (iOS):** Open **Mod Garden → Co-op LAN** — Garden Launcher automatically detects active LAN rooms on UDP port `24642` (no PC mod required!) so you can tap **Join** directly, **or** copy the Host's Wi-Fi IP (`en0`) and enter it under **Co-op → Join LAN Game**.
+3. Recent Host IPs are saved as 1-tap quick chips for faster rejoining.
 
 ---
 
-## Option 2 — Play Online with Friends (Tailscale / ZeroTier)
+## Option 2 — Play Online Over the Internet (Tailscale / ZeroTier)
 
-Want to play Co-op across different houses or cellular networks?
+Want to play across different houses or cellular data?
 
-1. Install **Tailscale** or **ZeroTier One** from the App Store on every player's device (works cross-play with PC Windows/macOS/Linux too!).
-2. Join the same virtual VPN network / Tailnet.
-3. **Host**: Open **Mod Garden → Co-op IP** and copy the **`VPN / Tailscale / ZeroTier`** IP (`100.x.x.x` or ZeroTier IP).
-4. **Friends**: Enter that IP under **Co-op → Join LAN Game**.
-
-> [!TIP]
-> Cross-play with **PC Stardew Valley 1.6.15** works out of the box as long as both sides run `1.6.15` and the same SMAPI gameplay mods!
+1. Install **[Tailscale](https://tailscale.com/)** or **[ZeroTier One](https://www.zerotier.com/)** on every player's device (iOS, Windows, macOS, Linux).
+2. Join the same virtual network / Tailnet.
+3. **Host:** Open **Mod Garden → Co-op LAN** and tap **Copy** next to your **`VPN / Tailscale / ZeroTier`** IP (`100.x.x.x` or ZeroTier IP).
+4. **Farmhands:** Open **Co-op → Join LAN Game** and enter that VPN IP.
