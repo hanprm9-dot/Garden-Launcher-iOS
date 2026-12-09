@@ -343,15 +343,9 @@ namespace SDVMobileControls
         private Rectangle _btnRotateRect;
         private Rectangle _btnSpecRect;
 
-        // Auto-Repeat 1-tap chop/mine + Optional restore previous slot after Auto-Tool
-        private bool _repeatActive;
-        private Point _repeatTile;
-        private int _repeatCooldown;
-        private int _repeatSwings;
-        private int _repeatStartHudCount;
-        private float _repeatLastHealth;
-        private int _repeatNoProgressSwings;
-        private bool _repeatObservedSwing;
+        // Targeted diagonal tool swing tracking + Optional restore previous slot after Auto-Tool
+        private bool _targetedSwingActive;
+        private Vector2 _targetedSwingWorld;
         private int _autoToolPrevSlot = -1;
         private int _autoToolRestoreTimer;
         private int _useAutoToolCooldown;
@@ -1029,12 +1023,7 @@ namespace SDVMobileControls
             _toolbarTappedSlot = -1;
             _toolbarSwiped = false;
             _verticalToolbar.ResetTouch();
-            _repeatActive = false;
-            _repeatCooldown = 0;
-            _repeatSwings = 0;
-            _repeatNoProgressSwings = 0;
-            _repeatObservedSwing = false;
-            _repeatLastHealth = -1f;
+            _targetedSwingActive = false;
             _unstickHoldTicks = 0;
             _unstickStillTicks = 0;
             _fishBendTouchId = -1;
@@ -1202,12 +1191,6 @@ namespace SDVMobileControls
             _hasPendingWarp = false;
             _warpPushFrames = 0;
             _stuckFrames = 0;
-            _repeatActive = false;
-            _repeatCooldown = 0;
-            _repeatSwings = 0;
-            _repeatNoProgressSwings = 0;
-            _repeatObservedSwing = false;
-            _repeatLastHealth = -1f;
         }
 
         private bool IsInventoryContextMenu(IClickableMenu topMenu)
@@ -2873,13 +2856,30 @@ namespace SDVMobileControls
                 return true;
             }
 
-            // Empty adjacent/diagonal tile: face exact tile and trigger Interact/Place or UseTool!
-            Vector2 targetCenter = new Vector2(tappedTile.X * 64f + 32f, tappedTile.Y * 64f + 32f);
-            who.faceGeneralDirection(targetCenter);
+            // Empty adjacent/diagonal tile: face exact tile and trigger exact-tile Place/Interact or Targeted Tool Swing!
+            // Never fire blind ButtonA/ButtonX pulses here — those target Farmer.GetGrabTile() ([1]) instead of tapped diagonal [0]/[2]!
+            FaceTargetTile(who, tappedTile);
             if (who.ActiveObject != null)
-                _actionPulseAFrames = 2;
-            else
-                _actionPulseXFrames = 2;
+            {
+                if (IsTargetedPlaceableObject(who.ActiveObject))
+                {
+                    TryPlantSeedOnTile(loc, who, tappedTile);
+                    return true;
+                }
+                try { Game1.tryToCheckAt(new Vector2(tappedTile.X, tappedTile.Y), who); } catch { }
+                return true;
+            }
+            if (who.CurrentTool != null && !(who.CurrentTool is FishingRod) && !(who.CurrentTool is Slingshot))
+            {
+                FireTargetedToolSwing(who, tappedTile);
+                return true;
+            }
+            if (who.CurrentTool == null)
+            {
+                try { Game1.tryToCheckAt(new Vector2(tappedTile.X, tappedTile.Y), who); } catch { }
+                return true;
+            }
+            _actionPulseXFrames = 2;
             return true;
         }
 
@@ -4705,6 +4705,7 @@ namespace SDVMobileControls
                 _lastModeSeen = EffectiveMode;
                 ResetGameplayState();
             }
+            MaintainTargetedToolSwing();
             var br = EnsureBridge(pad);
             if (!_loggedFirstIntercept)
             {
@@ -5078,7 +5079,6 @@ namespace SDVMobileControls
                     {
                         _autoToolPrevSlot = -1;
                         _autoToolRestoreTimer = 0;
-                        _repeatActive = false;
                     }
                     continue;
                 }
@@ -5529,7 +5529,6 @@ namespace SDVMobileControls
                         _joyKnobNorm = _joyOriginNorm;
                         // Both Invisible, Visible 2-Button, and Hybrid (visible circle) activate immediately on press!
                         _joyActivated = true;
-                        _repeatActive = false;
                         ClearPath();
                         stickVec = ComputeStick(vp);
                         sawJoy = true;
@@ -5546,15 +5545,12 @@ namespace SDVMobileControls
                         _furnPreviewTileAtPress = _furnPreviewTile;
                         UpdateFurniturePreviewFromWorld(Game1.currentLocation, Game1.player, activeHeldFurn, ViewportToWorld(vp));
                         sawFurnDrag = true;
-                        _repeatActive = false;
                         ClearPath();
                         continue;
                     }
 
                     if (useTap && _tapTouchId < 0)
                     {
-                        // Cancel Auto-Repeat immediately on touch-down
-                        _repeatActive = false;
                         _tapTouchId = tl.Id;
                         _tapStartScreen = vp;
                         _tapCurScreen = vp;
@@ -5826,106 +5822,6 @@ namespace SDVMobileControls
             if (_actionPulseXFrames > 0) { _actionPulseXFrames--; fireX = true; }
             if (_actionPulseAFrames > 0) { _actionPulseAFrames--; fireA = true; }
 
-            if (_repeatActive)
-            {
-                Farmer rw = Game1.player;
-                GameLocation rloc = Game1.currentLocation;
-                int errHudNow = CountErrorHudMessages();
-                if (!_cfg.AutoRepeat ||
-                    rw == null ||
-                    rloc == null ||
-                    rw.isRidingHorse() ||
-                    (!rw.UsingTool && !rw.CanMove) ||
-                    Game1.activeClickableMenu != null ||
-                    Game1.dialogueUp ||
-                    !CanUseToolInCurrentState() ||
-                    Game1.fadeToBlack ||
-                    stickVec.LengthSquared() > 0.04f ||
-                    _joyTouchId >= 0 ||
-                    _tapTouchId >= 0 ||
-                    _toolPressed ||
-                    _interactPressed ||
-                    _tapHoldSwinging ||
-                    sawSlingshot ||
-                    rw.Stamina <= 4f ||
-                    _repeatSwings >= 24 ||
-                    errHudNow > _repeatStartHudCount)
-                {
-                    _repeatActive = false;
-                }
-                else if (rw.UsingTool)
-                {
-                    _repeatObservedSwing = true;
-                }
-                else
-                {
-                    if (_repeatCooldown > 0)
-                    {
-                        _repeatCooldown--;
-                    }
-                    else
-                    {
-                        int rdx = Math.Abs(rw.TilePoint.X - _repeatTile.X);
-                        int rdy = Math.Abs(rw.TilePoint.Y - _repeatTile.Y);
-                        int cheb = Math.Max(rdx, rdy);
-                        bool inReach = (cheb == 1);
-                        if (inReach)
-                        {
-                            // Zero-progress detector: if 2 completed swings failed to reduce target health, stop immediately!
-                            if (_repeatObservedSwing)
-                            {
-                                float curHp = AutoToolAndCombat.GetTargetHealth(rloc, _repeatTile);
-                                if (curHp > 0f && _repeatLastHealth > 0f && curHp >= _repeatLastHealth - 0.001f)
-                                {
-                                    if (++_repeatNoProgressSwings >= 2)
-                                    {
-                                        _repeatActive = false;
-                                    }
-                                }
-                                else
-                                {
-                                    _repeatNoProgressSwings = 0;
-                                    _repeatLastHealth = curHp;
-                                }
-                                _repeatObservedSwing = false;
-                            }
-
-                            if (_repeatActive)
-                            {
-                                TileIntent nextIntent = AutoToolAndCombat.InspectTile(rloc, _repeatTile, rw, _cfg.AutoTool);
-                                if (nextIntent.Repeatable && nextIntent.Kind == TileActionKind.UseTool)
-                                {
-                                    if (nextIntent.PreferredToolSlot >= 0 && nextIntent.PreferredToolSlot < rw.Items.Count)
-                                        rw.CurrentToolIndex = nextIntent.PreferredToolSlot;
-                                    int repeatWait = Context.IsMultiplayer ? 9 : 5;
-                                    if (FireTargetedToolSwing(rw, _repeatTile))
-                                    {
-                                        _repeatSwings++;
-                                        _repeatCooldown = repeatWait;
-                                    }
-                                    else
-                                    {
-                                        FaceTargetTile(rw, _repeatTile);
-                                        _actionPulseXFrames = 2;
-                                        fireX = true;
-                                        _repeatSwings++;
-                                        _repeatCooldown = repeatWait + 2;
-                                    }
-                                }
-                                else
-                                {
-                                    _repeatActive = false;
-                                }
-                            }
-                        }
-                        else
-                        {
-                            _repeatActive = false;
-                        }
-                    }
-                }
-            }
-
             // --- 4b. Optional restore previous item slot after Auto-Tool finishes ---
             if (_autoToolPrevSlot >= 0)
             {
@@ -5935,7 +5831,7 @@ namespace SDVMobileControls
                     _autoToolPrevSlot = -1;
                     _autoToolRestoreTimer = 0;
                 }
-                else if (fw.UsingTool || _repeatActive || fireX || fireA)
+                else if (fw.UsingTool || fireX || fireA)
                 {
                     _autoToolRestoreTimer = 30;
                 }
@@ -6164,6 +6060,15 @@ namespace SDVMobileControls
             }
             else
             {
+                // During a targeted tap tool swing (e.g. diagonal watering/hoeing on [0]/[2]), keep GamePadState neutral
+                // so Game1.isAnyGamePadButtonBeingHeld() stays false and Character.GetToolLocation(false) honors lastClick!
+                if (_targetedSwingActive && Game1.player?.UsingTool == true)
+                {
+                    stickVec = Vector2.Zero;
+                    fireX = false;
+                    fireA = false;
+                    MaintainTargetedToolSwing();
+                }
                 if (fireX)
                     Game1.lastCursorMotionWasMouse = false;
                 ApplyToPad(pad, StabilizeMoveStick(stickVec), fireX, fireA, false);
@@ -7146,13 +7051,13 @@ namespace SDVMobileControls
             TileIntent intent = AutoToolAndCombat.InspectTile(loc, tappedTile, who, _cfg.AutoTool);
 
             // Tap directly on farmer (cheb == 0):
-            // - If currently auto-chopping/mining or A* walking -> cleanly stop (never accidentally eat food!)
+            // - If currently A* walking -> cleanly stop (never accidentally eat food!)
             // - If riding horse -> dismount cleanly
             // - If an actionable target sits right under our feet (crop/soil/forage/monster/ladder/bed) -> handle that first!
             // - Otherwise if holding usable item (Food, Coffee, Bomb, Staircase, Totem) -> eat/use!
             if (cheb == 0)
             {
-                if (_repeatActive || (_path != null && _path.Count > 0))
+                if (_path != null && _path.Count > 0)
                 {
                     ClearPath();
                     return;
@@ -7213,19 +7118,12 @@ namespace SDVMobileControls
             }
 
             // Tap empty adjacent tile while holding a placeable object (Chest, Keg, Fence, Path, Sprinkler, Furniture, Bomb, Seeds, etc.)!
-            if (!tappedWarp && intent.Kind == TileActionKind.None && cheb == 1 && who.ActiveObject != null &&
-                (who.ActiveObject.isPlaceable() || who.ActiveObject.bigCraftable.Value))
+            // Never fall back to blind _actionPulseAFrames (which targets Farmer.GetGrabTile() instead of tappedTile!).
+            if (!tappedWarp && intent.Kind == TileActionKind.None && cheb == 1 && IsTargetedPlaceableObject(who.ActiveObject))
             {
                 ClearPath();
                 FaceTargetTile(who, tappedTile);
-                bool placed = false;
-                try
-                {
-                    placed = Utility.tryToPlaceItem(loc, who.ActiveObject, tappedTile.X * 64 + 32, tappedTile.Y * 64 + 32);
-                }
-                catch { }
-                if (!placed)
-                    _actionPulseAFrames = 1;
+                TryPlantSeedOnTile(loc, who, tappedTile);
                 return;
             }
 
@@ -7233,8 +7131,6 @@ namespace SDVMobileControls
             List<Point> path = PathFinder.FindPath(loc, playerTile, pathGoal, who, intent.StopAdjacent, intent.PreferCardinal);
             if (path == null)
             {
-                // Any new world tap immediately cancels an active auto-chop loop
-                _repeatActive = false;
                 // Even if A* couldn't path directly to an out-of-bounds door edge, if player is right beside the warp, push through!
                 if (tappedWarp && Math.Max(Math.Abs(playerTile.X - warpGoal.X), Math.Abs(playerTile.Y - warpGoal.Y)) <= 2)
                 {
@@ -7628,21 +7524,58 @@ namespace SDVMobileControls
             }
         }
 
-        private static int CountErrorHudMessages()
+        internal void MaintainTargetedToolSwing()
         {
-            var list = Game1.hudMessages;
-            if (list == null) return 0;
-            int count = 0;
-            for (int i = 0; i < list.Count; i++)
+            if (!_targetedSwingActive)
+                return;
+            Farmer who = Game1.player;
+            if (who == null || !who.UsingTool)
             {
-                HUDMessage m = list[i];
-                if (m != null && (m.whatType == HUDMessage.error_type || m.noIcon))
-                    count++;
+                _targetedSwingActive = false;
+                return;
             }
-            return count;
+            who.lastClick = _targetedSwingWorld;
+            Game1.wasMouseVisibleThisFrame = true;
         }
 
-        private static bool FireTargetedToolSwing(Farmer who, Point tile)
+        private static bool IsTargetedPlaceableObject(StardewValley.Object obj)
+        {
+            if (obj == null)
+                return false;
+            return obj.Category == StardewValley.Object.SeedsCategory ||
+                   obj.Category == StardewValley.Object.fertilizerCategory ||
+                   obj.isPlaceable() ||
+                   obj.bigCraftable.Value;
+        }
+
+        private static bool TryPlantSeedOnTile(GameLocation loc, Farmer who, Point tile)
+        {
+            if (loc == null || who == null || who.ActiveObject == null)
+                return false;
+            try
+            {
+                if (Utility.tryToPlaceItem(loc, who.ActiveObject, tile.X * 64 + 32, tile.Y * 64 + 32))
+                    return true;
+                // Fallback for edible seeds (e.g. Coffee Bean / modded edible seeds) where Object.isPlaceable() can be false
+                if (who.ActiveObject.Category == StardewValley.Object.SeedsCategory &&
+                    loc.terrainFeatures != null &&
+                    loc.terrainFeatures.TryGetValue(new Vector2(tile.X, tile.Y), out TerrainFeature tf) &&
+                    tf is HoeDirt hd && hd.crop == null &&
+                    Utility.tileWithinRadiusOfPlayer(tile.X, tile.Y, 1, who) &&
+                    hd.canPlantThisSeedHere(who.ActiveObject.ItemId))
+                {
+                    if (hd.plant(who.ActiveObject.ItemId, who, false))
+                    {
+                        who.reduceActiveItemByOne();
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        internal bool FireTargetedToolSwing(Farmer who, Point tile)
         {
             if (who == null || who.CurrentTool == null ||
                 who.CurrentTool is FishingRod || who.CurrentTool is Slingshot ||
@@ -7656,16 +7589,25 @@ namespace SDVMobileControls
                 FaceTargetTile(who, tile);
                 who.toolPower.Value = 0;
                 who.toolHold.Value = 0;
-                who.lastClick = new Vector2(tile.X * 64f + 32f, tile.Y * 64f + 32f);
-                Game1.lastCursorMotionWasMouse = false;
+                Vector2 targetWorld = new Vector2(tile.X * 64f + 32f, tile.Y * 64f + 32f);
+                _targetedSwingActive = true;
+                _targetedSwingWorld = targetWorld;
+                who.lastClick = targetWorld;
+                // Character.GetToolLocation(false) discards lastClick whenever !Game1.wasMouseVisibleThisFrame.
+                // Keeping wasMouseVisibleThisFrame=true during the swing preserves exact diagonal tile targeting
+                // while hardwareCursor=true + mouseCursorTransparency=0f in RenderSteps.HUD keeps the PC cursor invisible!
+                Game1.wasMouseVisibleThisFrame = true;
                 who.BeginUsingTool();
                 // Upgraded Hoe / WateringCan pause in windup until EndUsingTool(); finish single-tile swing cleanly!
                 if (who.UsingTool && (who.CurrentTool is Hoe || who.CurrentTool is WateringCan) && who.CurrentTool.UpgradeLevel > 0)
                     who.EndUsingTool();
+                if (!who.UsingTool)
+                    _targetedSwingActive = false;
                 return true;
             }
             catch
             {
+                _targetedSwingActive = false;
                 return false;
             }
         }
@@ -7716,17 +7658,6 @@ namespace SDVMobileControls
             {
                 if (!FireTargetedToolSwing(who, tile))
                     _actionPulseXFrames = 2;
-                if (_cfg.AutoRepeat && intent.Repeatable)
-                {
-                    _repeatActive = true;
-                    _repeatTile = tile;
-                    _repeatCooldown = 5;
-                    _repeatSwings = 1;
-                    _repeatStartHudCount = CountErrorHudMessages();
-                    _repeatLastHealth = AutoToolAndCombat.GetTargetHealth(Game1.currentLocation, tile);
-                    _repeatNoProgressSwings = 0;
-                    _repeatObservedSwing = false;
-                }
             }
             else if (intent.Kind == TileActionKind.Interact)
             {
@@ -7807,20 +7738,18 @@ namespace SDVMobileControls
                         ModEntry.SynthesizingTapAction = false;
                     }
 
-                    // Seeds / Fertilizer on HoeDirt, Crab Pots on water, and placeable objects use Utility.tryToPlaceItem!
+                    // Seeds / Fertilizer on HoeDirt, Crab Pots on water, and placeable objects use exact-tile placement!
                     if (!handled && who.ActiveObject != null &&
                         Game1.activeClickableMenu == null && !Game1.dialogueUp && !Game1.eventUp && !Game1.fadeToBlack)
                     {
-                        try
-                        {
-                            handled = Utility.tryToPlaceItem(loc, who.ActiveObject, tile.X * 64 + 32, tile.Y * 64 + 32);
-                        }
-                        catch { }
+                        handled = TryPlantSeedOnTile(loc, who, tile);
                     }
                 }
 
-                // Never pulse A while mounted on a Horse (prevents accidental dismount when tapping chests/shipping bins/ground)!
-                if (!handled && !who.isRidingHorse() && Game1.activeClickableMenu == null && !Game1.dialogueUp && !IsBlockingCutsceneActive() && !Game1.fadeToBlack)
+                // Never pulse blind ButtonA for seeds/fertilizer/placeables (ButtonA targets Farmer.GetGrabTile(),
+                // causing diagonal taps on [0]/[2] to accidentally plant on facing tile [1]!) or while riding a Horse!
+                if (!handled && !IsTargetedPlaceableObject(who.ActiveObject) && !who.isRidingHorse() &&
+                    Game1.activeClickableMenu == null && !Game1.dialogueUp && !IsBlockingCutsceneActive() && !Game1.fadeToBlack)
                     _actionPulseAFrames = 2;
             }
         }

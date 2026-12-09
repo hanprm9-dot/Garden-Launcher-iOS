@@ -711,6 +711,24 @@ namespace SDVMobileControls
                         intent.AllowSameTile = true;
                         return intent;
                     }
+                    else if (who.CurrentTool is WateringCan && hd.state.Value == 0)
+                    {
+                        // Explicitly holding WateringCan over empty dry tilled soil -> water that exact tile
+                        intent.Kind = TileActionKind.UseTool;
+                        intent.StopAdjacent = true;
+                        intent.AllowSameTile = true;
+                        intent.PreferredToolSlot = -1;
+                        return intent;
+                    }
+                    else if (who.CurrentTool is Pickaxe)
+                    {
+                        // Explicitly holding Pickaxe over empty tilled soil -> un-till that exact tile (never auto-switches!)
+                        intent.Kind = TileActionKind.UseTool;
+                        intent.StopAdjacent = true;
+                        intent.AllowSameTile = false;
+                        intent.PreferredToolSlot = -1;
+                        return intent;
+                    }
                 }
 
                 if (tf is Grass)
@@ -1162,8 +1180,46 @@ namespace SDVMobileControls
                 catch { }
             }
 
-            // NOTE: Empty-dirt auto-hoe and auto-unhoe have been intentionally removed from Tap-to-Move.
-            // Digging empty soil or un-tilling dirt is now always an intentional manual tool action.
+            // 9. Explicit manual Hoe on empty diggable dirt (Mobile behavior):
+            // ONLY triggers when the player is ALREADY holding a Hoe — NEVER auto-switches to Hoe when holding anything else!
+            // Tapping non-diggable ground (paths, grass, buildings, indoors) or warp tiles still walks/warps normally.
+            try
+            {
+                if (who.CurrentTool is Hoe &&
+                    tile != who.TilePoint &&
+                    !loc.isWaterTile(tile.X, tile.Y) &&
+                    (loc.objects == null || !loc.objects.ContainsKey(tv)) &&
+                    (loc.terrainFeatures == null || !loc.terrainFeatures.ContainsKey(tv)) &&
+                    loc.doesTileHaveProperty(tile.X, tile.Y, "Diggable", "Back") != null &&
+                    PathFinder.IsTileWalkable(loc, tile.X, tile.Y, who))
+                {
+                    bool isWarp = false;
+                    if (loc.warps != null)
+                    {
+                        for (int wi = 0; wi < loc.warps.Count; wi++)
+                        {
+                            Warp w = loc.warps[wi];
+                            if (w != null && !w.npcOnly.Value && w.X == tile.X && w.Y == tile.Y)
+                            {
+                                isWarp = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!isWarp)
+                    {
+                        intent.Kind = TileActionKind.UseTool;
+                        intent.StopAdjacent = true;
+                        intent.PreferCardinal = false;
+                        intent.AllowSameTile = false;
+                        intent.Repeatable = false;
+                        intent.PreferredToolSlot = -1;
+                        return intent;
+                    }
+                }
+            }
+            catch { }
+
             return intent;
         }
 

@@ -1,6 +1,6 @@
 # Modding Guide
 
-[← Back to README](../README.md) · [Installation Hub](../INSTALL.md)
+**English** · [Tiếng Việt](vi/modding.md) · [← Back to README](../README.md) · [Installation Hub](../INSTALL.md)
 
 Garden Launcher bundles **SMAPI 4.5.2** (LGPL-3.0) and the built-in **Mod Garden** manager so you can install, diagnose, and configure PC 1.6 mods directly on iPhone/iPad.
 

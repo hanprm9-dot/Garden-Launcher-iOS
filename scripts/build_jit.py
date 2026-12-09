@@ -63,9 +63,9 @@ HOST_DLL = CLEAN_UI / "v7-host.dll"
 TCH_DLL = CLEAN_UI / "v7-touch.dll"
 MG_DLL = CLEAN_UI / "v7-monogame.dll"
 LID_DLL = CLEAN_UI / "Lidgren.Network.dll"
-OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v2.0.6")))
+OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v2.0.6.1")))
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-OUT_IPA = OUT_DIR / "Garden-Launcher-2.0.6-JIT-iOS16-27.ipa"
+OUT_IPA = OUT_DIR / "Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa"
 
 # Official StikDebug / StikJIT universal.js protocol for iOS 26 / iOS 27 TXM devices
 UNIVERSAL_JS = r'''// Universal JIT Script for StikDebug / LiveContainer (iOS 26 / iOS 27 TXM)
@@ -2632,7 +2632,7 @@ def main():
         (fw / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleExecutable=FRAMEWORK, CFBundleName=FRAMEWORK,
             CFBundleIdentifier="dev.stardewmobile.gardenkit.jit",
-            CFBundlePackageType="FMWK", CFBundleVersion="206", CFBundleShortVersionString="2.0.6",
+            CFBundlePackageType="FMWK", CFBundleVersion="20601", CFBundleShortVersionString="2.0.6.1",
             MinimumOSVersion="16.0", CFBundleSupportedPlatforms=["iPhoneOS"],
         )))
 
@@ -2668,7 +2668,7 @@ def main():
         info.update(
             UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
-            CFBundleVersion="206", CFBundleShortVersionString="2.0.6", MinimumOSVersion="16.0",
+            CFBundleVersion="20601", CFBundleShortVersionString="2.0.6.1", MinimumOSVersion="16.0",
             CFBundleDisplayName="Garden JIT", CFBundleName="Garden JIT",
             CFBundleIdentifier="com.gardenlauncher.sdvios.jit",
             NSLocalNetworkUsageDescription="Garden JIT uses Local Network access to host and join Stardew Valley Co-op sessions over LAN or direct IP.",

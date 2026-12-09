@@ -250,7 +250,7 @@ static long long sdvNextRev(void) {
 
 @interface SDVMobileCtrlConfig : NSObject
 @property(nonatomic, assign) NSInteger mode; // 0=Gamepad, 1=InvisibleJoy+2Btn, 2=VisibleJoy+2Btn, 3=TapToMove, 4=Hybrid
-@property(nonatomic, assign) BOOL autoTool;
+@property(nonatomic, assign) BOOL autoTool; // Default OFF
 @property(nonatomic, assign) BOOL autoAttack; // Default OFF
 @property(nonatomic, assign) BOOL pinchZoom;
 @property(nonatomic, assign) BOOL showTouchHint; // Default OFF (no blinking)
@@ -264,7 +264,6 @@ static long long sdvNextRev(void) {
 @property(nonatomic, assign) float uiScaleOverride; // 0 = game default, 0.75..1.50
 @property(nonatomic, assign) float buttonScale;
 @property(nonatomic, assign) BOOL showEmoteButton;
-@property(nonatomic, assign) BOOL autoRepeat;
 @property(nonatomic, assign) BOOL restoreToolAfterAuto;
 @property(nonatomic, assign) BOOL showSpecButton;
 @property(nonatomic, assign) BOOL autoCombatMode;
@@ -350,7 +349,7 @@ static long long sdvNextRev(void) {
 +(instancetype)defaults {
     SDVMobileCtrlConfig *c = [SDVMobileCtrlConfig new];
     c.mode = 1;
-    c.autoTool = YES;
+    c.autoTool = NO; // Default OFF
     c.autoAttack = NO;
     c.pinchZoom = YES;
     c.showTouchHint = NO; // Default OFF (no flashing!)
@@ -364,7 +363,6 @@ static long long sdvNextRev(void) {
     c.uiScaleOverride = 0.0f; // 0 = game default
     c.buttonScale = 1.00f;
     c.showEmoteButton = YES;
-    c.autoRepeat = NO;
     c.restoreToolAfterAuto = NO;
     c.showSpecButton = YES;
     c.autoCombatMode = NO;
@@ -411,7 +409,7 @@ static long long sdvNextRev(void) {
         if ([k isEqualToString:@"mode"]) {
             NSInteger m = v.integerValue;
             c.mode = (m >= 1 && m <= 4) ? m : 1;
-        } else if ([k isEqualToString:@"autotool"]) {
+        } else if ([k isEqualToString:@"autotool2"]) {
             c.autoTool = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
         } else if ([k isEqualToString:@"autoattack"]) {
             c.autoAttack = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
@@ -441,8 +439,6 @@ static long long sdvNextRev(void) {
             c.buttonScale = sdvClampf(v.floatValue, 0.75f, 1.45f);
         } else if ([k isEqualToString:@"emotebtn"]) {
             c.showEmoteButton = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
-        } else if ([k isEqualToString:@"autorepeat2"]) {
-            c.autoRepeat = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
         } else if ([k isEqualToString:@"restoretool"]) {
             c.restoreToolAfterAuto = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
         } else if ([k isEqualToString:@"specbtn"]) {
@@ -614,7 +610,7 @@ static long long sdvNextRev(void) {
     }
 
     NSMutableString *s = [NSMutableString stringWithFormat:
-        @"mode=%ld\nautotool=%d\nautoattack=%d\npinchzoom=%d\ntouchhint2=%d\ntoputility=%d\nswapbuttons=%d\nmobileshopdrag=%d\nautokeyboard=%d\nsafecrafting=%d\nautosavemin=%ld\nreduceweather=%d\nuiscale=%.2f\nbuttonscale=%.2f\nemotebtn=%d\nautorepeat2=%d\nrestoretool=%d\nspecbtn=%d\nautocombatmode=%d\nautohidegp=%d\nautopause=%d\nfishhaptic=%d\nsafepadding=%ld\nsafedialogue=%d\nverticaltb=%d\ntbsize=%.2f\ntbopacity=%.2f\ntbcols=%ld\ntbrows=%ld\ntbside=%ld\ntby=%.3f\ntoolhitbox2=%d\nsaver30fps=%d\nmenufps30=%d\npixelopacity=%.2f\nlefthanded=%d\njoydeadzone=%.2f\nrespectmute=%d\npuregamepad=%d\n",
+        @"mode=%ld\nautotool2=%d\nautoattack=%d\npinchzoom=%d\ntouchhint2=%d\ntoputility=%d\nswapbuttons=%d\nmobileshopdrag=%d\nautokeyboard=%d\nsafecrafting=%d\nautosavemin=%ld\nreduceweather=%d\nuiscale=%.2f\nbuttonscale=%.2f\nemotebtn=%d\nrestoretool=%d\nspecbtn=%d\nautocombatmode=%d\nautohidegp=%d\nautopause=%d\nfishhaptic=%d\nsafepadding=%ld\nsafedialogue=%d\nverticaltb=%d\ntbsize=%.2f\ntbopacity=%.2f\ntbcols=%ld\ntbrows=%ld\ntbside=%ld\ntby=%.3f\ntoolhitbox2=%d\nsaver30fps=%d\nmenufps30=%d\npixelopacity=%.2f\nlefthanded=%d\njoydeadzone=%.2f\nrespectmute=%d\npuregamepad=%d\n",
         (long)MAX(1, MIN(4, self.mode)), self.autoTool ? 1 : 0, self.autoAttack ? 1 : 0,
         self.pinchZoom ? 1 : 0, self.showTouchHint ? 1 : 0,
         self.showTopUtility ? 1 : 0, self.swapRightButtons ? 1 : 0,
@@ -623,7 +619,7 @@ static long long sdvNextRev(void) {
         self.reduceWeather ? 1 : 0,
         (self.uiScaleOverride >= 0.70f) ? sdvClampf(self.uiScaleOverride, 0.75f, 2.00f) : 0.0f,
         sdvClampf(self.buttonScale, 0.75f, 1.45f),
-        self.showEmoteButton ? 1 : 0, self.autoRepeat ? 1 : 0,
+        self.showEmoteButton ? 1 : 0,
         self.restoreToolAfterAuto ? 1 : 0, self.showSpecButton ? 1 : 0,
         self.autoCombatMode ? 1 : 0, self.autoHideOnGamepad ? 1 : 0,
         self.autoPauseOnBackground ? 1 : 0, self.fishingHaptic ? 1 : 0,

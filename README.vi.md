@@ -3,7 +3,7 @@
 <p>
   <a href="README.md">English</a> &nbsp;·&nbsp;
   <strong>Tiếng Việt</strong> &nbsp;·&nbsp;
-  <a href="INSTALL.md">Hướng dẫn cài đặt</a> &nbsp;·&nbsp;
+  <a href="INSTALL.vi.md">Hướng dẫn cài đặt</a> &nbsp;·&nbsp;
   <a href="https://hanprm9-dot.github.io/Garden-Launcher-iOS/">Trang web</a> &nbsp;·&nbsp;
   <a href="https://discord.gg/tuTKv9xQ2Z">Discord</a>
 </p>
@@ -52,15 +52,15 @@
 
 ---
 
-## Tải về (`v2.0.6`)
+## Tải về (`v2.0.6.1`)
 
 Chọn đúng bản IPA phù hợp với phiên bản iOS và nhu cầu của bạn:
 
 | Phiên bản | iOS hỗ trợ | Bundle ID | Kiến trúc / Hỗ trợ Mod | Link tải |
 | :--- | :--- | :--- | :--- | :--- |
-| **Bản chuẩn (iOS 14–15)** | iOS / iPadOS 14.0 – 15.x | `com.gardenlauncher.sdvios` | **0% JIT** (Mono Interpreter · Classic `UIApplicationDelegate`) | [`Garden-Launcher-2.0.6-iOS14-15.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-iOS14-15.ipa) |
-| **Bản chuẩn (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ | `com.gardenlauncher.sdvios` | **0% JIT** (Mono Interpreter · Modern `UIScene`) | [`Garden-Launcher-2.0.6-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-iOS16-27.ipa) |
-| **⚡ ARM64 JIT (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ (A10–A19 / M1–M4) | `com.gardenlauncher.sdvios.jit` | **ARM64 Mono JIT thực** (đầy đủ Mod C# Harmony + nhân JIT 5 tầng TXM) | [`Garden-Launcher-2.0.6-JIT-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-JIT-iOS16-27.ipa) |
+| **Bản chuẩn (iOS 14–15)** | iOS / iPadOS 14.0 – 15.x | `com.gardenlauncher.sdvios` | **0% JIT** (Mono Interpreter · Classic `UIApplicationDelegate`) | [`Garden-Launcher-2.0.6.1-iOS14-15.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS14-15.ipa) |
+| **Bản chuẩn (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ | `com.gardenlauncher.sdvios` | **0% JIT** (Mono Interpreter · Modern `UIScene`) | [`Garden-Launcher-2.0.6.1-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS16-27.ipa) |
+| **⚡ ARM64 JIT (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ (A10–A19 / M1–M4) | `com.gardenlauncher.sdvios.jit` | **ARM64 Mono JIT thực** (đầy đủ Mod C# Harmony + nhân JIT 5 tầng TXM) | [`Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa) |
 
 > [!TIP]
 > Chưa biết chọn bản nào? Hãy bắt đầu với **Bản chuẩn (0% JIT)** — cài trực tiếp là chơi ngay không cần kích JIT, chạy tốt Content Patcher, Stardew Valley Expanded, Ridgeside Village, SpaceCore, Shader và đa số Mod SMAPI. Chọn **⚡ ARM64 JIT** nếu bạn muốn bật toàn bộ hook C# Harmony và tốc độ tải nhanh nhất qua **LiveContainer + StikDebug** hoặc **TrollStore**.
@@ -70,7 +70,7 @@ Chọn đúng bản IPA phù hợp với phiên bản iOS và nhu cầu của b�
 ## Bắt đầu nhanh (4 bước)
 
 1. Tải đúng tệp `.ipa` tại [Releases](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/latest) (hoặc bảng ở trên).
-2. Cài IPA theo hướng dẫn chi tiết tại **[Hướng dẫn cài đặt (`INSTALL.md`)](INSTALL.md)** — có đủ từng bước cho **TrollStore**, **SideStore**, **LiveContainer + StikDebug (gồm iOS 26/27 TXM)**, **Sideloadly** và **Chứng chỉ (KSign / ESign / Feather)**.
+2. Cài IPA theo hướng dẫn chi tiết tại **[Hướng dẫn cài đặt (`INSTALL.vi.md`)](INSTALL.vi.md)** — có đủ từng bước Tiếng Việt cho **TrollStore**, **SideStore**, **LiveContainer + StikDebug (gồm iOS 26/27 TXM)**, **Sideloadly** và **Chứng chỉ (KSign / ESign / Feather)**.
 3. Mở **Garden Launcher** → chọn ngôn ngữ (**Tiếng Việt** hoặc **English**) → bấm **Nhập dữ liệu game** và chọn thư mục hoặc file nén (`.zip` / `.rar` / `.7z`) **Stardew Valley PC 1.6.15** của bạn.
 4. Đóng rồi mở lại app. Khi game tải xong, **chạm 3 ngón tay × 2 lần** bất kỳ đâu để mở **Mod Garden**.
 
@@ -79,14 +79,14 @@ Chọn đúng bản IPA phù hợp với phiên bản iOS và nhu cầu của b�
 
 ---
 
-## Tài liệu hướng dẫn
+## Tài liệu hướng dẫn (Tiếng Việt)
 
-- **[Trung tâm cài đặt (`INSTALL.md`)](INSTALL.md)** — So sánh ưu/nhược điểm từng cách cài & hướng dẫn nạp dữ liệu PC 1.6.15
-  - [Cài bằng SideStore](docs/install-sidestore.md) · [Cài LiveContainer + StikDebug (⚡ JIT)](docs/install-livecontainer.md) · [Cài TrollStore / Sideloadly / Chứng chỉ](docs/install-trollstore-cert.md)
-- **[Hướng dẫn cài Mod](docs/modding.md)** — Cài Mod qua Mod Garden, phân biệt 0% JIT vs JIT, sửa lỗi thiếu DLL / bản Android `-nrt`
-- **[Hướng dẫn Co-op LAN & VPN](docs/coop.md)** — Chơi chung 2 chiều PC ↔ iOS, Radar tự quét phòng LAN, Tailscale & ZeroTier
-- **[Câu hỏi thường gặp & Sửa lỗi](docs/faq.md)** — Tối ưu RAM cho máy 4GB/6GB, mẹo điều khiển & xử lý lỗi thường gặp
-- **[Lịch sử phiên bản](CHANGELOG.md)** — Toàn bộ thay đổi từ `v1.0.0` đến `v2.0.6`
+- **[Trung tâm cài đặt (`INSTALL.vi.md`)](INSTALL.vi.md)** — So sánh ưu/nhược điểm từng cách cài & hướng dẫn nạp dữ liệu PC 1.6.15
+  - [Cài bằng SideStore](docs/vi/install-sidestore.md) · [Cài LiveContainer + StikDebug (⚡ JIT)](docs/vi/install-livecontainer.md) · [Cài TrollStore / Sideloadly / Chứng chỉ](docs/vi/install-trollstore-cert.md)
+- **[Hướng dẫn cài Mod](docs/vi/modding.md)** — Cài Mod qua Mod Garden, phân biệt 0% JIT vs JIT, sửa lỗi thiếu DLL / bản Android `-nrt`
+- **[Hướng dẫn Co-op LAN & VPN](docs/vi/coop.md)** — Chơi chung 2 chiều PC ↔ iOS, Radar tự quét phòng LAN, Tailscale & ZeroTier
+- **[Câu hỏi thường gặp & Sửa lỗi](docs/vi/faq.md)** — Tối ưu RAM cho máy 4GB/6GB, mẹo điều khiển & xử lý lỗi thường gặp
+- **[Lịch sử phiên bản](CHANGELOG.md)** — Toàn bộ thay đổi từ `v1.0.0` đến `v2.0.6.1`
 
 ---
 
@@ -94,7 +94,7 @@ Chọn đúng bản IPA phù hợp với phiên bản iOS và nhu cầu của b�
 
 - **Hai nhân chạy linh hoạt:** Bản gốc **0% JIT** (.NET 8 Mono Interpreter kèm lớp bảo vệ 0Harmony & cầu lưu SpaceCore Zero-Harmony) hoặc bản **⚡ ARM64 Mono JIT** (nhân 5 tầng hỗ trợ iOS 16–27+, tự tích hợp `universal.js` TXM cho LiveContainer / StikDebug).
 - **Trình quản lý Mod Garden (7 Tab tối giản):** Chạm **3 ngón × 2** mọi lúc để cài `.zip`/`.rar`/`.7z`/`.xnb`/thư mục, sửa `config.json` trực quan, chuyển Hồ sơ Mod, sửa lỗi hoa-thường APFS, xem Console Log SMAPI trực tiếp và Chẩn đoán xung đột tự động.
-- **Điều khiển Mobile & Thiết bị ngoài:** 4 chế độ cảm ứng (*Vô hình*, *2 Nút*, *Chạm đi A\**, *Kết hợp Hybrid*), **Auto-Tool** thông minh cho cả chạm đi lẫn nút `USE`, kéo thả nội thất trực tiếp kèm lưới xanh/đỏ, ô báo vị trí đặt/trồng, thanh **Edit Layout** kéo di chuyển tự do, tối đa 16 phím PC tùy chỉnh, cùng hỗ trợ đầy đủ tay cầm MFi / Xbox / PS5 và bàn phím/chuột Bluetooth.
+- **Điều khiển Mobile & Thiết bị ngoài:** 4 chế độ cảm ứng (*Vô hình*, *2 Nút*, *Chạm đi A\**, *Kết hợp Hybrid*), nhắm chính xác từng ô chéo khi cuốc/trồng/tưới, tùy chọn **Auto-Tool** (mặc định tắt), kéo thả nội thất trực tiếp kèm lưới xanh/đỏ, ô báo vị trí đặt/trồng, thanh **Edit Layout** kéo di chuyển tự do, tối đa 16 phím PC tùy chỉnh, cùng hỗ trợ đầy đủ tay cầm MFi / Xbox / PS5 và bàn phím/chuột Bluetooth.
 - **Save đa nền tảng & Co-op LAN 2 chiều:** Nhập/xuất Save giữa PC, Android và iOS (tự xóa UTF-8 BOM & chuẩn hóa APFS), 20 ô QuickSave trong game, Radar tự quét phòng LAN (`UDP 24642`) 1 chạm vào ngay và mã đồng bộ `#COOP`.
 - **Khiên RAM & Hiệu năng:** HUD RAM/FPS thực tùy chọn (mặc định tắt), tiết kiệm pin 60/45/30 FPS, tự dọn bộ nhớ trước khi iOS tràn Jetsam và cập nhật Safe Area tức thì khi xoay máy.
 

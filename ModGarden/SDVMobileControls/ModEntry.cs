@@ -1141,6 +1141,7 @@ namespace SDVMobileControls
         private void OnUpdateTicking(object sender, UpdateTickingEventArgs e)
         {
             RestoreMineFloorRelocateIfNeeded();
+            try { Engine?.MaintainTargetedToolSwing(); } catch { }
             try
             {
                 if (!_gardenHooksInstalled)

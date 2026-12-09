@@ -80,7 +80,7 @@ namespace SDVMobileControls
     public sealed class MobileConfig
     {
         public MobileControlMode Mode { get; set; } = MobileControlMode.InvisibleJoystick2Btn;
-        public bool AutoTool { get; set; } = true;
+        public bool AutoTool { get; set; } = false; // Default OFF
         public bool AutoAttack { get; set; } = false; // Default OFF
         public bool PinchZoom { get; set; } = true;
         public bool ShowTouchHint { get; set; } = false; // Default OFF (no flashing on invisible buttons!)
@@ -97,7 +97,6 @@ namespace SDVMobileControls
 
         // v7.11 Mobile Pro toggles (all cleanly switchable in Mod Garden!)
         public bool ShowEmoteButton { get; set; } = true;         // Smiley-face pixel Emote button in top utility bar
-        public bool AutoRepeat { get; set; } = false;             // Default OFF: Mobile press-and-hold chops/mines cleanly without auto-loop
         public bool RestoreToolAfterAuto { get; set; } = false;   // Optional: restore previous slot after Auto-Tool finishes
         public bool ShowSpecButton { get; set; } = true;          // Context SPEC (Parry/Slam) button when holding MeleeWeapon
         public bool AutoCombatMode { get; set; } = false;         // Auto-switch to Joystick in Mines/Volcano + quick CTL toggle pill
@@ -486,7 +485,7 @@ namespace SDVMobileControls
                 string[] lines = File.ReadAllLines(_path);
                 CustomKeys.Clear();
                 bool sawTouchHint2 = false;
-                bool sawAutoRepeat2 = false;
+                bool sawAutoTool2 = false;
                 bool sawToolHitbox2 = false;
 
                 foreach (string raw in lines)
@@ -505,7 +504,11 @@ namespace SDVMobileControls
                             if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int m))
                                 Mode = (m >= 1 && m <= 4) ? (MobileControlMode)m : MobileControlMode.InvisibleJoystick2Btn;
                             break;
-                        case "autotool": AutoTool = ParseBool(v, true); break;
+                        case "autotool": break; // Legacy v2.0.6 key (was default ON) -> migrated to autotool2 (default OFF)
+                        case "autotool2":
+                            AutoTool = ParseBool(v, false);
+                            sawAutoTool2 = true;
+                            break;
                         case "autoattack": AutoAttack = ParseBool(v, false); break;
                         case "pinchzoom": PinchZoom = ParseBool(v, true); break;
                         case "touchhint2":
@@ -528,11 +531,9 @@ namespace SDVMobileControls
                             break;
                         case "buttonscale": ButtonScale = ParseFloat(v, 1.0f, 0.75f, 1.45f); break;
                         case "emotebtn": ShowEmoteButton = ParseBool(v, true); break;
-                        case "autorepeat": break; // Legacy v2.0.5 key (was default ON) -> migrated to autorepeat2 (default OFF)
+                        case "autorepeat":
                         case "autorepeat2":
-                            AutoRepeat = ParseBool(v, false);
-                            sawAutoRepeat2 = true;
-                            break;
+                            break; // Removed in v2.0.6.1 (replaced purely by Mobile press-and-hold)
                         case "restoretool": RestoreToolAfterAuto = ParseBool(v, false); break;
                         case "specbtn": ShowSpecButton = ParseBool(v, true); break;
                         case "autocombatmode": AutoCombatMode = ParseBool(v, false); break;
@@ -637,8 +638,8 @@ namespace SDVMobileControls
 
                 if (!sawTouchHint2)
                     ShowTouchHint = false;
-                if (!sawAutoRepeat2)
-                    AutoRepeat = false;
+                if (!sawAutoTool2)
+                    AutoTool = false;
                 if (!sawToolHitbox2)
                     ShowToolHitLocation = false;
                 Revision++;
@@ -680,7 +681,7 @@ namespace SDVMobileControls
                 string F(float x) => x.ToString("0.000", CultureInfo.InvariantCulture);
                 var sb = new StringBuilder(512);
                 sb.AppendLine($"mode={(int)Mode}");
-                sb.AppendLine($"autotool={(AutoTool ? 1 : 0)}");
+                sb.AppendLine($"autotool2={(AutoTool ? 1 : 0)}");
                 sb.AppendLine($"autoattack={(AutoAttack ? 1 : 0)}");
                 sb.AppendLine($"pinchzoom={(PinchZoom ? 1 : 0)}");
                 sb.AppendLine($"touchhint2={(ShowTouchHint ? 1 : 0)}");
@@ -694,7 +695,6 @@ namespace SDVMobileControls
                 sb.AppendLine($"uiscale={UiScaleOverride.ToString("0.00", CultureInfo.InvariantCulture)}");
                 sb.AppendLine($"buttonscale={ButtonScale.ToString("0.00", CultureInfo.InvariantCulture)}");
                 sb.AppendLine($"emotebtn={(ShowEmoteButton ? 1 : 0)}");
-                sb.AppendLine($"autorepeat2={(AutoRepeat ? 1 : 0)}");
                 sb.AppendLine($"restoretool={(RestoreToolAfterAuto ? 1 : 0)}");
                 sb.AppendLine($"specbtn={(ShowSpecButton ? 1 : 0)}");
                 sb.AppendLine($"autocombatmode={(AutoCombatMode ? 1 : 0)}");

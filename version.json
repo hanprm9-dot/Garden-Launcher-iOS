@@ -1,32 +1,32 @@
 {
-  "version": "2.0.6",
-  "build": 20600,
-  "min_ipa_build": 20600,
+  "version": "2.0.6.1",
+  "build": 20601,
+  "min_ipa_build": 20601,
   "date": "2026-12-09",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v2.0.6",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6/Garden-Launcher-2.0.6-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v2.0.6.1",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "Tap-to-Move & Auto-Tool: detects chairs, vanilla 1.6 & modded objects; disabled auto-chop/red hitbox/auto-hoe dirt; Auto-Tool now works on USE button in all modes.",
-    "Controls & Furniture: fixed Hybrid mode, no movement drop when switching items, Mobile green/red placement tiles, drag-and-drop furniture placement & pickup, hidden PC cursor, movable Edit Layout bar.",
-    "Mod Stability: fixed SpaceCore / Polyamory Sweet endless saving screen (Zero-Harmony serializer bridge) & smarter Mod Diagnostics for Android -nrt forks and GitHub source ZIPs."
+    "Tap-to-Move Hoe: holding a Hoe and tapping diggable dirt now hoes like Stardew Mobile (never auto-switches to Hoe).",
+    "Diagonal Planting & Watering: fixed wrong-tile watering/planting when tapping adjacent diagonal tiles while facing a nearby crop.",
+    "Controls & Menu Redesign: Auto-Tool defaults OFF, removed Auto-Repeat (use Mobile press-and-hold), and reorganized Settings menu with popular options first."
   ],
   "summary_en": [
-    "Tap-to-Move & Auto-Tool: detects chairs, vanilla 1.6 & modded objects; disabled auto-chop/red hitbox/auto-hoe dirt; Auto-Tool now works on USE button in all modes.",
-    "Controls & Furniture: fixed Hybrid mode, no movement drop when switching items, Mobile green/red placement tiles, drag-and-drop furniture placement & pickup, hidden PC cursor, movable Edit Layout bar.",
-    "Mod Stability: fixed SpaceCore / Polyamory Sweet endless saving screen (Zero-Harmony serializer bridge) & smarter Mod Diagnostics for Android -nrt forks and GitHub source ZIPs."
+    "Tap-to-Move Hoe: holding a Hoe and tapping diggable dirt now hoes like Stardew Mobile (never auto-switches to Hoe).",
+    "Diagonal Planting & Watering: fixed wrong-tile watering/planting when tapping adjacent diagonal tiles while facing a nearby crop.",
+    "Controls & Menu Redesign: Auto-Tool defaults OFF, removed Auto-Repeat (use Mobile press-and-hold), and reorganized Settings menu with popular options first."
   ],
   "summary_vi": [
-    "Chạm đi & Auto-Tool: nhận diện ghế, đồ vanilla 1.6 & Mod; tắt auto chặt cây, ô vuông đỏ, auto cuốc/lấp đất; Auto-Tool hoạt động cả khi bấm nút USE ở mọi chế độ.",
-    "Điều khiển & Nội thất: sửa chế độ Hybrid, không mất di chuyển khi đổi item, thêm ô báo đặt/trồng xanh-đỏ, kéo thả & nhặt nội thất, ẩn chuột PC, kéo được thanh Edit Layout.",
-    "Ổn định Mod: sửa treo màn hình Saving (SpaceCore / Polyamory Sweet) & nâng cấp chẩn đoán nhận diện mod Android -nrt / nhầm mã nguồn GitHub."
+    "Cuốc đất Chạm đi: cầm Cuốc chạm ô đất nay đi tới và cuốc đúng kiểu Mobile (không tự đổi sang Cuốc khi cầm đồ khác).",
+    "Trồng & Tưới chính xác: sửa lỗi đứng trước ô [1] bấm sang ô chéo [0]/[2] bị trồng hoặc tưới nhầm ô.",
+    "Bố cục Menu mới & Auto-Tool: Auto-Tool mặc định TẮT, xóa tùy chọn tự đào đá liên tục, sắp xếp lại menu ưu tiên mục hay dùng lên đầu."
   ]
 }

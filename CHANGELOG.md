@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.0.6.1] — 2026-12-09
+
+- **Tap-to-Move Hoe Fix**: Holding a **Hoe** and tapping diggable dirt now walks up and hoes just like Stardew Mobile (also allows explicit Watering Can on empty dry tilled dirt & explicit Pickaxe on empty tilled dirt, while never auto-switching to Hoe).
+- **Diagonal Planting & Watering Accuracy**: Fixed wrong-tile targeting when standing in front of one tile (`[1]`) and tapping an adjacent diagonal tile (`[0]` or `[2]`) — maintains targeted tool swing coordinates across frames and removes blind `ButtonA` fallbacks for seeds/fertilizers/placeables.
+- **Auto-Tool Default OFF & Auto-Repeat Removed**: Migrated `Auto-Tool` default to **OFF** and completely removed the legacy Auto-Repeat toggle & loop (Mobile press-and-hold stays native).
+- **Settings Menu Redesign**: Reorganized all 4 tabs (*Controls*, *Display & HUD*, *PC Keys*, *Engine*) with the most popular options at the top, removed the duplicate Telemetry HUD switch, and dynamically hid irrelevant conditional controls.
+- **Full Vietnamese Documentation**: Added complete Vietnamese mirrors for `INSTALL.vi.md` and all guides under `docs/vi/` with `English · Tiếng Việt` switchers.
+
+---
+
 ## [2.0.6] — 2026-12-09
 
 - **Tap-to-Move & Auto-Tool Upgrade**:

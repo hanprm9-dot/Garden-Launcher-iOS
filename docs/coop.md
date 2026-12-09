@@ -1,6 +1,6 @@
 # Multiplayer & Co-op Guide (2-Way PC ↔ iOS)
 
-[← Back to README](../README.md) · [Installation Hub](../INSTALL.md)
+**English** · [Tiếng Việt](vi/coop.md) · [← Back to README](../README.md) · [Installation Hub](../INSTALL.md)
 
 Garden Launcher ships a patched **Lidgren.Network** stack with native Apple `libcompression` LZ4 (`liblwjgl_lz4`) and an automatic **LAN UDP Radar (`24642`)** for seamless **2-way Co-op** between **iPhone/iPad and PC (Windows / macOS / Linux)**.
 

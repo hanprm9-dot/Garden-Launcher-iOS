@@ -2241,7 +2241,7 @@ static NSString *sdvProbeLocalNetwork(void) {
 
     UISegmentedControl *topSecSeg = [[UISegmentedControl alloc] initWithItems:@[
         SDVL(@"Controls", @"Điều khiển"),
-        SDVL(@"HUD & Menu", @"Giao diện"),
+        SDVL(@"Display & HUD", @"Giao diện"),
         SDVL(@"PC Keys", @"Phím PC"),
         SDVL(@"Engine", @"Hiệu năng")
     ]];
@@ -2250,30 +2250,17 @@ static NSString *sdvProbeLocalNetwork(void) {
     [_pane addArrangedSubview:topSecSeg];
 
     if (_ctrlSectionTab == 0) {
-        // ==================== SUBTAB 0: CONTROLS & COMBAT ====================
-        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Controller", @"Tay cầm ngoài"))];
-        {
-            UIStackView *gpCard = mkVStack(6);
-            UIView *gpSw = [self mkSettingsSwitchRow:SDVL(@"Pure Gamepad Mode", @"Chế độ Tay cầm thuần")
-                                                icon:@"gamecontroller.fill"
-                                               color:kTintPurple
-                                                  on:_mobileCfg.pureGamepadMode
-                                                 tag:54
-                                                info:SDVL(@"Completely disables virtual touch overlays at launch so your fingers never misfire while using a physical controller (Backbone, GameSir, Xbox, DualSense, Switch). Keeps CoreHaptics rumble, SnappyMenus, LB/RB tab & inventory switching, drag/swap/drop, and R-Stick cursor. Reopen the app after changing.",
-                                                          @"Ngắt hoàn toàn lớp cảm ứng ảo ngay từ lúc khởi động để không chạm nhầm khi dùng tay cầm (Backbone, GameSir, Xbox, DualSense, Switch). Giữ nguyên rung CoreHaptics, SnappyMenus, chuyển tab/khung rương bằng LB/RB và con trỏ R-Stick. Mở lại app sau khi đổi.")];
-            [gpCard addArrangedSubview:gpSw];
-            [_pane addArrangedSubview:mkGroupedCard(gpCard, UIEdgeInsetsMake(10, 14, 10, 14))];
-        }
-
-        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Touch Mode", @"Điều khiển cảm ứng"))];
+        // ==================== SUBTAB 0: CONTROLS & ASSIST (POPULAR FIRST) ====================
+        // 1. Touch Control Scheme + Edit Layout (Most frequently changed setting right at top!)
+        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Touch Control Scheme", @"Chế độ điều khiển"))];
         UIStackView *mcTop = mkVStack(8);
         UIStackView *mcHdr = mkHStack(8);
         [mcHdr addArrangedSubview:mkAnimatedIconBadge(@"hand.point.up.left.fill", kTintBlue, 28, SDVIconAnimWiggle)];
         [mcHdr addArrangedSubview:mkLabel(SDVL(@"Control Scheme", @"Kiểu điều khiển"), 14, UIFontWeightSemibold, kInkPrimary)];
         [mcHdr addArrangedSubview:mkFeatureInfoButton(
             SDVL(@"Touch Control Schemes", @"4 Chế độ cảm ứng"),
-            SDVL(@"• Invisible: Floating left joystick + invisible right USE/ACT bars.\n• 2-Button: Minimal visible pixel joystick + USE/ACT badges.\n• Tap-to-Move: A* pathfinding, hold on trees/rocks to chop/mine, long-press furniture to pick up.\n• Hybrid: Tap-to-Move combined with visible pixel joystick & 2 circular USE/ACT buttons.",
-                 @"• Vô hình: Joystick động bên trái + 2 thanh ẩn bên phải (USE / ACT).\n• 2 Nút: Hiện Joystick & 2 nút huy hiệu Pixel tối giản.\n• Chạm đi: Tìm đường A*, giữ tay lên cây/đá để chặt/đào như Mobile, giữ lâu nội thất để nhấc lên.\n• Kết hợp: Vừa Chạm đi A* vừa hiện đầy đủ Joystick & 2 nút tròn USE/ACT."),
+            SDVL(@"• Invisible: Floating left joystick + invisible right USE/ACT bars.\n• 2-Button: Minimal visible pixel joystick + USE/ACT badges.\n• Tap-to-Move: A* pathfinding, hold on trees/rocks/dirt to chop/mine/hoe like Mobile, long-press furniture to pick up.\n• Hybrid: Tap-to-Move combined with visible pixel joystick & 2 circular USE/ACT buttons.",
+                 @"• Vô hình: Joystick động bên trái + 2 thanh ẩn bên phải (USE / ACT).\n• 2 Nút: Hiện Joystick & 2 nút huy hiệu Pixel tối giản.\n• Chạm đi: Tìm đường A*, nhấn giữ tay lên cây/đá/đất để chặt/đào/cuốc như Mobile, giữ lâu nội thất để nhấc lên.\n• Kết hợp: Vừa Chạm đi A* vừa hiện đầy đủ Joystick & 2 nút tròn USE/ACT."),
             @"hand.point.up.left.fill", kTintBlue)];
         [mcHdr addArrangedSubview:[UIView new]];
         [mcHdr addArrangedSubview:mkBadgePill(SDVL(@"Live", @"Tức thì"), [kTintBlue colorWithAlphaComponent:0.14], kTintBlue, 11)];
@@ -2297,8 +2284,8 @@ static NSString *sdvProbeLocalNetwork(void) {
             [editRow addArrangedSubview:mkLabel(SDVL(@"Touch Layout Editor", @"Chỉnh bố cục trực tiếp"), 13.5, UIFontWeightMedium, kInkPrimary)];
             [editRow addArrangedSubview:mkFeatureInfoButton(
                 SDVL(@"Touch Layout Editor", @"Chỉnh bố cục trực tiếp"),
-                SDVL(@"Drag any touch zone or corner handle directly on top of the game screen to customize positions and sizes.",
-                     @"Kéo di chuyển và kéo góc (+) trực tiếp trên màn hình game để chỉnh vị trí & kích thước vùng chạm."),
+                SDVL(@"Drag any touch zone, top bar, or corner handle directly on top of the game screen to customize positions and sizes.",
+                     @"Kéo di chuyển vùng chạm, thanh menu trên và kéo góc (+) trực tiếp trên màn hình game để chỉnh vị trí & kích thước."),
                 @"slider.horizontal.below.rectangle", kTintBlue)];
             [editRow addArrangedSubview:[UIView new]];
             SDVAppleButton *editBtn = mkIOSButton(SDVL(@"Edit Layout", @"Edit Layout"), @"arrow.up.left.and.down.right.and.arrow.up.right.and.down.left", kTintBlue, UIColor.whiteColor, 12.5, UIEdgeInsetsMake(7, 11, 7, 11));
@@ -2309,37 +2296,60 @@ static NSString *sdvProbeLocalNetwork(void) {
         }
         [_pane addArrangedSubview:mkGroupedRows(modeRows, 48)];
 
-        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Feel & Layout", @"Bố cục & Cảm giác tay"))];
+        // 2. Smart Assist & Combat (Most popular gameplay helpers right below mode selector!)
+        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Smart Assist & Combat", @"Hỗ trợ & Chiến đấu"))];
+        NSMutableArray<UIView *> *assistRows = [NSMutableArray array];
+        [assistRows addObject:[self mkSettingsSwitchRow:SDVL(@"Auto-Tool", @"Tự chọn công cụ (Auto-Tool)") icon:@"hammer.fill" color:kTintOrange on:_mobileCfg.autoTool tag:30 info:SDVL(@"Off by default. When ON, automatically switches to Axe, Pickaxe, Scythe, Watering Can, Pan, or Weapon when tapping targets or pressing USE (never auto-switches to Hoe on empty dirt).", @"Mặc định Tắt. Khi bật, tự động đổi sang Rìu, Cuốc chim, Liềm, Bình tưới, Vũ khí, Đãi vàng… khi chạm mục tiêu hoặc bấm USE (không tự cuốc đất trống).")]];
+        if (_mobileCfg.autoTool) {
+            [assistRows addObject:[self mkSettingsSwitchRow:SDVL(@"Restore Previous Tool", @"Trả lại vật cầm ban đầu") icon:@"arrow.uturn.backward.circle.fill" color:kTintIndigo on:_mobileCfg.restoreToolAfterAuto tag:42 info:SDVL(@"Switches back to whatever item you held before Auto-Tool triggered.", @"Tự đổi trả lại vật phẩm/vũ khí bạn đang cầm trước khi Auto-Tool kích hoạt.")]];
+        }
+        [assistRows addObject:[self mkSettingsSwitchRow:SDVL(@"Auto-Attack", @"Tự động đánh quái") icon:@"bolt.shield.fill" color:kTintRed on:_mobileCfg.autoAttack tag:31 info:SDVL(@"Automatically swings your melee weapon when monsters step within range.", @"Tự động vung vũ khí đánh quái khi quái vật tiến vào tầm đánh trong Mỏ / Hang Sọ.")]];
+        [assistRows addObject:[self mkSettingsSwitchRow:SDVL(@"Auto Combat Mode", @"Tự sang Joystick trong Mỏ") icon:@"flame.fill" color:kTintRed on:_mobileCfg.autoCombatMode tag:44 info:SDVL(@"Switches Tap-to-Move into Joystick mode inside Mines, Skull Cavern, and Volcano with a quick CTL toggle.", @"Tự chuyển sang Joystick khi vào Hầm mỏ / Hang Sọ / Núi lửa kèm nút chuyển nhanh CTL.")]];
+        [assistRows addObject:[self mkSettingsSwitchRow:SDVL(@"Special Move Button (SPEC)", @"Nút chiêu đặc biệt (SPEC)") icon:@"shield.lefthalf.filled" color:kTintRed on:_mobileCfg.showSpecButton tag:43 info:SDVL(@"Shows a dedicated button for sword parry, club slam, and dagger flurry.", @"Hiện nút riêng kích hoạt chiêu đặc biệt: đỡ Kiếm, đập Búa hoặc đâm liên hoàn Dao găm.")]];
+        [_pane addArrangedSubview:mkGroupedRows(assistRows, 48)];
+
+        // 3. Touch Size & Feel (Only shows sliders/toggles relevant to the active control scheme!)
+        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Touch Size & Feel", @"Kích thước & Cảm giác chạm"))];
         NSMutableArray<UIView *> *feelRows = [NSMutableArray array];
-        [feelRows addObject:[self mkSliderRow:SDVL(@"Button Scale", @"Kích thước nút") min:0.75f max:1.45f val:_mobileCfg.buttonScale valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.buttonScale * 100)] tag:17 info:SDVL(@"Adjusts the size of touch buttons and joystick hit zones.", @"Điều chỉnh kích thước các nút và vùng chạm trên màn hình.") icon:@"arrow.up.left.and.arrow.down.right" color:kTintBlue]];
-        [feelRows addObject:[self mkSliderRow:SDVL(@"Button Opacity", @"Độ rõ nút Pixel") min:0.25f max:1.00f val:_mobileCfg.pixelOpacity valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.pixelOpacity * 100)] tag:20 info:SDVL(@"Controls transparency of visible pixel buttons.", @"Chỉnh độ trong suốt của bộ nút Pixel hiển thị.") icon:@"circle.lefthalf.filled" color:kTintIndigo]];
+        [feelRows addObject:[self mkSettingsSwitchRow:SDVL(@"Pinch-to-Zoom", @"Chụm 2 ngón phóng to/nhỏ") icon:@"arrow.up.left.and.arrow.down.right" color:kTintBlue on:_mobileCfg.pinchZoom tag:32 info:SDVL(@"Pinch with two fingers anywhere in-game to smoothly zoom the camera in or out.", @"Dùng 2 ngón chụm hoặc mở ngay trên màn hình game để phóng to/thu nhỏ camera.")]];
         if (effMode != 3) {
-            [feelRows addObject:[self mkSliderRow:SDVL(@"Joystick Deadzone", @"Vùng chết Joystick") min:0.05f max:0.25f val:_mobileCfg.joyDeadzone valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.joyDeadzone * 100)] tag:21 info:SDVL(@"Minimum thumb movement before walking starts. Higher values reduce accidental drift.", @"Khoảng dịch chuyển tối thiểu của ngón tay trước khi nhân vật đi, tránh rung nhẹ.") icon:@"scope" color:kTintPurple]];
+            [feelRows addObject:[self mkSliderRow:SDVL(@"Button Scale", @"Kích thước nút") min:0.75f max:1.45f val:_mobileCfg.buttonScale valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.buttonScale * 100)] tag:17 info:SDVL(@"Adjusts the size of touch buttons and joystick hit zones.", @"Điều chỉnh kích thước các nút và vùng chạm trên màn hình.") icon:@"arrow.up.left.and.arrow.down.right" color:kTintBlue]];
+            if (effMode == 2 || effMode == 4) {
+                [feelRows addObject:[self mkSliderRow:SDVL(@"Button Opacity", @"Độ rõ nút Pixel") min:0.25f max:1.00f val:_mobileCfg.pixelOpacity valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.pixelOpacity * 100)] tag:20 info:SDVL(@"Controls transparency of visible pixel buttons.", @"Chỉnh độ trong suốt của bộ nút Pixel hiển thị.") icon:@"circle.lefthalf.filled" color:kTintIndigo]];
+            }
             [feelRows addObject:[self mkSettingsSwitchRow:SDVL(@"Swap Action Buttons", @"Đổi vị trí nút USE / ACT") icon:@"arrow.left.arrow.right" color:kTintPurple on:_mobileCfg.swapRightButtons tag:35 info:SDVL(@"Swaps the USE (tool/attack) and ACT (interact) buttons on the right side.", @"Hoán đổi vị trí giữa nút Đánh/Dùng công cụ (USE) và nút Tương tác (ACT).")]];
             [feelRows addObject:[self mkSettingsSwitchRow:SDVL(@"Left-Handed Layout", @"Bố cục tay trái") icon:@"hand.raised.fingers.spread.fill" color:kTintPurple on:_mobileCfg.leftHandedMobile tag:51 info:SDVL(@"Mirrors touch controls: joystick on the right, action buttons on the left.", @"Đảo ngược 1 chạm: Joystick sang bên phải, nút hành động sang bên trái.")]];
+            [feelRows addObject:[self mkSliderRow:SDVL(@"Joystick Deadzone", @"Vùng chết Joystick") min:0.05f max:0.25f val:_mobileCfg.joyDeadzone valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.joyDeadzone * 100)] tag:21 info:SDVL(@"Minimum thumb movement before walking starts. Higher values reduce accidental drift.", @"Khoảng dịch chuyển tối thiểu của ngón tay trước khi nhân vật đi, tránh rung nhẹ.") icon:@"scope" color:kTintPurple]];
         }
         if (effMode == 1) {
             [feelRows addObject:[self mkSettingsSwitchRow:SDVL(@"Touch Feedback Flash", @"Chớp khung khi chạm") icon:@"circle.dashed" color:kTintIndigo on:_mobileCfg.showTouchHint tag:33 info:SDVL(@"Shows a subtle outline flash where you tap in Invisible mode.", @"Hiện khung mờ nháy nhẹ tại vị trí ngón tay khi chạm ở chế độ Vô hình.")]];
         }
-        [feelRows addObject:[self mkSettingsSwitchRow:SDVL(@"Pinch-to-Zoom", @"Chụm 2 ngón phóng to/nhỏ") icon:@"arrow.up.left.and.arrow.down.right" color:kTintBlue on:_mobileCfg.pinchZoom tag:32 info:SDVL(@"Pinch with two fingers anywhere in-game to smoothly zoom the camera in or out.", @"Dùng 2 ngón chụm hoặc mở ngay trên màn hình game để phóng to/thu nhỏ camera.")]];
-        [feelRows addObject:[self mkSettingsSwitchRow:SDVL(@"Auto-Hide on External Input", @"Tự ẩn nút khi dùng Tay cầm/Phím") icon:@"gamecontroller.fill" color:kTintPurple on:_mobileCfg.autoHideOnGamepad tag:50 info:SDVL(@"Automatically hides on-screen touch overlays whenever a controller, keyboard, or mouse is active.", @"Tự động ẩn bộ nút cảm ứng ảo ngay khi phát hiện tín hiệu từ tay cầm, bàn phím hoặc chuột ngoài.")]];
         [_pane addArrangedSubview:mkGroupedRows(feelRows, 48)];
 
-        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Auto-Assist & Combat", @"Tự động & Chiến đấu"))];
+        // 4. External Controller & Keyboard (Grouped neatly at bottom for hardware accessory users)
+        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"External Controller & Keyboard", @"Tay cầm & Bàn phím ngoài"))];
         [_pane addArrangedSubview:mkGroupedRows(@[
-            [self mkSettingsSwitchRow:SDVL(@"Auto-Tool", @"Tự chọn công cụ (Auto-Tool)") icon:@"hammer.fill" color:kTintOrange on:_mobileCfg.autoTool tag:30 info:SDVL(@"Automatically switches to the right tool (Axe, Pickaxe, Scythe, Watering Can, Pan, Weapon…) both when tapping targets and when pressing USE.", @"Tự động chọn đúng Rìu, Cuốc chim, Liềm, Bình tưới, Vũ khí, Đãi vàng… cả khi chạm mục tiêu lẫn khi bấm nút USE.")],
-            [self mkSettingsSwitchRow:SDVL(@"Auto-Repeat (Rocks/Ores)", @"Tự đào đá liên tục") icon:@"repeat.circle.fill" color:kTintOrange on:_mobileCfg.autoRepeat tag:41 info:SDVL(@"Off by default: hold your finger on trees or rocks to chop/mine like Stardew Mobile. Turn ON to auto-mine boulders with 1 tap.", @"Mặc định Tắt: nhấn giữ tay lên cây hoặc đá để chặt/đào như Mobile (thả tay là dừng). Bật nếu muốn chạm 1 lần tự đào đá liên tục.")],
-            [self mkSettingsSwitchRow:SDVL(@"Restore Previous Tool", @"Trả lại vật cầm ban đầu") icon:@"arrow.uturn.backward.circle.fill" color:kTintIndigo on:_mobileCfg.restoreToolAfterAuto tag:42 info:SDVL(@"Switches back to whatever item you held before Auto-Tool triggered.", @"Tự đổi trả lại vật phẩm/vũ khí bạn đang cầm trước khi Auto-Tool kích hoạt.")],
-            [self mkSettingsSwitchRow:SDVL(@"Auto-Attack", @"Tự động đánh quái") icon:@"bolt.shield.fill" color:kTintRed on:_mobileCfg.autoAttack tag:31 info:SDVL(@"Automatically swings your melee weapon when monsters step within range.", @"Tự động vung vũ khí đánh quái khi quái vật tiến vào tầm đánh trong Mỏ / Hang Sọ.")],
-            [self mkSettingsSwitchRow:SDVL(@"Special Move Button (SPEC)", @"Nút chiêu đặc biệt (SPEC)") icon:@"shield.lefthalf.filled" color:kTintRed on:_mobileCfg.showSpecButton tag:43 info:SDVL(@"Shows a dedicated button for sword parry, club slam, and dagger flurry.", @"Hiện nút riêng kích hoạt chiêu đặc biệt: đỡ Kiếm, đập Búa hoặc đâm liên hoàn Dao găm.")],
-            [self mkSettingsSwitchRow:SDVL(@"Auto Combat Mode", @"Tự sang Joystick trong Mỏ") icon:@"flame.fill" color:kTintRed on:_mobileCfg.autoCombatMode tag:44 info:SDVL(@"Switches Tap-to-Move into Joystick mode inside Mines, Skull Cavern, and Volcano with a quick CTL toggle.", @"Tự chuyển sang Joystick khi vào Hầm mỏ / Hang Sọ / Núi lửa kèm nút chuyển nhanh CTL.")]
+            [self mkSettingsSwitchRow:SDVL(@"Auto-Hide on External Input", @"Tự ẩn nút khi dùng Tay cầm/Phím") icon:@"gamecontroller.fill" color:kTintPurple on:_mobileCfg.autoHideOnGamepad tag:50 info:SDVL(@"Automatically hides on-screen touch overlays whenever a controller, keyboard, or mouse is active.", @"Tự động ẩn bộ nút cảm ứng ảo ngay khi phát hiện tín hiệu từ tay cầm, bàn phím hoặc chuột ngoài.")],
+            [self mkSettingsSwitchRow:SDVL(@"Pure Gamepad Mode", @"Chế độ Tay cầm thuần") icon:@"gamecontroller.fill" color:kTintIndigo on:_mobileCfg.pureGamepadMode tag:54 info:SDVL(@"Completely disables virtual touch overlays at launch so your fingers never misfire while using a physical controller (Backbone, GameSir, Xbox, DualSense, Switch). Keeps CoreHaptics rumble, SnappyMenus, LB/RB tab & inventory switching, and R-Stick cursor. Reopen the app after changing.", @"Ngắt hoàn toàn lớp cảm ứng ảo ngay từ lúc khởi động để không chạm nhầm khi dùng tay cầm (Backbone, GameSir, Xbox, DualSense, Switch). Giữ nguyên rung CoreHaptics, SnappyMenus, chuyển tab/khung rương bằng LB/RB và con trỏ R-Stick. Mở lại app sau khi đổi.")]
         ], 48)];
 
     } else if (_ctrlSectionTab == 1) {
-        // ==================== SUBTAB 1: HUD & MENU ====================
-        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Vertical Mobile Toolbar (Optional)", @"Thanh Item dọc Mobile (Tùy chọn)"))];
-        NSMutableArray<UIView *> *tbRows = [NSMutableArray array];
-        [tbRows addObject:[self mkSettingsSwitchRow:SDVL(@"Vertical 36-Slot Toolbar", @"Bật thanh Item dọc 36 ô") icon:@"sidebar.left" color:kTintBlue on:_mobileCfg.verticalToolbar tag:48 info:SDVL(@"Optional: replaces the horizontal PC hotbar with a scrollable vertical toolbar. Leave OFF to keep the vanilla PC hotbar and avoid layout conflicts with UI mods.", @"Tùy chọn: thay thanh ngang PC bằng thanh item dọc kiểu Mobile. Tắt để giữ thanh ngang PC gốc, tránh đè giao diện với các Mod UI khác.")]];
+        // ==================== SUBTAB 1: DISPLAY & HUD (POPULAR FIRST) ====================
+        // 1. Popular Display Scale, Safe Area & Vertical Mobile Toolbar right at top!
+        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Display & Toolbar", @"Màn hình & Thanh công cụ"))];
+        NSString *uiScTxt = (_mobileCfg.uiScaleOverride >= 0.73f)
+            ? [NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.uiScaleOverride * 100)]
+            : SDVL(@"Default", @"Mặc định");
+        float uiScVal = (_mobileCfg.uiScaleOverride >= 0.73f) ? _mobileCfg.uiScaleOverride : 0.70f;
+        NSString *safePadTxt = (_mobileCfg.safePaddingPx < 0)
+            ? SDVL(@"Auto", @"Tự động")
+            : [NSString stringWithFormat:@"%ld px", (long)_mobileCfg.safePaddingPx];
+        float safePadVal = (_mobileCfg.safePaddingPx < 0) ? -4.0f : (float)_mobileCfg.safePaddingPx;
+
+        NSMutableArray<UIView *> *dispRows = [NSMutableArray array];
+        [dispRows addObject:[self mkSliderRow:SDVL(@"Game & Mod UI Scale", @"Tỉ lệ giao diện Game & Mod") min:0.70f max:2.00f val:uiScVal valText:uiScTxt tag:18 info:SDVL(@"Enlarges Stardew Valley's HUD, clock, toolbar, and dialogue boxes up to 200%. Tall PC and Mod menus (Inventory, Shop, CJB, GMCM) automatically auto-fit to your screen height so close (X) buttons never clip off-screen.", @"Phóng to HUD, đồng hồ, thanh công cụ và hộp thoại Stardew Valley lên tới 200%. Các cửa sổ Menu PC & Mod cao (Túi đồ, Shop, CJB, GMCM) tự co vừa chiều cao màn hình để không bị cắt mất nút đóng (X).") icon:@"textformat.size" color:kTintBlue]];
+        [dispRows addObject:[self mkSliderRow:SDVL(@"Dynamic Island / Notch Padding", @"Đệm lề Tai thỏ / Dynamic Island") min:-4.0f max:80.0f val:safePadVal valText:safePadTxt tag:19 info:SDVL(@"Extra horizontal inset so HUD elements stay clear of the Dynamic Island or notch.", @"Khoảng đệm ngang đẩy giao diện tránh khu vực Tai thỏ / Dynamic Island.") icon:@"iphone.gen3" color:kTintIndigo]];
+        [dispRows addObject:[self mkSettingsSwitchRow:SDVL(@"Vertical 36-Slot Toolbar", @"Thanh Item dọc Mobile (36 ô)") icon:@"sidebar.left" color:kTintBlue on:_mobileCfg.verticalToolbar tag:48 info:SDVL(@"Optional: replaces the horizontal PC hotbar with a scrollable vertical toolbar. Leave OFF to keep the vanilla PC hotbar and avoid layout conflicts with UI mods.", @"Tùy chọn: thay thanh ngang PC bằng thanh item dọc kiểu Mobile. Tắt để giữ thanh ngang PC gốc, tránh đè giao diện với các Mod UI khác.")]];
 
         if (_mobileCfg.verticalToolbar) {
             {
@@ -2352,7 +2362,7 @@ static NSString *sdvProbeLocalNetwork(void) {
                 [sideSeg setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
                 [sideSeg addTarget:self action:@selector(toolbarSideChanged:) forControlEvents:UIControlEventValueChanged];
                 [sideRow addArrangedSubview:sideSeg];
-                [tbRows addObject:sideRow];
+                [dispRows addObject:sideRow];
             }
 
             {
@@ -2365,16 +2375,16 @@ static NSString *sdvProbeLocalNetwork(void) {
                 [colSeg setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
                 [colSeg addTarget:self action:@selector(toolbarColumnsChanged:) forControlEvents:UIControlEventValueChanged];
                 [colRow addArrangedSubview:colSeg];
-                [tbRows addObject:colRow];
+                [dispRows addObject:colRow];
             }
 
             NSString *tbRowsTxt = (_mobileCfg.toolbarVisibleRows <= 0)
                 ? SDVL(@"Auto", @"Tự động")
                 : [NSString stringWithFormat:@"%ld", (long)_mobileCfg.toolbarVisibleRows];
             float tbRowsVal = (_mobileCfg.toolbarVisibleRows <= 0) ? 3.0f : (float)_mobileCfg.toolbarVisibleRows;
-            [tbRows addObject:[self mkSliderRow:SDVL(@"Visible Slots / Column", @"Số ô hiển thị / cột") min:3.0f max:12.0f val:tbRowsVal valText:tbRowsTxt tag:24 info:SDVL(@"Set how many inventory slots appear per column, or leave at Auto to fill screen height.", @"Chọn số ô hiển thị trên mỗi cột hoặc để Tự động tràn theo chiều cao màn hình.") icon:@"list.number" color:kTintBlue]];
-            [tbRows addObject:[self mkSliderRow:SDVL(@"Slot Size", @"Kích thước ô item") min:0.55f max:1.50f val:_mobileCfg.toolbarSize valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.toolbarSize * 100)] tag:22 info:nil icon:@"rectangle.resize" color:kTintIndigo]];
-            [tbRows addObject:[self mkSliderRow:SDVL(@"Toolbar Opacity", @"Độ mờ thanh item") min:0.20f max:1.00f val:_mobileCfg.toolbarOpacity valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.toolbarOpacity * 100)] tag:23 info:nil icon:@"circle.lefthalf.filled" color:kTintPurple]];
+            [dispRows addObject:[self mkSliderRow:SDVL(@"Visible Slots / Column", @"Số ô hiển thị / cột") min:3.0f max:12.0f val:tbRowsVal valText:tbRowsTxt tag:24 info:SDVL(@"Set how many inventory slots appear per column, or leave at Auto to fill screen height.", @"Chọn số ô hiển thị trên mỗi cột hoặc để Tự động tràn theo chiều cao màn hình.") icon:@"list.number" color:kTintBlue]];
+            [dispRows addObject:[self mkSliderRow:SDVL(@"Slot Size", @"Kích thước ô item") min:0.55f max:1.50f val:_mobileCfg.toolbarSize valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.toolbarSize * 100)] tag:22 info:nil icon:@"rectangle.resize" color:kTintIndigo]];
+            [dispRows addObject:[self mkSliderRow:SDVL(@"Toolbar Opacity", @"Độ mờ thanh item") min:0.20f max:1.00f val:_mobileCfg.toolbarOpacity valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.toolbarOpacity * 100)] tag:23 info:nil icon:@"circle.lefthalf.filled" color:kTintPurple]];
 
             {
                 UIStackView *edRow = mkHStack(8);
@@ -2385,19 +2395,18 @@ static NSString *sdvProbeLocalNetwork(void) {
                 [edBtn setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
                 [edBtn addTarget:self action:@selector(editToolbarLayoutTapped) forControlEvents:UIControlEventTouchUpInside];
                 [edRow addArrangedSubview:edBtn];
-                [tbRows addObject:edRow];
+                [dispRows addObject:edRow];
             }
         }
-        [_pane addArrangedSubview:mkGroupedRows(tbRows, 48)];
+        [_pane addArrangedSubview:mkGroupedRows(dispRows, 14)];
 
-        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Custom Top Utility Bar (Optional)", @"Thanh tiện ích trên cùng (Tùy chọn)"))];
+        // 2. Top Utility Bar & Visual Helpers
+        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Top Utility Bar & HUD", @"Thanh tiện ích & Hiển thị"))];
         {
             NSMutableArray<UIView *> *hudRows = [NSMutableArray array];
-
             [hudRows addObject:[self mkSettingsSwitchRow:SDVL(@"Top Utility Bar", @"Thanh tiện ích trên cùng") icon:@"rectangle.topthird.inset.filled" color:kTintGreen on:_mobileCfg.showTopUtility tag:34 info:SDVL(@"Optional floating bar for BAG, MAP, QST, SAVE, KEY, EDIT, and HIDE. Turn OFF for a clean vanilla HUD without custom toolbar overlap.", @"Thanh nút nổi tùy chọn cho BAG · MAP · QST · SAVE · KEY · EDIT · HIDE. Tắt để giữ giao diện game gốc sạch sẽ, không đè lên Mod UI.")]];
 
             if (_mobileCfg.showTopUtility) {
-                // Live Custom HUD Preview Card
                 UIStackView *pvBox = mkVStack(6);
                 UIStackView *pvHdr = mkHStack(6);
                 [pvHdr addArrangedSubview:mkAnimatedIconBadge(@"paintpalette.fill", kTintOrange, 26, SDVIconAnimNone)];
@@ -2416,7 +2425,6 @@ static NSString *sdvProbeLocalNetwork(void) {
                 [pvBox addArrangedSubview:_hudPreview];
                 [hudRows addObject:pvBox];
 
-                // Pixel vs Smooth Style Switcher
                 UIStackView *stRow = mkHStack(8);
                 [stRow addArrangedSubview:mkAnimatedIconBadge(@"checkerboard.rectangle", kTintIndigo, 28, SDVIconAnimNone)];
                 [stRow addArrangedSubview:mkLabel(SDVL(@"UI Style Mode", @"Chế độ giao diện"), 13.5, UIFontWeightMedium, kInkPrimary)];
@@ -2431,16 +2439,13 @@ static NSString *sdvProbeLocalNetwork(void) {
                 [stRow addArrangedSubview:stSeg];
                 [hudRows addObject:stRow];
 
-                // 8 Curated Color Swatches + Custom #HEX Button
                 [hudRows addObject:[self buildColorSwatchesRowForTarget:0 currentHex:_mobileCfg.hudColorHex]];
 
-                // Opacity, Scale, X, Y Sliders (tags 25..28)
                 [hudRows addObject:[self mkSliderRow:SDVL(@"HUD Opacity", @"Độ trong suốt HUD") min:0.15f max:1.00f val:_mobileCfg.hudOpacity valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.hudOpacity * 100)] tag:25 info:nil icon:@"circle.lefthalf.filled" color:kTintPurple]];
                 [hudRows addObject:[self mkSliderRow:SDVL(@"HUD Size", @"Kích cỡ thanh HUD") min:0.65f max:1.50f val:_mobileCfg.hudScale valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.hudScale * 100)] tag:26 info:SDVL(@"Scales the Top Utility Bar from 65% to 150% while automatically avoiding the Clock.", @"Phóng to/thu nhỏ thanh tiện ích từ 65% đến 150% và tự căn gọn không đè lên đồng hồ.") icon:@"rectangle.resize" color:kTintBlue]];
                 [hudRows addObject:[self mkSliderRow:SDVL(@"Position X", @"Vị trí ngang (X)") min:0.01f max:0.85f val:_mobileCfg.topBarX valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.topBarX * 100)] tag:27 info:nil icon:@"arrow.left.and.right" color:kTintTeal]];
                 [hudRows addObject:[self mkSliderRow:SDVL(@"Position Y", @"Vị trí dọc (Y)") min:0.005f max:0.90f val:_mobileCfg.topBarY valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.topBarY * 100)] tag:28 info:nil icon:@"arrow.up.and.down" color:kTintTeal]];
 
-                // Quick Position Presets + Edit Layout + Reset
                 UIStackView *posBtns = mkHStack(6);
                 SDVAppleButton *pTL = mkIOSButton(SDVL(@"Top-Left", @"Trái trên"), nil, kBgCardSubtle, kInkPrimary, 11.5, UIEdgeInsetsMake(7, 8, 7, 8));
                 pTL.tag = 0; [pTL addTarget:self action:@selector(hudPosPresetTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -2461,7 +2466,6 @@ static NSString *sdvProbeLocalNetwork(void) {
                 [posBtns addArrangedSubview:pRst];
                 [hudRows addObject:posBtns];
 
-                // Per-Button Visibility Chips (BAG, MAP, QST, SAVE, KEY, HIDE, EDIT)
                 UIStackView *visBox = mkVStack(6);
                 [visBox addArrangedSubview:mkLabel(SDVL(@"Visible Top Bar Buttons (tap to toggle)", @"Chọn nút hiện trên thanh trên (chạm để bật/tắt)"), 12, UIFontWeightMedium, kInkSecondary)];
                 UIStackView *chipRow = mkHStack(5);
@@ -2484,12 +2488,13 @@ static NSString *sdvProbeLocalNetwork(void) {
             }
 
             [hudRows addObject:[self mkSettingsSwitchRow:SDVL(@"Emote Button", @"Nút biểu cảm (Emote)") icon:@"face.smiling.fill" color:kTintOrange on:_mobileCfg.showEmoteButton tag:40 info:SDVL(@"Shows a quick button to open the character emote wheel.", @"Hiện nút nhỏ mở nhanh bảng biểu cảm nhân vật.")]];
-            [hudRows addObject:[self mkSettingsSwitchRow:SDVL(@"Tool Hit Location Box", @"Ô đỏ chỉ mục tiêu công cụ") icon:@"viewfinder" color:kTintRed on:_mobileCfg.showToolHitLocation tag:53 info:SDVL(@"Highlights the exact ground tile your active tool will hit.", @"Hiển thị ô vuông đỏ đánh dấu chính xác ô đất công cụ sẽ tác động.")]];
+            [hudRows addObject:[self mkSettingsSwitchRow:SDVL(@"Tool Hit Location Box", @"Ô đỏ chỉ mục tiêu công cụ") icon:@"viewfinder" color:kTintRed on:_mobileCfg.showToolHitLocation tag:53 info:SDVL(@"Off by default. Highlights the ground tile your active tool will hit.", @"Mặc định Tắt. Bật nếu muốn hiện ô vuông đỏ đánh dấu ô đất công cụ sẽ tác động.")]];
 
             [_pane addArrangedSubview:mkGroupedRows(hudRows, 14)];
             if (_hudPreview) [self updateCustomHudPreviewMeta];
         }
 
+        // 3. Menus & Input
         [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Menus & Input", @"Thao tác Menu & Nhập liệu"))];
         [_pane addArrangedSubview:mkGroupedRows(@[
             [self mkSettingsSwitchRow:SDVL(@"Mobile Shop & Drag-Drop", @"Shop & Kéo-Thả kiểu Mobile") icon:@"cart.fill" color:kTintGreen on:_mobileCfg.mobileShopAndDrag tag:36 info:SDVL(@"Enables 1:1 shop scrolling, 1..999 quantity slider, smooth drag-and-drop in inventory/chests, and easy bait/tackle attachment.", @"Bật cuộn Shop 1:1, thanh số lượng 1..999, kéo thả mượt giữa Balô/Rương và gắn mồi/phao nhanh.")],
@@ -2498,23 +2503,9 @@ static NSString *sdvProbeLocalNetwork(void) {
             [self mkSettingsSwitchRow:SDVL(@"Auto iOS Keyboard", @"Tự bật bàn phím iOS") icon:@"keyboard.chevron.compact.down" color:kTintTeal on:_mobileCfg.autoKeyboard tag:37 info:SDVL(@"Automatically pops up the native iOS keyboard whenever a text input box is tapped.", @"Tự động bật bàn phím iOS gốc mỗi khi chạm vào ô đặt tên hoặc tìm kiếm.")]
         ], 48)];
 
-        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Display & Safe Area", @"Hiển thị & Vùng an toàn"))];
-        NSString *uiScTxt = (_mobileCfg.uiScaleOverride >= 0.73f)
-            ? [NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.uiScaleOverride * 100)]
-            : SDVL(@"Default", @"Mặc định");
-        float uiScVal = (_mobileCfg.uiScaleOverride >= 0.73f) ? _mobileCfg.uiScaleOverride : 0.70f;
-        NSString *safePadTxt = (_mobileCfg.safePaddingPx < 0)
-            ? SDVL(@"Auto", @"Tự động")
-            : [NSString stringWithFormat:@"%ld px", (long)_mobileCfg.safePaddingPx];
-        float safePadVal = (_mobileCfg.safePaddingPx < 0) ? -4.0f : (float)_mobileCfg.safePaddingPx;
-        [_pane addArrangedSubview:mkGroupedRows(@[
-            [self mkSettingsSwitchRow:SDVL(@"Telemetry HUD (RAM & FPS)", @"Thanh thông số RAM & FPS") icon:@"gauge.medium" color:kTintGreen on:SDVRamMonitor.shared.hudEnabled tag:20 info:SDVL(@"Optional compact live RAM & real game FPS overlay (draggable). Disabled by default for a clean vanilla screen.", @"Thanh nổi tùy chọn đo RAM & FPS thực của game (có thể kéo di chuyển). Mặc định tắt để giữ màn hình game sạch sẽ.")],
-            [self mkSliderRow:SDVL(@"Dynamic Island / Notch Padding", @"Đệm lề Tai thỏ / Dynamic Island") min:-4.0f max:80.0f val:safePadVal valText:safePadTxt tag:19 info:SDVL(@"Extra horizontal inset so HUD elements stay clear of the Dynamic Island or notch.", @"Khoảng đệm ngang đẩy giao diện tránh khu vực Tai thỏ / Dynamic Island.") icon:@"iphone.gen3" color:kTintIndigo],
-            [self mkSliderRow:SDVL(@"Game & Mod UI Scale", @"Tỉ lệ giao diện Game & Mod") min:0.70f max:2.00f val:uiScVal valText:uiScTxt tag:18 info:SDVL(@"Enlarges Stardew Valley's HUD, clock, toolbar, and dialogue boxes up to 200%. Tall PC and Mod menus (Inventory, Shop, CJB, GMCM) automatically auto-fit to your screen height so close (X) buttons and bottom rows never clip off-screen.", @"Phóng to HUD, đồng hồ, thanh công cụ và hộp thoại Stardew Valley lên tới 200%. Các cửa sổ Menu PC & Mod cao (Túi đồ, Shop, CJB, GMCM) sẽ tự động co vừa chiều cao màn hình để không bao giờ bị cắt mất nút đóng (X) hay hàng dưới cùng.") icon:@"textformat.size" color:kTintBlue]
-        ], 14)];
-
     } else if (_ctrlSectionTab == 2) {
-        // ==================== SUBTAB 2: PC HOTKEYS ====================
+        // ==================== SUBTAB 2: PC HOTKEYS (ADD KEYS FIRST, STYLE BELOW) ====================
+        // 1. Detected Mod Hotkeys (1-tap Auto-Bind right at top when mods are installed!)
         NSArray<NSDictionary *> *detectedModKeys = [self detectInstalledModHotkeys];
         if (detectedModKeys.count > 0) {
             [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Detected Mod Hotkeys", @"Phím tắt Mod tự nhận diện"))];
@@ -2544,55 +2535,8 @@ static NSString *sdvProbeLocalNetwork(void) {
             [_pane addArrangedSubview:mkGroupedCard(smBox, UIEdgeInsetsMake(11, 14, 11, 14))];
         }
 
-        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"PC Keys Appearance (Self-Made UI)", @"Giao diện Phím PC (UI Tự Làm)"))];
-        {
-            NSMutableArray<UIView *> *pcStyleRows = [NSMutableArray array];
-
-            UIStackView *pvBox = mkVStack(6);
-            UIStackView *pvHdr = mkHStack(6);
-            [pvHdr addArrangedSubview:mkAnimatedIconBadge(@"paintpalette.fill", kTintPurple, 26, SDVIconAnimWiggle)];
-            [pvHdr addArrangedSubview:mkLabel(SDVL(@"Live PC Key Preview", @"Xem trước phím PC"), 13.5, UIFontWeightSemibold, kInkPrimary)];
-            [pvHdr addArrangedSubview:[UIView new]];
-            _hudPreviewMetaLbl = mkLabel(@"", 11.5, UIFontWeightSemibold, kTintPurple);
-            _hudPreviewMetaLbl.font = iosMonoDigits(11.5, UIFontWeightSemibold);
-            [pvHdr addArrangedSubview:_hudPreviewMetaLbl];
-            [pvBox addArrangedSubview:pvHdr];
-
-            _hudPreview = [SDVCustomHudPreviewView new];
-            _hudPreview.pcKeysFocusMode = YES;
-            _hudPreview.translatesAutoresizingMaskIntoConstraints = NO;
-            [_hudPreview.heightAnchor constraintEqualToConstant:72.0].active = YES;
-            [_hudPreview updateWithMobileConfig:_mobileCfg];
-            [pvBox addArrangedSubview:_hudPreview];
-            [pcStyleRows addObject:pvBox];
-
-            [pcStyleRows addObject:[self mkSettingsSwitchRow:SDVL(@"Sync Style & Color with Top HUD", @"Đồng bộ kiểu & màu với Thanh trên") icon:@"link" color:kTintBlue on:_mobileCfg.pcKeySyncHud tag:56 info:SDVL(@"When enabled, PC keys automatically match your Top Utility Bar's style, color, and opacity. Turn off to customize PC keys independently.", @"Khi bật, các nút phím PC tự đồng bộ kiểu Pixel/Thường, màu sắc và độ mờ với Thanh tiện ích trên. Tắt để tùy chỉnh riêng cho phím PC.")]];
-
-            if (!_mobileCfg.pcKeySyncHud) {
-                UIStackView *psRow = mkHStack(8);
-                [psRow addArrangedSubview:mkAnimatedIconBadge(@"checkerboard.rectangle", kTintPurple, 28, SDVIconAnimBreathe)];
-                [psRow addArrangedSubview:mkLabel(SDVL(@"PC Key Style", @"Chế độ phím PC"), 13.5, UIFontWeightMedium, kInkPrimary)];
-                [psRow addArrangedSubview:[UIView new]];
-                UISegmentedControl *psSeg = [[UISegmentedControl alloc] initWithItems:@[
-                    SDVL(@"Pixel 16-bit", @"Pixel 16-bit"),
-                    SDVL(@"Smooth Modern", @"Thường (Mượt)")
-                ]];
-                psSeg.selectedSegmentIndex = (_mobileCfg.pcKeyStyle == 1) ? 1 : 0;
-                [psSeg setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-                [psSeg addTarget:self action:@selector(pcKeyStyleChanged:) forControlEvents:UIControlEventValueChanged];
-                [psRow addArrangedSubview:psSeg];
-                [pcStyleRows addObject:psRow];
-
-                [pcStyleRows addObject:[self buildColorSwatchesRowForTarget:1 currentHex:_mobileCfg.pcKeyColorHex]];
-                [pcStyleRows addObject:[self mkSliderRow:SDVL(@"PC Key Opacity", @"Độ trong suốt phím PC") min:0.15f max:1.00f val:_mobileCfg.pcKeyOpacity valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.pcKeyOpacity * 100)] tag:29 info:nil icon:@"circle.lefthalf.filled" color:kTintPurple]];
-            }
-
-            [pcStyleRows addObject:[self mkSliderRow:SDVL(@"PC Key Size Scale", @"Kích cỡ phím PC") min:0.65f max:1.50f val:_mobileCfg.pcKeyScale valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.pcKeyScale * 100)] tag:30 info:SDVL(@"Uniformly scales all on-screen PC keys (you can still resize individual keys in Edit Layout).", @"Phóng to/thu nhỏ đồng loạt toàn bộ nút PC (vẫn có thể kéo góc + chỉnh riêng từng nút trong Edit Layout).") icon:@"rectangle.resize" color:kTintIndigo]];
-            [_pane addArrangedSubview:mkGroupedRows(pcStyleRows, 14)];
-            [self updateCustomHudPreviewMeta];
-        }
-
-        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Custom On-Screen PC Keys", @"Nút phím máy tính tùy chọn"))];
+        // 2. Custom On-Screen PC Keys Picker & Active Keys right up front!
+        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Custom On-Screen PC Keys", @"Thêm phím PC lên màn hình"))];
         {
             NSMutableArray<UIView *> *ckRows = [NSMutableArray array];
             UIStackView *addRow = mkHStack(8);
@@ -2681,116 +2625,59 @@ static NSString *sdvProbeLocalNetwork(void) {
                 [_pane addArrangedSubview:mkGroupedRows(activeKeys, 46)];
             }
         }
+
+        // 3. PC Keys Appearance (Below key picker)
+        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"PC Keys Appearance", @"Giao diện Phím PC"))];
+        {
+            NSMutableArray<UIView *> *pcStyleRows = [NSMutableArray array];
+
+            UIStackView *pvBox = mkVStack(6);
+            UIStackView *pvHdr = mkHStack(6);
+            [pvHdr addArrangedSubview:mkAnimatedIconBadge(@"paintpalette.fill", kTintPurple, 26, SDVIconAnimWiggle)];
+            [pvHdr addArrangedSubview:mkLabel(SDVL(@"Live PC Key Preview", @"Xem trước phím PC"), 13.5, UIFontWeightSemibold, kInkPrimary)];
+            [pvHdr addArrangedSubview:[UIView new]];
+            _hudPreviewMetaLbl = mkLabel(@"", 11.5, UIFontWeightSemibold, kTintPurple);
+            _hudPreviewMetaLbl.font = iosMonoDigits(11.5, UIFontWeightSemibold);
+            [pvHdr addArrangedSubview:_hudPreviewMetaLbl];
+            [pvBox addArrangedSubview:pvHdr];
+
+            _hudPreview = [SDVCustomHudPreviewView new];
+            _hudPreview.pcKeysFocusMode = YES;
+            _hudPreview.translatesAutoresizingMaskIntoConstraints = NO;
+            [_hudPreview.heightAnchor constraintEqualToConstant:72.0].active = YES;
+            [_hudPreview updateWithMobileConfig:_mobileCfg];
+            [pvBox addArrangedSubview:_hudPreview];
+            [pcStyleRows addObject:pvBox];
+
+            [pcStyleRows addObject:[self mkSettingsSwitchRow:SDVL(@"Sync Style & Color with Top HUD", @"Đồng bộ kiểu & màu với Thanh trên") icon:@"link" color:kTintBlue on:_mobileCfg.pcKeySyncHud tag:56 info:SDVL(@"When enabled, PC keys automatically match your Top Utility Bar's style, color, and opacity. Turn off to customize PC keys independently.", @"Khi bật, các nút phím PC tự đồng bộ kiểu Pixel/Thường, màu sắc và độ mờ với Thanh tiện ích trên. Tắt để tùy chỉnh riêng cho phím PC.")]];
+
+            if (!_mobileCfg.pcKeySyncHud) {
+                UIStackView *psRow = mkHStack(8);
+                [psRow addArrangedSubview:mkAnimatedIconBadge(@"checkerboard.rectangle", kTintPurple, 28, SDVIconAnimBreathe)];
+                [psRow addArrangedSubview:mkLabel(SDVL(@"PC Key Style", @"Chế độ phím PC"), 13.5, UIFontWeightMedium, kInkPrimary)];
+                [psRow addArrangedSubview:[UIView new]];
+                UISegmentedControl *psSeg = [[UISegmentedControl alloc] initWithItems:@[
+                    SDVL(@"Pixel 16-bit", @"Pixel 16-bit"),
+                    SDVL(@"Smooth Modern", @"Thường (Mượt)")
+                ]];
+                psSeg.selectedSegmentIndex = (_mobileCfg.pcKeyStyle == 1) ? 1 : 0;
+                [psSeg setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+                [psSeg addTarget:self action:@selector(pcKeyStyleChanged:) forControlEvents:UIControlEventValueChanged];
+                [psRow addArrangedSubview:psSeg];
+                [pcStyleRows addObject:psRow];
+
+                [pcStyleRows addObject:[self buildColorSwatchesRowForTarget:1 currentHex:_mobileCfg.pcKeyColorHex]];
+                [pcStyleRows addObject:[self mkSliderRow:SDVL(@"PC Key Opacity", @"Độ trong suốt phím PC") min:0.15f max:1.00f val:_mobileCfg.pcKeyOpacity valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.pcKeyOpacity * 100)] tag:29 info:nil icon:@"circle.lefthalf.filled" color:kTintPurple]];
+            }
+
+            [pcStyleRows addObject:[self mkSliderRow:SDVL(@"PC Key Size Scale", @"Kích cỡ phím PC") min:0.65f max:1.50f val:_mobileCfg.pcKeyScale valText:[NSString stringWithFormat:@"%d%%", (int)roundf(_mobileCfg.pcKeyScale * 100)] tag:30 info:SDVL(@"Uniformly scales all on-screen PC keys (you can still resize individual keys in Edit Layout).", @"Phóng to/thu nhỏ đồng loạt toàn bộ nút PC (vẫn có thể kéo góc + chỉnh riêng từng nút trong Edit Layout).") icon:@"rectangle.resize" color:kTintIndigo]];
+            [_pane addArrangedSubview:mkGroupedRows(pcStyleRows, 14)];
+            [self updateCustomHudPreviewMeta];
+        }
     } else {
-        // ==================== SUBTAB 3: ENGINE, RAM, FPS, AUDIO & LANGUAGE ====================
-        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Memory & 4-Layer RAM Shield", @"Bộ nhớ RAM & Tối ưu 4 lớp"))];
-
-        UIStackView *ramRow = mkVStack(7);
-        UIStackView *ramHdr = mkHStack(6);
-        [ramHdr addArrangedSubview:mkAnimatedIconBadge(@"memorychip.fill", kTintPurple, 28, SDVIconAnimPulse)];
-        [ramHdr addArrangedSubview:mkLabel(SDVL(@"RAM Usage", @"Bộ nhớ RAM"), 14, UIFontWeightSemibold, kInkPrimary)];
-        [ramHdr addArrangedSubview:mkFeatureInfoButton(
-            SDVL(@"4-Layer RAM Optimizer", @"Tối ưu RAM 4 lớp"),
-            SDVL(@"Monitors live iOS Jetsam headroom, evicts unused map tilesheets & VRAM between warps, and triggers compacting GC before memory spikes.",
-                 @"Theo dõi trực tiếp giới hạn Jetsam iOS, tự giải phóng VRAM/tilesheet map cũ khi chuyển khu vực và dọn nén bộ nhớ trước khi tràn RAM."),
-            @"memorychip.fill", kTintPurple)];
-        [ramHdr addArrangedSubview:[UIView new]];
-        _ramHeadlineLbl = mkLabel(@"-- MB", 13.5, UIFontWeightSemibold, kTintGreen);
-        _ramHeadlineLbl.font = iosMonoDigits(13.5, UIFontWeightSemibold);
-        [ramHdr addArrangedSubview:_ramHeadlineLbl];
-        [ramRow addArrangedSubview:ramHdr];
-
-        _ramBarTrack = [UIView new];
-        _ramBarTrack.backgroundColor = kBgCardSubtle;
-        _ramBarTrack.layer.cornerRadius = 4.0;
-        _ramBarTrack.clipsToBounds = YES;
-        [_ramBarTrack.heightAnchor constraintEqualToConstant:8].active = YES;
-
-        _ramBarFill = [UIView new];
-        _ramBarFill.backgroundColor = kTintGreen;
-        _ramBarFill.layer.cornerRadius = 4.0;
-        _ramBarFill.translatesAutoresizingMaskIntoConstraints = NO;
-        [_ramBarTrack addSubview:_ramBarFill];
-        _ramBarFillW = [_ramBarFill.widthAnchor constraintEqualToConstant:40];
-        [NSLayoutConstraint activateConstraints:@[
-            [_ramBarFill.leadingAnchor constraintEqualToAnchor:_ramBarTrack.leadingAnchor],
-            [_ramBarFill.topAnchor constraintEqualToAnchor:_ramBarTrack.topAnchor],
-            [_ramBarFill.bottomAnchor constraintEqualToAnchor:_ramBarTrack.bottomAnchor],
-            _ramBarFillW
-        ]];
-        [ramRow addArrangedSubview:_ramBarTrack];
-
-        _ramDetailLbl = mkLabel(SDVL(@"Sampling memory…", @"Đang đọc bộ nhớ…"), 12, UIFontWeightRegular, kInkSecondary);
-        _ramDetailLbl.font = iosMonoDigits(12, UIFontWeightRegular);
-        [ramRow addArrangedSubview:_ramDetailLbl];
-
-        UIView *alertSwRow = [self mkSettingsSwitchRow:SDVL(@"RAM Save Warning (85% / 90%)", @"Cảnh báo lưu khi RAM 85% / 90%") icon:@"exclamationmark.shield.fill" color:kTintRed on:SDVRamMonitor.shared.ramAlertEnabled tag:22 info:SDVL(@"Displays a non-intrusive warning banner when RAM approaches the iOS Jetsam limit so you can sleep or QuickSave safely.", @"Hiện cảnh báo nổi khi RAM tiệm cận giới hạn iOS Jetsam để bạn kịp lưu game an toàn.")];
-        UIView *hudSwRow = [self mkSettingsSwitchRow:SDVL(@"Floating RAM & FPS HUD", @"Thanh đo RAM & FPS nổi") icon:@"gauge.medium" color:kTintGreen on:SDVRamMonitor.shared.hudEnabled tag:20 info:SDVL(@"Shows a compact draggable live RAM & FPS counter on screen during gameplay.", @"Hiện thanh nổi theo dõi RAM & FPS trực tiếp trên màn hình (có thể kéo di chuyển). ")];
-        UIView *logSwRow = [self mkSettingsSwitchRow:SDVL(@"Trim Verbose TRACE Logs", @"Lọc bớt log TRACE thừa") icon:@"doc.text.magnifyingglass" color:kTintOrange on:[SDVRamMonitor.shared trimLogsEnabledForDocs:_root.path] tag:21 info:SDVL(@"Reduces noisy TRACE disk writes in engine-latest.log for lower I/O and faster gameplay.", @"Bỏ bớt dòng TRACE thừa khi ghi engine-latest.log giúp giảm ghi ổ đĩa và mượt hơn.")];
-
-        UIStackView *ramBtns = mkHStack(8);
-        SDVAppleButton *gcBtn = mkIOSButton(SDVL(@"Clean RAM", @"Dọn RAM ngay"), @"sparkles", [kTintBlue colorWithAlphaComponent:0.14], kTintBlue, 13, UIEdgeInsetsMake(8, 12, 8, 12));
-        [gcBtn addTarget:self action:@selector(forceGcNowTapped) forControlEvents:UIControlEventTouchUpInside];
-        SDVAppleButton *rstPeak = mkIOSButton(SDVL(@"Reset Peak", @"Đặt lại Peak"), @"arrow.counterclockwise", kBgCardSubtle, kInkPrimary, 12.5, UIEdgeInsetsMake(8, 10, 8, 10));
-        [rstPeak addTarget:self action:@selector(resetRamPeakTapped) forControlEvents:UIControlEventTouchUpInside];
-        SDVAppleButton *rstPos = mkIOSButton(SDVL(@"Center HUD", @"Về góc trên"), @"arrow.up.to.line", kBgCardSubtle, kInkPrimary, 12.5, UIEdgeInsetsMake(8, 10, 8, 10));
-        [rstPos addTarget:self action:@selector(resetRamHudPosTapped) forControlEvents:UIControlEventTouchUpInside];
-        [ramBtns addArrangedSubview:gcBtn];
-        [ramBtns addArrangedSubview:rstPeak];
-        [ramBtns addArrangedSubview:rstPos];
-        [ramBtns addArrangedSubview:[UIView new]];
-
-        [_pane addArrangedSubview:mkGroupedRows(@[ramRow, alertSwRow, hudSwRow, logSwRow, ramBtns], 52)];
-        [self refreshRamCardNow];
-        __weak typeof(self) weakSelf = self;
-        _ramUiTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
-            (void)t;
-            [weakSelf refreshRamCardNow];
-        }];
-
-        // Card 2: Performance & Visuals
-        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Performance & Visuals", @"Hiệu năng & Đồ họa"))];
-        UIStackView *fpsRow = mkVStack(6);
-        UIStackView *fpsTop = mkHStack(8);
-        [fpsTop addArrangedSubview:mkAnimatedIconBadge(@"battery.75", kTintGreen, 28, SDVIconAnimSweep)];
-        [fpsTop addArrangedSubview:mkLabel(SDVL(@"Frame Rate Limit", @"Giới hạn FPS (Pin / Nhiệt)"), 13.5, UIFontWeightRegular, kInkPrimary)];
-        [fpsTop addArrangedSubview:mkFeatureInfoButton(
-            SDVL(@"Battery Saver FPS Limit", @"Giới hạn FPS tiết kiệm pin"),
-            SDVL(@"Caps rendering to 45 or 30 FPS to keep your device cool while keeping simulation at full 60Hz — automatically boosts to 60 FPS during fishing and minigames.",
-                 @"Giới hạn khung hình 45 hoặc 30 FPS giúp máy mát và bền pin hơn trong khi logic game vẫn 60Hz — tự tăng lên 60 FPS khi câu cá hoặc chơi minigame."),
-            @"battery.75", kTintGreen)];
-        [fpsTop addArrangedSubview:[UIView new]];
-        [fpsRow addArrangedSubview:fpsTop];
-        UISegmentedControl *fpsSeg = [[UISegmentedControl alloc] initWithItems:@[@"60 FPS", @"45 FPS", @"30 FPS"]];
-        NSInteger fpsIdx = (_mobileCfg.batterySaverFpsMode == 2) ? 1 : ((_mobileCfg.batterySaverFpsMode == 1) ? 2 : 0);
-        fpsSeg.selectedSegmentIndex = fpsIdx;
-        [fpsSeg addTarget:self action:@selector(batterySaverFpsChanged:) forControlEvents:UIControlEventValueChanged];
-        [fpsRow addArrangedSubview:fpsSeg];
-
-        UIStackView *menuFpsRow = mkVStack(6);
-        UIStackView *menuFpsTop = mkHStack(8);
-        [menuFpsTop addArrangedSubview:mkAnimatedIconBadge(@"speedometer", kTintBlue, 28, SDVIconAnimSweep)];
-        [menuFpsTop addArrangedSubview:mkLabel(SDVL(@"In-Game Menu FPS", @"FPS trong Menu game"), 13.5, UIFontWeightRegular, kInkPrimary)];
-        [menuFpsTop addArrangedSubview:mkFeatureInfoButton(
-            SDVL(@"In-Game Menu FPS", @"FPS trong Balô, Rương & Shop"),
-            SDVL(@"Choose 60 FPS for buttery drag-and-drop & scrolling inside inventory, chests, and shops, or 30 FPS to save battery.",
-                 @"Chọn 60 FPS để kéo thả Balô và cuộn Shop siêu mượt, hoặc 30 FPS để tiết kiệm pin hơn."),
-            @"speedometer", kTintBlue)];
-        [menuFpsTop addArrangedSubview:[UIView new]];
-        [menuFpsRow addArrangedSubview:menuFpsTop];
-        UISegmentedControl *menuFpsSeg = [[UISegmentedControl alloc] initWithItems:@[SDVL(@"60 FPS (Smooth)", @"60 FPS (Mượt)"), SDVL(@"30 FPS (Eco)", @"30 FPS (Tiết kiệm)")]];
-        menuFpsSeg.selectedSegmentIndex = _mobileCfg.menuFps30 ? 1 : 0;
-        [menuFpsSeg addTarget:self action:@selector(menuFpsChanged:) forControlEvents:UIControlEventValueChanged];
-        [menuFpsRow addArrangedSubview:menuFpsSeg];
-
-        [_pane addArrangedSubview:mkGroupedRows(@[
-            [self mkSettingsSwitchRow:SDVL(@"Reduce Weather Particles", @"Giảm hạt thời tiết thừa") icon:@"cloud.rain.fill" color:kTintTeal on:_mobileCfg.reduceWeather tag:39 info:SDVL(@"Thins out heavy rain/snow/petal particles to keep frame rates steady during storms.", @"Giảm mật độ hạt mưa/tuyết/cánh hoa thừa giúp giữ FPS ổn định khi mưa bão.")],
-            fpsRow,
-            menuFpsRow
-        ], 48)];
-
-        // Card 3: System, Audio & Language
-        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"System, Audio & Language", @"Hệ thống, Âm thanh & Ngôn ngữ"))];
+        // ==================== SUBTAB 3: ENGINE, SYSTEM, FPS & RAM (POPULAR FIRST) ====================
+        // 1. Language, Auto-Save & Everyday System Options right at top!
+        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Language & System", @"Ngôn ngữ & Hệ thống"))];
 
         UIStackView *langRow = mkHStack(8);
         [langRow addArrangedSubview:mkAnimatedIconBadge(@"globe", kTintBlue, 28, SDVIconAnimPulse)];
@@ -2834,6 +2721,113 @@ static NSString *sdvProbeLocalNetwork(void) {
             [self mkSettingsSwitchRow:SDVL(@"Fishing Bite Haptics", @"Rung Haptic khi cá cắn câu") icon:@"waveform.path" color:kTintBlue on:_mobileCfg.fishingHaptic tag:46 info:SDVL(@"Triggers a crisp haptic pulse the instant a fish bites your bobber.", @"Rung phản hồi nhẹ tức thì ngay khi cá cắn phao câu.")],
             [self mkSettingsSwitchRow:SDVL(@"Respect Mute Switch", @"Tôn trọng nút gạt im lặng") icon:@"bell.slash.fill" color:kTintOrange on:_mobileCfg.respectMuteSwitch tag:52 info:SDVL(@"Silences game audio when your iPhone's hardware Silent switch is toggled on.", @"Tự động tắt tiếng game khi bạn gạt nút im lặng trên thân iPhone.")]
         ], 48)];
+
+        // 2. FPS & Visuals
+        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"FPS & Visuals", @"FPS & Đồ họa"))];
+        UIStackView *fpsRow = mkVStack(6);
+        UIStackView *fpsTop = mkHStack(8);
+        [fpsTop addArrangedSubview:mkAnimatedIconBadge(@"battery.75", kTintGreen, 28, SDVIconAnimSweep)];
+        [fpsTop addArrangedSubview:mkLabel(SDVL(@"Frame Rate Limit", @"Giới hạn FPS (Pin / Nhiệt)"), 13.5, UIFontWeightRegular, kInkPrimary)];
+        [fpsTop addArrangedSubview:mkFeatureInfoButton(
+            SDVL(@"Battery Saver FPS Limit", @"Giới hạn FPS tiết kiệm pin"),
+            SDVL(@"Caps rendering to 45 or 30 FPS to keep your device cool while keeping simulation at full 60Hz — automatically boosts to 60 FPS during fishing and minigames.",
+                 @"Giới hạn khung hình 45 hoặc 30 FPS giúp máy mát và bền pin hơn trong khi logic game vẫn 60Hz — tự tăng lên 60 FPS khi câu cá hoặc chơi minigame."),
+            @"battery.75", kTintGreen)];
+        [fpsTop addArrangedSubview:[UIView new]];
+        [fpsRow addArrangedSubview:fpsTop];
+        UISegmentedControl *fpsSeg = [[UISegmentedControl alloc] initWithItems:@[@"60 FPS", @"45 FPS", @"30 FPS"]];
+        NSInteger fpsIdx = (_mobileCfg.batterySaverFpsMode == 2) ? 1 : ((_mobileCfg.batterySaverFpsMode == 1) ? 2 : 0);
+        fpsSeg.selectedSegmentIndex = fpsIdx;
+        [fpsSeg addTarget:self action:@selector(batterySaverFpsChanged:) forControlEvents:UIControlEventValueChanged];
+        [fpsRow addArrangedSubview:fpsSeg];
+
+        UIStackView *menuFpsRow = mkVStack(6);
+        UIStackView *menuFpsTop = mkHStack(8);
+        [menuFpsTop addArrangedSubview:mkAnimatedIconBadge(@"speedometer", kTintBlue, 28, SDVIconAnimSweep)];
+        [menuFpsTop addArrangedSubview:mkLabel(SDVL(@"In-Game Menu FPS", @"FPS trong Menu game"), 13.5, UIFontWeightRegular, kInkPrimary)];
+        [menuFpsTop addArrangedSubview:mkFeatureInfoButton(
+            SDVL(@"In-Game Menu FPS", @"FPS trong Balô, Rương & Shop"),
+            SDVL(@"Choose 60 FPS for buttery drag-and-drop & scrolling inside inventory, chests, and shops, or 30 FPS to save battery.",
+                 @"Chọn 60 FPS để kéo thả Balô và cuộn Shop siêu mượt, hoặc 30 FPS để tiết kiệm pin hơn."),
+            @"speedometer", kTintBlue)];
+        [menuFpsTop addArrangedSubview:[UIView new]];
+        [menuFpsRow addArrangedSubview:menuFpsTop];
+        UISegmentedControl *menuFpsSeg = [[UISegmentedControl alloc] initWithItems:@[SDVL(@"60 FPS (Smooth)", @"60 FPS (Mượt)"), SDVL(@"30 FPS (Eco)", @"30 FPS (Tiết kiệm)")]];
+        menuFpsSeg.selectedSegmentIndex = _mobileCfg.menuFps30 ? 1 : 0;
+        [menuFpsSeg addTarget:self action:@selector(menuFpsChanged:) forControlEvents:UIControlEventValueChanged];
+        [menuFpsRow addArrangedSubview:menuFpsSeg];
+
+        [_pane addArrangedSubview:mkGroupedRows(@[
+            fpsRow,
+            menuFpsRow,
+            [self mkSettingsSwitchRow:SDVL(@"Reduce Weather Particles", @"Giảm hạt thời tiết thừa") icon:@"cloud.rain.fill" color:kTintTeal on:_mobileCfg.reduceWeather tag:39 info:SDVL(@"Thins out heavy rain/snow/petal particles to keep frame rates steady during storms.", @"Giảm mật độ hạt mưa/tuyết/cánh hoa thừa giúp giữ FPS ổn định khi mưa bão.")]
+        ], 48)];
+
+        // 3. Memory & Telemetry HUD (Single canonical RAM & FPS HUD control!)
+        [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Memory & Telemetry HUD", @"Bộ nhớ RAM & Thanh thông số"))];
+
+        UIStackView *ramRow = mkVStack(7);
+        UIStackView *ramHdr = mkHStack(6);
+        [ramHdr addArrangedSubview:mkAnimatedIconBadge(@"memorychip.fill", kTintPurple, 28, SDVIconAnimPulse)];
+        [ramHdr addArrangedSubview:mkLabel(SDVL(@"RAM Usage", @"Bộ nhớ RAM"), 14, UIFontWeightSemibold, kInkPrimary)];
+        [ramHdr addArrangedSubview:mkFeatureInfoButton(
+            SDVL(@"4-Layer RAM Optimizer", @"Tối ưu RAM 4 lớp"),
+            SDVL(@"Monitors live iOS Jetsam headroom, evicts unused map tilesheets & VRAM between warps, and triggers compacting GC before memory spikes.",
+                 @"Theo dõi trực tiếp giới hạn Jetsam iOS, tự giải phóng VRAM/tilesheet map cũ khi chuyển khu vực và dọn nén bộ nhớ trước khi tràn RAM."),
+            @"memorychip.fill", kTintPurple)];
+        [ramHdr addArrangedSubview:[UIView new]];
+        _ramHeadlineLbl = mkLabel(@"-- MB", 13.5, UIFontWeightSemibold, kTintGreen);
+        _ramHeadlineLbl.font = iosMonoDigits(13.5, UIFontWeightSemibold);
+        [ramHdr addArrangedSubview:_ramHeadlineLbl];
+        [ramRow addArrangedSubview:ramHdr];
+
+        _ramBarTrack = [UIView new];
+        _ramBarTrack.backgroundColor = kBgCardSubtle;
+        _ramBarTrack.layer.cornerRadius = 4.0;
+        _ramBarTrack.clipsToBounds = YES;
+        [_ramBarTrack.heightAnchor constraintEqualToConstant:8].active = YES;
+
+        _ramBarFill = [UIView new];
+        _ramBarFill.backgroundColor = kTintGreen;
+        _ramBarFill.layer.cornerRadius = 4.0;
+        _ramBarFill.translatesAutoresizingMaskIntoConstraints = NO;
+        [_ramBarTrack addSubview:_ramBarFill];
+        _ramBarFillW = [_ramBarFill.widthAnchor constraintEqualToConstant:40];
+        [NSLayoutConstraint activateConstraints:@[
+            [_ramBarFill.leadingAnchor constraintEqualToAnchor:_ramBarTrack.leadingAnchor],
+            [_ramBarFill.topAnchor constraintEqualToAnchor:_ramBarTrack.topAnchor],
+            [_ramBarFill.bottomAnchor constraintEqualToAnchor:_ramBarTrack.bottomAnchor],
+            _ramBarFillW
+        ]];
+        [ramRow addArrangedSubview:_ramBarTrack];
+
+        _ramDetailLbl = mkLabel(SDVL(@"Sampling memory…", @"Đang đọc bộ nhớ…"), 12, UIFontWeightRegular, kInkSecondary);
+        _ramDetailLbl.font = iosMonoDigits(12, UIFontWeightRegular);
+        [ramRow addArrangedSubview:_ramDetailLbl];
+
+        UIStackView *ramBtns = mkHStack(8);
+        SDVAppleButton *gcBtn = mkIOSButton(SDVL(@"Clean RAM", @"Dọn RAM ngay"), @"sparkles", [kTintBlue colorWithAlphaComponent:0.14], kTintBlue, 13, UIEdgeInsetsMake(8, 12, 8, 12));
+        [gcBtn addTarget:self action:@selector(forceGcNowTapped) forControlEvents:UIControlEventTouchUpInside];
+        SDVAppleButton *rstPeak = mkIOSButton(SDVL(@"Reset Peak", @"Đặt lại Peak"), @"arrow.counterclockwise", kBgCardSubtle, kInkPrimary, 12.5, UIEdgeInsetsMake(8, 10, 8, 10));
+        [rstPeak addTarget:self action:@selector(resetRamPeakTapped) forControlEvents:UIControlEventTouchUpInside];
+        SDVAppleButton *rstPos = mkIOSButton(SDVL(@"Center HUD", @"Về góc trên"), @"arrow.up.to.line", kBgCardSubtle, kInkPrimary, 12.5, UIEdgeInsetsMake(8, 10, 8, 10));
+        [rstPos addTarget:self action:@selector(resetRamHudPosTapped) forControlEvents:UIControlEventTouchUpInside];
+        [ramBtns addArrangedSubview:gcBtn];
+        [ramBtns addArrangedSubview:rstPeak];
+        [ramBtns addArrangedSubview:rstPos];
+        [ramBtns addArrangedSubview:[UIView new]];
+
+        UIView *hudSwRow = [self mkSettingsSwitchRow:SDVL(@"Floating RAM & FPS HUD", @"Thanh đo RAM & FPS nổi") icon:@"gauge.medium" color:kTintGreen on:SDVRamMonitor.shared.hudEnabled tag:20 info:SDVL(@"Optional compact draggable live RAM & real game FPS counter on screen. Disabled by default for a clean vanilla screen.", @"Thanh nổi tùy chọn đo RAM & FPS thực của game (có thể kéo di chuyển). Mặc định tắt để giữ màn hình game sạch sẽ.")];
+        UIView *alertSwRow = [self mkSettingsSwitchRow:SDVL(@"RAM Save Warning (85% / 90%)", @"Cảnh báo lưu khi RAM 85% / 90%") icon:@"exclamationmark.shield.fill" color:kTintRed on:SDVRamMonitor.shared.ramAlertEnabled tag:22 info:SDVL(@"Displays a non-intrusive warning banner when RAM approaches the iOS Jetsam limit so you can sleep or QuickSave safely.", @"Hiện cảnh báo nổi khi RAM tiệm cận giới hạn iOS Jetsam để bạn kịp lưu game an toàn.")];
+        UIView *logSwRow = [self mkSettingsSwitchRow:SDVL(@"Trim Verbose TRACE Logs", @"Lọc bớt log TRACE thừa") icon:@"doc.text.magnifyingglass" color:kTintOrange on:[SDVRamMonitor.shared trimLogsEnabledForDocs:_root.path] tag:21 info:SDVL(@"Reduces noisy TRACE disk writes in engine-latest.log for lower I/O and faster gameplay.", @"Bỏ bớt dòng TRACE thừa khi ghi engine-latest.log giúp giảm ghi ổ đĩa và mượt hơn.")];
+
+        [_pane addArrangedSubview:mkGroupedRows(@[ramRow, ramBtns, hudSwRow, alertSwRow, logSwRow], 52)];
+        [self refreshRamCardNow];
+        __weak typeof(self) weakSelf = self;
+        _ramUiTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+            (void)t;
+            [weakSelf refreshRamCardNow];
+        }];
     }
 }
 
@@ -3571,7 +3565,6 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
             case 38: _mobileCfg.safeCrafting = sw.isOn; break;
             case 39: _mobileCfg.reduceWeather = sw.isOn; break;
             case 40: _mobileCfg.showEmoteButton = sw.isOn; break;
-            case 41: _mobileCfg.autoRepeat = sw.isOn; break;
             case 42: _mobileCfg.restoreToolAfterAuto = sw.isOn; break;
             case 43: _mobileCfg.showSpecButton = sw.isOn; break;
             case 44: _mobileCfg.autoCombatMode = sw.isOn; break;
@@ -3597,7 +3590,7 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
             [self renderAll:NO];
             return;
         }
-        if (sw.tag == 34 || sw.tag == 48 || sw.tag == 56) [self renderAll:NO];
+        if (sw.tag == 30 || sw.tag == 34 || sw.tag == 48 || sw.tag == 56) [self renderAll:NO];
         else if (sw.tag == 40 && _hudPreview) [_hudPreview updateWithMobileConfig:_mobileCfg];
         return;
     }

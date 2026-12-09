@@ -1,14 +1,14 @@
 # FAQ & Troubleshooting
 
-[← Back to README](../README.md) · [Installation Hub](../INSTALL.md)
+**English** · [Tiếng Việt](vi/faq.md) · [← Back to README](../README.md) · [Installation Hub](../INSTALL.md)
 
 ---
 
 ### Which iOS / iPadOS versions and editions are available?
-Garden Launcher `v2.0.6` ships **three official IPAs** for **iOS & iPadOS 14.0 – 27+**:
-- **`Garden-Launcher-2.0.6-iOS14-15.ipa`** — **0% JIT**, Classic `UIApplicationDelegate` (`iOS 14.0 – 15.x`).
-- **`Garden-Launcher-2.0.6-iOS16-27.ipa`** — **0% JIT**, Modern `UIScene` (`iOS 16.0 – 27+`).
-- **`Garden-Launcher-2.0.6-JIT-iOS16-27.ipa`** — **⚡ ARM64 Mono JIT** (`iOS 16.0 – 27+`, A10–A19 / M1–M4 via LiveContainer + StikDebug or TrollStore).
+Garden Launcher `v2.0.6.1` ships **three official IPAs** for **iOS & iPadOS 14.0 – 27+**:
+- **`Garden-Launcher-2.0.6.1-iOS14-15.ipa`** — **0% JIT**, Classic `UIApplicationDelegate` (`iOS 14.0 – 15.x`).
+- **`Garden-Launcher-2.0.6.1-iOS16-27.ipa`** — **0% JIT**, Modern `UIScene` (`iOS 16.0 – 27+`).
+- **`Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa`** — **⚡ ARM64 Mono JIT** (`iOS 16.0 – 27+`, A10–A19 / M1–M4 via LiveContainer + StikDebug or TrollStore).
 
 ---
 
@@ -19,7 +19,7 @@ Garden Launcher `v2.0.6` ships **three official IPAs** for **iOS & iPadOS 14.0 �
 
 ### How do I switch language between English and Tiếng Việt?
 - On first launch, choose **English** or **Tiếng Việt**.
-- Anytime afterward, open **Mod Garden** (3-finger double-tap) and tap the **`EN | VI`** toggle in the top-right bar. Everything updates live without restarting.
+- Anytime afterward, open **Mod Garden** (3-finger double-tap) and tap the **`EN | VI`** toggle in the top-right bar (or switch under **Settings → Engine**). Everything updates live without restarting.
 
 ---
 
@@ -39,9 +39,10 @@ This means the installed mod folder has `manifest.json` declaring an `EntryDll`,
 
 ---
 
-### Touch Controls Tips (`v2.0.6`)
-- **Auto-Tool** works both when tapping targets in Tap-to-Move **and** when pressing the **`USE`** button in Invisible, 2-Button, and Hybrid modes (while keeping Fishing Rod, Slingshot, Bombs, Seeds, and placeables protected).
-- **Chopping Trees:** Press and **hold** on trees/rocks to chop or mine like Stardew Mobile (release to stop).
+### Touch Controls Tips (`v2.0.6.1`)
+- **Accurate Hoeing, Planting & Watering:** In Tap-to-Move, holding a **Hoe** and tapping diggable dirt walks up and hoes like Stardew Mobile (never auto-switches to Hoe); tapping adjacent diagonal tiles plants and waters the exact tapped tile.
+- **Auto-Tool:** Defaults to **OFF** in `v2.0.6.1` (enable under **Mod Garden → Controls → Smart Assist & Combat** if desired; works on both taps and the `USE` button while protecting Fishing Rod, Slingshot, Bombs, Seeds, and placeables).
+- **Chopping Trees / Mining Rocks:** Press and **hold** on trees/rocks to chop or mine like Stardew Mobile (release to stop).
 - **Moving Furniture:** Hold a piece of furniture and drag directly anywhere in the room (green/red grid + `PUT`/`X` confirmation pills). To pick up placed furniture (including rugs & wall decor), press **`USE` with an empty hand** or **long-press** on it in Tap-to-Move.
 - **Edit Layout Bar blocking a button?** Drag the **Edit Layout** top toolbar anywhere on screen, or tap **`Down` / `Up`** (`Xuống` / `Lên`) to flip it instantly.
 

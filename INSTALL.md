@@ -1,6 +1,8 @@
 # Getting Started on Installing Garden Launcher iOS
 
-This page helps you pick the best way to install **Garden Launcher iOS (`v2.0.6`)** and import your legal **Stardew Valley PC 1.6.15** files on your iPhone or iPad.
+**English** · [Tiếng Việt](INSTALL.vi.md) · [← Back to README](README.md)
+
+This page helps you pick the best way to install **Garden Launcher iOS (`v2.0.6.1`)** and import your legal **Stardew Valley PC 1.6.15** files on your iPhone or iPad.
 
 > [!WARNING]
 > Garden Launcher **only works on iOS / iPadOS 14.0 and above**. It will not run on iOS 13 or older.
@@ -25,9 +27,9 @@ Click any method name in the table below to open its full step-by-step guide:
 > [!NOTE]
 > **0% JIT vs ⚡ ARM64 JIT — Which IPA do I need?**
 > - **Standard (`0% JIT`):** Works on **every** method above with zero debugger setup. Runs Content Patcher (`[CP]`) packs, Stardew Valley Expanded, Ridgeside Village, SpaceCore, custom shaders (`.mgfxo`), and standard SMAPI mods.
->   - Use **`Garden-Launcher-2.0.6-iOS14-15.ipa`** on **iOS 14.0 – 15.x**.
->   - Use **`Garden-Launcher-2.0.6-iOS16-27.ipa`** on **iOS 16.0 – 27+**.
-> - **⚡ ARM64 JIT (`Garden-Launcher-2.0.6-JIT-iOS16-27.ipa`, iOS 16.0+):** Enables real native ARM64 Mono JIT (full Harmony C# detours + faster heavy modpack load times) on all **A10–A19 & M1–M4** chips via **LiveContainer + StikDebug**, **SideStore + StikDebug**, or **TrollStore**.
+>   - Use **`Garden-Launcher-2.0.6.1-iOS14-15.ipa`** on **iOS 14.0 – 15.x**.
+>   - Use **`Garden-Launcher-2.0.6.1-iOS16-27.ipa`** on **iOS 16.0 – 27+**.
+> - **⚡ ARM64 JIT (`Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa`, iOS 16.0+):** Enables real native ARM64 Mono JIT (full Harmony C# detours + faster heavy modpack load times) on all **A10–A19 & M1–M4** chips via **LiveContainer + StikDebug**, **SideStore + StikDebug**, or **TrollStore**.
 
 ---
 
@@ -87,12 +89,12 @@ StardewValley/
 
 ---
 
-## Upgrading Safely (`v1.x / v2.0.x` → `v2.0.6`)
+## Upgrading Safely (`v1.x / v2.0.x` → `v2.0.6.1`)
 
 > [!CAUTION]
 > **Do NOT delete or uninstall your existing Garden Launcher app before upgrading!** Uninstalling deletes all local Saves, Mods, QuickSave slots, and Settings inside the app container.
 
-1. Download the matching `v2.0.6` `.ipa` with the **same Bundle ID** (`com.gardenlauncher.sdvios` for 0% JIT, or `com.gardenlauncher.sdvios.jit` for JIT).
+1. Download the matching `v2.0.6.1` `.ipa` with the **same Bundle ID** (`com.gardenlauncher.sdvios` for 0% JIT, or `com.gardenlauncher.sdvios.jit` for JIT).
 2. Install it directly **over** your existing app in TrollStore / SideStore / LiveContainer / Sideloadly / your signer.
 3. Open the app — 100% of your Saves, Mods, Profiles, and Settings remain intact.
 
