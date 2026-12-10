@@ -52,15 +52,15 @@
 
 ---
 
-## Tải về (`v3.0.1`)
+## Tải về (`v3.0.2`)
 
 Chọn đúng bản IPA phù hợp với phiên bản iOS và nhu cầu của bạn:
 
 | Phiên bản | iOS hỗ trợ | Bundle ID | Kiến trúc / Hỗ trợ Mod | Link tải |
 | :--- | :--- | :--- | :--- | :--- |
-| **Bản chuẩn (iOS 14–15)** | iOS / iPadOS 14.0 – 15.x | `com.gardenlauncher.sdvios` | **0% JIT + Nhân Harmony thực** (Mono Interpreter Detour · Classic `UIApplicationDelegate`) | [`Garden-Launcher-3.0.1-iOS14-15.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.1/Garden-Launcher-3.0.1-iOS14-15.ipa) |
-| **Bản chuẩn (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ | `com.gardenlauncher.sdvios` | **0% JIT + Nhân Harmony thực** (Mono Interpreter Detour · Modern `UIScene`) | [`Garden-Launcher-3.0.1-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.1/Garden-Launcher-3.0.1-iOS16-27.ipa) |
-| **⚡ ARM64 JIT (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ (A10–A19 / M1–M4) | `com.gardenlauncher.sdvios.jit` | **ARM64 Mono JIT thực + Harmony 5 tầng** (tốc độ tải nhanh nhất + hỗ trợ TXM) | [`Garden-Launcher-3.0.1-JIT-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.1/Garden-Launcher-3.0.1-JIT-iOS16-27.ipa) |
+| **Bản chuẩn (iOS 14–15)** | iOS / iPadOS 14.0 – 15.x | `com.gardenlauncher.sdvios` | **0% JIT + Nhân Harmony thực** (Mono Interpreter Detour · Classic `UIApplicationDelegate`) | [`Garden-Launcher-3.0.2-iOS14-15.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.2/Garden-Launcher-3.0.2-iOS14-15.ipa) |
+| **Bản chuẩn (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ | `com.gardenlauncher.sdvios` | **0% JIT + Nhân Harmony thực** (Mono Interpreter Detour · Modern `UIScene`) | [`Garden-Launcher-3.0.2-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.2/Garden-Launcher-3.0.2-iOS16-27.ipa) |
+| **⚡ ARM64 JIT (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ (A10–A19 / M1–M4) | `com.gardenlauncher.sdvios.jit` | **ARM64 Mono JIT thực + Harmony 5 tầng** (tốc độ tải nhanh nhất + hỗ trợ TXM) | [`Garden-Launcher-3.0.2-JIT-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.2/Garden-Launcher-3.0.2-JIT-iOS16-27.ipa) |
 
 > [!TIP]
 > Chưa biết chọn bản nào? Hãy bắt đầu với **Bản chuẩn (0% JIT)** — từ **`v3.0.0`**, bản 0% JIT đã chạy được **Mod C# Harmony thực** (Portraiture, SpaceCore, UI Info Suite 2, CJB, GMCM, Stardew Valley Expanded, Ridgeside Village, Shader...) trên mọi iPhone/iPad gốc không cần kích JIT. Chọn **⚡ ARM64 JIT** nếu bạn muốn thêm tốc độ biên dịch mã máy ARM64 và tải modpack nặng nhanh nhất qua **LiveContainer + StikDebug** hoặc **TrollStore**.
@@ -86,7 +86,7 @@ Chọn đúng bản IPA phù hợp với phiên bản iOS và nhu cầu của b�
 - **[Hướng dẫn cài Mod](docs/vi/modding.md)** — Cài Mod qua Mod Garden, hỗ trợ Harmony trên cả 0% JIT & JIT, sửa lỗi thiếu DLL / bản Android `-nrt`
 - **[Hướng dẫn Co-op LAN & VPN](docs/vi/coop.md)** — Chơi chung 2 chiều PC ↔ iOS, Radar tự quét phòng LAN, Tailscale & ZeroTier
 - **[Câu hỏi thường gặp & Sửa lỗi](docs/vi/faq.md)** — Tối ưu RAM cho máy 4GB/6GB, mẹo điều khiển & xử lý lỗi thường gặp
-- **[Lịch sử phiên bản](CHANGELOG.md)** — Toàn bộ thay đổi từ `v1.0.0` đến `v3.0.1`
+- **[Lịch sử phiên bản](CHANGELOG.md)** — Toàn bộ thay đổi từ `v1.0.0` đến `v3.0.2`
 
 ---
 

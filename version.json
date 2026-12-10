@@ -1,32 +1,29 @@
 {
-  "version": "3.0.1",
-  "build": 30001,
-  "min_ipa_build": 30001,
+  "version": "3.0.2",
+  "build": 30002,
+  "min_ipa_build": 30002,
   "date": "2026-12-10",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.1",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.1/Garden-Launcher-3.0.1-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.1/Garden-Launcher-3.0.1-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.1/Garden-Launcher-3.0.1-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.1/Garden-Launcher-3.0.1-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.1/Garden-Launcher-3.0.1-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.2",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.2/Garden-Launcher-3.0.2-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.2/Garden-Launcher-3.0.2-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.2/Garden-Launcher-3.0.2-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.2/Garden-Launcher-3.0.2-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.2/Garden-Launcher-3.0.2-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "Fixed Harmony code=-4 on 19+ Stardew methods (SpaceCore, Json Assets, Polyamory Sweet, Wandering Spouses, Mail Framework, BETAS, Garden Mobile Controls) caused by .NET 8 Mono protected (Family) visibility bug on both 0% JIT & ARM64 JIT.",
-    "Fixed SIGABRT crash when inspecting optional parameters on patched methods (stripped dangling ParameterAttributes.HasDefault in MonoMod.Common).",
-    "Hardened SafeDetourRuntimePlatform (0% JIT-safe MethodHandle.Value + thread-safe GC pinning) and added detailed native MonoError diagnostics."
+    "Fixed SpaceCore NPC.draw InvalidProgramException on Mono (0% JIT & ARM64 JIT) via automatic ECMA-335 int32/float IL sanitizer in MonoMod.Common.",
+    "Fixed Json Assets HoeDirtPatcher InvalidProgramException via safe stack-balanced no-op handling in Harmony Transpilers.MethodReplacer."
   ],
   "summary_en": [
-    "Fixed Harmony code=-4 on 19+ Stardew methods (SpaceCore, Json Assets, Polyamory Sweet, Wandering Spouses, Mail Framework, BETAS, Garden Mobile Controls) caused by .NET 8 Mono protected (Family) visibility bug on both 0% JIT & ARM64 JIT.",
-    "Fixed SIGABRT crash when inspecting optional parameters on patched methods (stripped dangling ParameterAttributes.HasDefault in MonoMod.Common).",
-    "Hardened SafeDetourRuntimePlatform (0% JIT-safe MethodHandle.Value + thread-safe GC pinning) and added detailed native MonoError diagnostics."
+    "Fixed SpaceCore NPC.draw InvalidProgramException on Mono (0% JIT & ARM64 JIT) via automatic ECMA-335 int32/float IL sanitizer in MonoMod.Common.",
+    "Fixed Json Assets HoeDirtPatcher InvalidProgramException via safe stack-balanced no-op handling in Harmony Transpilers.MethodReplacer."
   ],
   "summary_vi": [
-    "Sửa triệt để lỗi Harmony code=-4 trên 19+ hàm game (SpaceCore, Json Assets, Polyamory Sweet, Wandering Spouses, Mail Framework, BETAS, Garden Mobile Controls) do lỗi kiểm tra quyền protected trong Mono 8 trên cả 0% JIT & ARM64 JIT.",
-    "Sửa crash SIGABRT khi mod gọi GetParameters() trên hàm có tham số mặc định (xóa cờ HasDefault rỗng trong MonoMod.Common).",
-    "Củng cố SafeDetourRuntimePlatform (ghim GC chống mất hook, 0% JIT an toàn) và ghi rõ chi tiết lỗi MonoError khi biên dịch."
+    "Sửa lỗi SpaceCore NPC.draw (InvalidProgramException trên Mono) bằng bộ chuẩn hóa IL int32/float trong MonoMod.Common (cả 0% JIT & ARM64 JIT).",
+    "Sửa lỗi Json Assets HoeDirtPatcher (InvalidProgramException) bằng cơ chế cân bằng stack an toàn trong Harmony Transpilers.MethodReplacer."
   ]
 }

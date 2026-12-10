@@ -20,8 +20,8 @@
 - **[LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044)** from the App Store on your iPhone/iPad
 - An Apple ID and a device passcode enabled *(required by iOS to generate a pairing file)*
 - Garden Launcher IPA from [Latest Releases](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/latest):
-  - **0% JIT:** `Garden-Launcher-3.0.1-iOS14-15.ipa` (iOS 14–15) or `Garden-Launcher-3.0.1-iOS16-27.ipa` (iOS 16–27+)
-  - **⚡ ARM64 JIT (iOS 16+):** `Garden-Launcher-3.0.1-JIT-iOS16-27.ipa`
+  - **0% JIT:** `Garden-Launcher-3.0.2-iOS14-15.ipa` (iOS 14–15) or `Garden-Launcher-3.0.2-iOS16-27.ipa` (iOS 16–27+)
+  - **⚡ ARM64 JIT (iOS 16+):** `Garden-Launcher-3.0.2-JIT-iOS16-27.ipa`
 
 ---
 
@@ -43,7 +43,7 @@
 
 1. Open **LocalDevVPN** and tap **Connect** (keep it enabled whenever using SideStore).
 2. Open **SideStore** and go to the **My Apps** tab.
-3. Tap the **`+`** button in the top-left corner and select your downloaded `Garden-Launcher-3.0.1-*.ipa`.
+3. Tap the **`+`** button in the top-left corner and select your downloaded `Garden-Launcher-3.0.2-*.ipa`.
 4. Wait for installation to finish — **Garden Launcher** (or **Garden JIT**) will appear on your Home Screen.
 
 > [!TIP]
@@ -53,7 +53,7 @@
 
 ## 3. Enabling ⚡ ARM64 JIT with StikDebug *(Optional — JIT IPA Only)*
 
-Only follow this section if you installed **`Garden-Launcher-3.0.1-JIT-iOS16-27.ipa`** (iOS 16.0 – 27+).
+Only follow this section if you installed **`Garden-Launcher-3.0.2-JIT-iOS16-27.ipa`** (iOS 16.0 – 27+).
 
 ### Setup StikDebug (One-Time)
 1. Download the latest **StikDebug** IPA from [StephenDev0/StikDebug Releases](https://github.com/StephenDev0/StikDebug/releases) and install it through SideStore.

@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.2] — 2026-12-10
+
+- **Fixed `SpaceCore` `NPC.draw` `InvalidProgramException` (`0% JIT` & `ARM64 JIT`)**: Added `DMDCecilGenerator.SanitizeMonoCompatIL` in `MonoMod.Common` to normalize non-ECMA-335 mixed `int32`/`float` arithmetic emitted by PC transpilers (e.g. `SpaceCore 1.28.4` `AnimatedSpriteDrawExtrasPatch3`: `ldc.i4.4; mul; ldloc <Single>; mul` → `conv.r4` + `conv.i4`) with automatic short-branch widening.
+- **Fixed `Json Assets` `HoeDirtPatcher` `InvalidProgramException` (`0% JIT` & `ARM64 JIT`)**: Added `GardenHarmonyBridge.SafeMethodReplacer` in `0Harmony` so replacing a `void` method (`HoeDirt.destroyCrop(bool)`) with an outdated mismatched-arity empty no-op (`DestroyCrop(Vector2, bool, GameLocation) {}`) emits exact stack-balanced `Pop` instructions (preserving branch labels & exception blocks) instead of underflowing the IL stack.
+
+---
+
 ## [3.0.1] — 2026-12-10
 
 - **Fixed Harmony `code=-4` on 19+ Stardew Methods (`0% JIT` & `ARM64 JIT`)**: Resolved the `.NET 8.0.33` Mono `class.c` `_can_access_member` `Family` (`protected`) visibility bug affecting `SpaceCore`, `Json Assets`, `Polyamory Sweet`, `Wandering Spouses`, `Mail Framework Mod`, `BETAS`, `Hugs and Kisses`, `MiscMapActionsProperties`, and `Garden Mobile Controls` (`InputState`), via `MonoMethod->skip_visibility`, `DMDCecilGenerator` ancestor inheritance, `sdv_harmony_allow_method` for `protected` mod patch handlers, and native `sdv_jit_can_access_field`/`method` hooks covering all 11 compiler/interpreter call sites.
