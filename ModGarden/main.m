@@ -2676,7 +2676,35 @@ static NSString *sdvProbeLocalNetwork(void) {
         }
     } else {
         // ==================== SUBTAB 3: ENGINE, SYSTEM, FPS & RAM (POPULAR FIRST) ====================
-        // 1. Language, Auto-Save & Everyday System Options right at top!
+        // 0. Harmony Mod Engine (v3.0.0 — Real Harmony on BOTH 0% JIT & ARM64 JIT, with Safe Mode toggle!)
+        {
+            [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Harmony Mod Engine", @"Nhân Harmony Mod (C#)"))];
+            BOOL hCfgOn = sdvHarmonyEngineEnabledForDocs(_root.path);
+            int hMode = sdv_harmony_get_mode();
+            int hCnt = sdv_harmony_get_detour_count();
+            NSString *hStatus = (hMode == 2)
+                ? [NSString stringWithFormat:SDVL(@"Active · ARM64 Native JIT (%d patches)", @"Đang bật · ARM64 Native JIT (%d móc nối)"), hCnt]
+                : ((hMode == 1)
+                    ? [NSString stringWithFormat:SDVL(@"Active · 0%% JIT Interpreter (%d patches)", @"Đang bật · 0%% JIT Interpreter (%d móc nối)"), hCnt]
+                    : SDVL(@"Safe Mode (Disabled — restart after toggling)", @"Chế độ An toàn (Đang tắt — mở lại app sau khi bật)"));
+            UIStackView *hStatRow = mkHStack(8);
+            [hStatRow addArrangedSubview:mkAnimatedIconBadge(@"wand.and.stars", hMode > 0 ? kTintGreen : kTintOrange, 28, SDVIconAnimNone)];
+            UIStackView *hStatTxt = mkVStack(1.5);
+            [hStatTxt addArrangedSubview:mkLabel(SDVL(@"Engine Status", @"Trạng thái nhân Harmony"), 13, UIFontWeightSemibold, kInkPrimary)];
+            [hStatTxt addArrangedSubview:mkLabel(hStatus, 11.5, UIFontWeightMedium, hMode > 0 ? kTintGreen : kTintOrange)];
+            [hStatRow addArrangedSubview:hStatTxt];
+            [hStatRow addArrangedSubview:[UIView new]];
+            UIView *hSwRow = [self mkSettingsSwitchRow:SDVL(@"Enable Harmony Mod Engine", @"Bật nhân Harmony Mod (C#)")
+                                                  icon:@"puzzlepiece.extension.fill"
+                                                 color:kTintPurple
+                                                    on:hCfgOn
+                                                   tag:23
+                                                  info:SDVL(@"Enables real Harmony patching for C# SMAPI mods (PolyamorySweet, SpaceCore, UI Info Suite 2, Automate, Tractor, etc.) on BOTH 0% JIT (Mono Interpreter Detour) and ARM64 JIT. Turn OFF for Safe Mode if an outdated mod crashes. Restart app to apply.",
+                                                            @"Bật cơ chế móc nối Harmony thật cho mod C# SMAPI (PolyamorySweet, SpaceCore, UI Info Suite 2, Automate, Tractor...) trên cả bản 0% JIT lẫn bản ARM64 JIT. Tắt sang Chế độ An toàn nếu có mod cũ gây văng game. Mở lại app để áp dụng.")];
+            [_pane addArrangedSubview:mkGroupedRows(@[hStatRow, hSwRow], 48)];
+        }
+
+        // 1. Language, Auto-Save & Everyday System Options
         [_pane addArrangedSubview:mkSectionTitle(SDVL(@"Language & System", @"Ngôn ngữ & Hệ thống"))];
 
         UIStackView *langRow = mkHStack(8);
@@ -3548,6 +3576,16 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
         [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
         return;
     }
+    if (sw.tag == 23) {
+        sdvSetHarmonyEngineEnabledForDocs(sw.isOn, _root.path);
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+        _message = sw.isOn
+            ? SDVL(@"Harmony Mod Engine enabled — restart Garden Launcher to apply.", @"Đã bật nhân Harmony Mod — hãy tắt và mở lại app để áp dụng.")
+            : SDVL(@"Harmony Safe Mode (OFF) enabled — restart Garden Launcher to apply.", @"Đã chuyển sang Chế độ An toàn (tắt Harmony) — mở lại app để áp dụng.");
+        _messageIsError = NO;
+        [self renderAll:NO];
+        return;
+    }
     if (sw.tag == 21) {
         [SDVRamMonitor.shared savePerfConfig:1 trimLogs:sw.isOn toDocs:_root.path];
         [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
@@ -4081,15 +4119,17 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
     [topTxt addArrangedSubview:mkLabel([NSString stringWithFormat:@"%@ v%@", appNm, effVer], 15.5, UIFontWeightSemibold, kInkPrimary)];
     BOOL isJitBuild = (getenv("GARDEN_JIT_BUILD") && getenv("GARDEN_JIT_BUILD")[0] == '1');
     BOOL isJitActive = (getenv("GARDEN_JIT_ACTIVE") && getenv("GARDEN_JIT_ACTIVE")[0] == '1');
+    int hModeAbout = sdv_harmony_get_mode();
+    NSString *hBadgeAbout = (hModeAbout == 2) ? @" · Harmony JIT" : ((hModeAbout == 1) ? @" · Harmony 0% JIT" : @" · Harmony Off");
     if (isJitBuild) {
         const char *modeEnv = getenv("GARDEN_JIT_MODE");
         NSString *modeStr = (modeEnv && modeEnv[0]) ? [NSString stringWithUTF8String:modeEnv] : @"ARM64 Mono JIT";
         [topTxt addArrangedSubview:mkLabel(isJitActive
-            ? [NSString stringWithFormat:@"iOS / iPadOS 16–27+ · SMAPI 4.5.2 · ⚡ %@", modeStr]
+            ? [NSString stringWithFormat:@"iOS / iPadOS 16–27+ · SMAPI 4.5.2 · ⚡ %@%@", modeStr, hBadgeAbout]
             : @"iOS / iPadOS 16–27+ · SMAPI 4.5.2 · JIT Build (Attach StikDebug)", 12, UIFontWeightSemibold,
             isJitActive ? kTintGreen : kTintOrange)];
     } else {
-        [topTxt addArrangedSubview:mkLabel(@"iOS / iPadOS 14–27+ · SMAPI 4.5.2 · 0% JIT", 12, UIFontWeightRegular, kInkSecondary)];
+        [topTxt addArrangedSubview:mkLabel([NSString stringWithFormat:@"iOS / iPadOS 14–27+ · SMAPI 4.5.2 · 0%% JIT%@", hBadgeAbout], 12, UIFontWeightRegular, kInkSecondary)];
     }
     SDVAppleButton *chkUpdBtn = mkIOSButton(SDVL(@"Check Updates", @"Kiểm tra cập nhật"), @"arrow.triangle.2.circlepath", [kTintBlue colorWithAlphaComponent:0.13], kTintBlue, 12.5, UIEdgeInsetsMake(7, 11, 7, 11));
     [chkUpdBtn setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];

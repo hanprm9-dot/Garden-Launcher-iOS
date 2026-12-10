@@ -188,7 +188,7 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
         prepare_binary(fw/FRAMEWORK, sig_capacity=48*1024)
         (fw/"Info.plist").write_bytes(plistlib.dumps(dict(CFBundleExecutable=FRAMEWORK,
             CFBundleName=FRAMEWORK,CFBundleIdentifier="dev.stardewmobile.gardenkit",
-            CFBundlePackageType="FMWK",CFBundleVersion="20601",CFBundleShortVersionString="2.0.6.1",
+            CFBundlePackageType="FMWK",CFBundleVersion="30000",CFBundleShortVersionString="3.0.0",
             MinimumOSVersion=min_ios,CFBundleSupportedPlatforms=["iPhoneOS"])))
         # Remove stale debug get-task-allow archived-expanded-entitlements.xcent (can conflict with Enterprise/TXM signers on iOS 26/27)
         stale_xcent = app / "archived-expanded-entitlements.xcent"
@@ -210,6 +210,8 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
                 raise FileNotFoundError(f"Missing required framework asset: {ba_path}")
             (fw / boot_asset).write_bytes(ba_path.read_bytes())
         (app/"orchard.png").write_bytes((mod_root/"orchard.png").read_bytes())
+        harm_bytes = None
+        mm_bytes = None
         if host_dll:
             (app/"SDViOS.dll").write_bytes(Path(host_dll).read_bytes())
             wrote_mg = False
@@ -221,6 +223,20 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
                     break
             if not wrote_mg:
                 raise FileNotFoundError(f"Missing patched MonoGame.Framework.dll (v7-monogame.dll) beside {host_dll}")
+            # Deploy v3.0.0 real patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/
+            harm_candidate = Path(host_dll).parent / "v3-0Harmony.dll"
+            mm_candidate = Path(host_dll).parent / "v3-MonoMod.Common.dll"
+            if not harm_candidate.is_file() or not mm_candidate.is_file():
+                raise FileNotFoundError(f"Missing v3 Harmony DLLs ({harm_candidate}, {mm_candidate}) beside {host_dll} — run scripts/patch_harmony_v3 first!")
+            harm_bytes = harm_candidate.read_bytes()
+            mm_bytes = mm_candidate.read_bytes()
+            (app / "0Harmony.dll").write_bytes(harm_bytes)
+            (app / "MonoMod.Common.dll").write_bytes(mm_bytes)
+            if launcher_only:
+                si_dir = fw / "BundledSMAPI" / "smapi-internal"
+                si_dir.mkdir(parents=True, exist_ok=True)
+                (si_dir / "0Harmony.dll").write_bytes(harm_bytes)
+                (si_dir / "MonoMod.Common.dll").write_bytes(mm_bytes)
         if touch_dll:
             td = Path(touch_dll).read_bytes()
             tc_dir = app/"Mods"/"SDViOSTouchControls"
@@ -238,8 +254,8 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
         ls_env["MONO_GC_PARAMS"] = "nursery-size=4m,evacuation-threshold=66"
         info.update(
             MinimumOSVersion=min_ios,
-            CFBundleShortVersionString="2.0.6.1",
-            CFBundleVersion="20601",
+            CFBundleShortVersionString="3.0.0",
+            CFBundleVersion="30000",
             UIFileSharingEnabled=True,
             LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
@@ -350,9 +366,17 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
                     assert hashlib.sha256(b).digest()==hashlib.sha256(p.read_bytes()).digest()
                     assert bytes.fromhex("fade0cc0") in b
                 validate_macho(result.read(APP + "SDViOS"), "SDViOS", is_dylib=False, require_chained=True)
-                validate_macho(result.read(APP + f"Frameworks/{FRAMEWORK}.framework/{FRAMEWORK}"), FRAMEWORK, is_dylib=True, require_chained=True)
+                fw_data = result.read(APP + f"Frameworks/{FRAMEWORK}.framework/{FRAMEWORK}")
+                validate_macho(fw_data, FRAMEWORK, is_dylib=True, require_chained=True)
+                assert b"sdv_harmony_detour" in fw_data, "Missing sdv_harmony_detour in SDVModGarden!"
                 if host_dll:
                     assert hashlib.sha256(result.read(APP+"SDViOS.dll")).digest()==hashlib.sha256(Path(host_dll).read_bytes()).digest()
+                if harm_bytes is not None and mm_bytes is not None:
+                    assert hashlib.sha256(result.read(APP+"0Harmony.dll")).digest()==hashlib.sha256(harm_bytes).digest()
+                    assert hashlib.sha256(result.read(APP+"MonoMod.Common.dll")).digest()==hashlib.sha256(mm_bytes).digest()
+                    if launcher_only:
+                        assert hashlib.sha256(result.read(APP+f"Frameworks/{FRAMEWORK}.framework/BundledSMAPI/smapi-internal/0Harmony.dll")).digest()==hashlib.sha256(harm_bytes).digest()
+                        assert hashlib.sha256(result.read(APP+f"Frameworks/{FRAMEWORK}.framework/BundledSMAPI/smapi-internal/MonoMod.Common.dll")).digest()==hashlib.sha256(mm_bytes).digest()
                 if touch_dll:
                     th = hashlib.sha256(Path(touch_dll).read_bytes()).digest()
                     assert hashlib.sha256(result.read(APP+"Mods/SDViOSTouchControls/SDViOSTouchControls.dll")).digest()==th

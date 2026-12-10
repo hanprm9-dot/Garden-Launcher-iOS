@@ -1,14 +1,14 @@
-# Installation Guide (`v2.0.6.1`)
+# Installation Guide (`v3.0.0`)
 
 **English** · [Tiếng Việt](../INSTALL.vi.md) · [← Back to README](../README.md) · [Full Installation Hub (`INSTALL.md`)](../INSTALL.md)
 
-Garden Launcher `v2.0.6.1` ships **three official IPAs** for **iOS / iPadOS 14.0 through 27+**:
+Garden Launcher `v3.0.0` ships **three official IPAs** for **iOS / iPadOS 14.0 through 27+**:
 
 | Your Device & Preference | Official IPA File | Bundle ID |
 | :--- | :--- | :--- |
-| **iOS / iPadOS 14.0 – 15.x (0% JIT)** | `Garden-Launcher-2.0.6.1-iOS14-15.ipa` | `com.gardenlauncher.sdvios` |
-| **iOS / iPadOS 16.0 – 27+ (0% JIT)** | `Garden-Launcher-2.0.6.1-iOS16-27.ipa` | `com.gardenlauncher.sdvios` |
-| **iOS / iPadOS 16.0 – 27+ (⚡ ARM64 JIT)** | `Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa` | `com.gardenlauncher.sdvios.jit` |
+| **iOS / iPadOS 14.0 – 15.x (0% JIT)** | `Garden-Launcher-3.0.0-iOS14-15.ipa` | `com.gardenlauncher.sdvios` |
+| **iOS / iPadOS 16.0 – 27+ (0% JIT)** | `Garden-Launcher-3.0.0-iOS16-27.ipa` | `com.gardenlauncher.sdvios` |
+| **iOS / iPadOS 16.0 – 27+ (⚡ ARM64 JIT)** | `Garden-Launcher-3.0.0-JIT-iOS16-27.ipa` | `com.gardenlauncher.sdvios.jit` |
 
 ---
 
@@ -36,5 +36,5 @@ Garden Launcher ships **0% copyrighted game files**. Provide your own legal **St
 
 ## Upgrading Safely
 
-- Install the new `v2.0.6.1` `.ipa` directly **over** your existing app using the **same Bundle ID**.
+- Install the new `v3.0.0` `.ipa` directly **over** your existing app using the **same Bundle ID**.
 - **Do NOT delete/uninstall** the old app first — all Saves, Mods, Profiles, and Settings stay 100% intact.

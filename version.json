@@ -1,32 +1,32 @@
 {
-  "version": "2.0.6.1",
-  "build": 20601,
-  "min_ipa_build": 20601,
-  "date": "2026-12-09",
+  "version": "3.0.0",
+  "build": 30000,
+  "min_ipa_build": 30000,
+  "date": "2026-12-10",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v2.0.6.1",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.0",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.0/Garden-Launcher-3.0.0-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.0/Garden-Launcher-3.0.0-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.0/Garden-Launcher-3.0.0-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.0/Garden-Launcher-3.0.0-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.0/Garden-Launcher-3.0.0-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "Magnetic Edit Layout & Button Shapes: magnetic snap with glowing smart guides + Taptic feedback, 2-finger pinch resize, 25-step Undo, contextual micro-nudge inspector, Rect/Square/Circle 1:1 locked PC key shapes, and UI-Mod HUD edge docking.",
-    "New Game Color Picker Fix: 60fps touch drag on Eye/Hair/Pants/Dye color sliders (bypasses SnappyMenus & 100ms throttle) with a floating UI-Mod-themed color loupe.",
-    "Tap-to-Move & Controls: fixed Hoe dirt digging and diagonal planting/watering; Auto-Tool auto-enables in Tap-to-Move (default OFF in Joystick modes); removed Auto-Repeat; redesigned Settings menu."
+    "Real Harmony Engine (0% JIT): New Mono 8.0.33 Interpreter Detour engine with selective no-inline runs C# Harmony mods (Portraiture, SpaceCore, UI Info Suite 2, CJB, GMCM, etc.) on stock iOS 14-27+ without JIT.",
+    "Real Harmony Engine (ARM64 JIT): 5-tier native ARM64 JIT Harmony patcher (MAP_JIT/APRR, RWX, Strict W^X, iOS 26/27 TXM Mirrored Pool) with 16B & 4B short-method trampolines.",
+    "Safe Mode & Cleanup: Added Harmony Mod Engine ON/OFF toggle in Settings -> Engine (default ON) and neutralized ~45 legacy dormant host patches for full stability."
   ],
   "summary_en": [
-    "Magnetic Edit Layout & Button Shapes: magnetic snap with glowing smart guides + Taptic feedback, 2-finger pinch resize, 25-step Undo, contextual micro-nudge inspector, Rect/Square/Circle 1:1 locked PC key shapes, and UI-Mod HUD edge docking.",
-    "New Game Color Picker Fix: 60fps touch drag on Eye/Hair/Pants/Dye color sliders (bypasses SnappyMenus & 100ms throttle) with a floating UI-Mod-themed color loupe.",
-    "Tap-to-Move & Controls: fixed Hoe dirt digging and diagonal planting/watering; Auto-Tool auto-enables in Tap-to-Move (default OFF in Joystick modes); removed Auto-Repeat; redesigned Settings menu."
+    "Real Harmony Engine (0% JIT): New Mono 8.0.33 Interpreter Detour engine with selective no-inline runs C# Harmony mods (Portraiture, SpaceCore, UI Info Suite 2, CJB, GMCM, etc.) on stock iOS 14-27+ without JIT.",
+    "Real Harmony Engine (ARM64 JIT): 5-tier native ARM64 JIT Harmony patcher (MAP_JIT/APRR, RWX, Strict W^X, iOS 26/27 TXM Mirrored Pool) with 16B & 4B short-method trampolines.",
+    "Safe Mode & Cleanup: Added Harmony Mod Engine ON/OFF toggle in Settings -> Engine (default ON) and neutralized ~45 legacy dormant host patches for full stability."
   ],
   "summary_vi": [
-    "Chỉnh Layout Nam Châm & Hình Dạng Nút: hút nam châm có đường căn sáng + rung Taptic, chụm 2 ngón đổi cỡ, Hoàn tác 25 bước, thanh tinh chỉnh từng px, chọn hình Chữ nhật / Vuông / Tròn khóa tỉ lệ 1:1 và tương thích hút viền UI Mod.",
-    "Sửa chọn màu tạo nhân vật: kéo mượt 60fps thanh màu Mắt/Tóc/Quần/Nhuộm (vượt khóa SnappyMenus) kèm kính lúp xem trước màu theo theme UI Mod.",
-    "Chạm đi & Menu mới: sửa cuốc đất và trồng/tưới chéo chuẩn ô; Auto-Tool tự bật khi chọn Chạm đi (mặc định tắt ở Joystick); xóa Auto-Repeat; bố cục lại menu cài đặt."
+    "Nhân Harmony thực (0% JIT): Nhân Mono 8.0.33 Interpreter Detour mới chạy trực tiếp Mod C# Harmony (Portraiture, SpaceCore, UI Info Suite 2, CJB, GMCM...) trên iOS 14-27+ gốc không cần JIT.",
+    "Nhân Harmony thực (ARM64 JIT): Vá mã máy ARM64 gốc 5 tầng (MAP_JIT/APRR, RWX, Strict W^X, iOS 26/27 TXM) kèm trampoline 16B & 4B cho hàm ngắn.",
+    "Chế độ an toàn & Làm sạch: Thêm công tắc bật/tắt Harmony Mod Engine tại Cài đặt -> Hiệu năng (mặc định BẬT) và vô hiệu hóa ~45 patch host cũ tránh xung đột."
   ]
 }

@@ -586,6 +586,22 @@ static NSString *syncBundledSmapi(NSString *docsPath) {
             }
 
             if (!reason && dir(srcInternal)) {
+                // Ensure v3.0.0 real Harmony & MonoMod.Common always replace legacy v2.0.x stub DLLs on upgrade
+                for (NSString *hDll in @[@"0Harmony.dll", @"MonoMod.Common.dll"]) {
+                    NSString *srcH = join(srcInternal, hDll);
+                    NSString *dstH = join(dstInternal, hDll);
+                    if ([fm() fileExistsAtPath:srcH]) {
+                        NSData *sd = [NSData dataWithContentsOfFile:srcH options:NSDataReadingMappedIfSafe error:nil];
+                        NSData *dd = (!dir(dstH) && [fm() fileExistsAtPath:dstH]) ? [NSData dataWithContentsOfFile:dstH options:NSDataReadingMappedIfSafe error:nil] : nil;
+                        if (!dd || dd.length != sd.length || ![hashData(dd) isEqualToString:hashData(sd)]) {
+                            reason = @"harmony-v3-sync";
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (!reason && dir(srcInternal)) {
                 NSDirectoryEnumerator *chkEn = [fm() enumeratorAtPath:srcInternal];
                 for (NSString *rel in chkEn) {
                     if (![chkEn.fileAttributes.fileType isEqualToString:NSFileTypeRegular]) continue;
@@ -2500,10 +2516,10 @@ static NSArray<NSDictionary *> *sdvDiagnoseMods(NSString *root) {
                     SDVL(@"Garden Launcher runs Stardew Valley PC 1.6.15 — install the official PC version from Nexus Mods instead of SMAPI Android (-nrt) forks.", @"Garden Launcher chạy lõi Stardew Valley PC 1.6.15 — khuyên tải bản PC chính thức từ Nexus Mods thay vì bản fork SMAPI Android (-nrt)."), nil);
             }
             if (entryDll.length) {
-                if ([uidLow containsString:@"portraiture"] || [uidLow containsString:@"hdportraits"] || [uidLow containsString:@"hd.portraits"]) {
+                if (([uidLow containsString:@"portraiture"] || [uidLow containsString:@"hdportraits"] || [uidLow containsString:@"hd.portraits"]) && !sdv_harmony_is_enabled()) {
                     addIssue([@"harmonyportrait:" stringByAppendingString:uidLow], @"warn",
-                        [NSString stringWithFormat:SDVL(@"Portrait mod requires Harmony/JIT: %@", @"Mod chân dung cần Harmony/JIT: %@"), dispName],
-                        SDVL(@"In 0% JIT iOS mode, Portraiture / HD Portraits cannot hook portrait rendering. Use a standard Content Patcher ([CP]) portrait pack instead.", @"Trên iOS 0% JIT (không bật Harmony), Portraiture / HD Portraits không thể móc nối vẽ chân dung. Hãy dùng gói chân dung dạng Content Patcher ([CP]) chuẩn."), nil);
+                        [NSString stringWithFormat:SDVL(@"Portrait mod needs Harmony Engine enabled: %@", @"Mod chân dung cần bật Harmony Engine: %@"), dispName],
+                        SDVL(@"Harmony Engine is currently OFF (Safe Mode). Turn on Harmony Mod Engine in Controls & Engine → Engine, or use a standard Content Patcher ([CP]) portrait pack.", @"Harmony Engine hiện đang TẮT (Chế độ An toàn). Hãy bật lại Harmony Mod Engine ở mục Điều khiển & Máy → Hiệu năng, hoặc dùng gói chân dung [CP] chuẩn."), nil);
                 }
                 NSString *dllFull = join(packDir, entryDll);
                 if (![fm() fileExistsAtPath:dllFull]) {
@@ -2809,10 +2825,21 @@ static NSArray<NSDictionary *> *sdvDiagnoseMods(NSString *root) {
         if (harmonyMods.count > showN) {
             sample = [NSString stringWithFormat:SDVL(@"%@ (+%lu more)", @"%@ (+%lu mod khác)"), sample, (unsigned long)(harmonyMods.count - showN)];
         }
-        addIssue(@"harmony0jit:summary", @"info",
-            [NSString stringWithFormat:SDVL(@"0%% JIT Info (%lu C# mods call Harmony)", @"Thông tin 0%% JIT (%lu mod C# có gọi Harmony)"), (unsigned long)harmonyMods.count],
-            [NSString stringWithFormat:SDVL(@"Includes: %@. Standard SMAPI events & Content Patcher ([CP]) packs work normally; Harmony hooks are safely skipped to prevent crashes.", @"Gồm: %@. Phần sự kiện SMAPI & gói Content Patcher ([CP]) vẫn hoạt động bình thường; chỉ các móc nối Harmony C# bên trong được bỏ qua tự động để không văng game."), sample],
-            nil);
+        int hMode = sdv_harmony_get_mode();
+        if (hMode > 0) {
+            NSString *modeLabel = (hMode == 2)
+                ? SDVL(@"ARM64 Native JIT Detour", @"ARM64 Native JIT Detour")
+                : SDVL(@"0% JIT Interpreter Detour", @"0% JIT Interpreter Detour");
+            addIssue(@"harmony0jit:summary", @"info",
+                [NSString stringWithFormat:SDVL(@"Harmony Engine Active (%lu C# mods · %@)", @"Harmony Engine đang bật (%lu mod C# · %@)"), (unsigned long)harmonyMods.count, modeLabel],
+                [NSString stringWithFormat:SDVL(@"Includes: %@. Real Harmony patching is active (%d active detours). If a specific mod crashes, you can toggle Safe Mode OFF in Controls & Engine → Engine.", @"Gồm: %@. Cơ chế móc nối Harmony thật đang chạy (%d móc nối đang hoạt động). Nếu có mod cũ bị văng, bạn có thể tắt Harmony ở Điều khiển & Máy → Hiệu năng."), sample, sdv_harmony_get_detour_count()],
+                nil);
+        } else {
+            addIssue(@"harmony0jit:summary", @"info",
+                [NSString stringWithFormat:SDVL(@"Harmony Safe Mode OFF (%lu C# mods skipped)", @"Harmony đang TẮT (%lu mod C# bị bỏ qua)"), (unsigned long)harmonyMods.count],
+                [NSString stringWithFormat:SDVL(@"Includes: %@. Harmony Engine is turned OFF in Settings. Enable Harmony Mod Engine in Controls & Engine → Engine and restart to activate full C# mod features.", @"Gồm: %@. Bạn đang tắt Harmony Engine trong Cài đặt. Bật lại ở Điều khiển & Máy → Hiệu năng rồi mở lại app để chạy đầy đủ tính năng mod C#."), sample],
+                nil);
+        }
     }
 
     // 7. Optional OTA Live Compatibility Rules (.garden/extra_mod_rules.json)
@@ -3336,8 +3363,26 @@ static NSDictionary *plan(NSString *root, NSString *stage, NSArray *preferences,
 // ============================================================================
 // GARDEN LAUNCHER UPDATE CHECKER + OTA HOT-PATCH ENGINE (0% IPA Re-Signing!)
 // ============================================================================
-#define kSDVAppVersion @"2.0.6.1"
-#define kSDVAppBuild   20601
+#define kSDVAppVersion @"3.0.0"
+#define kSDVAppBuild   30000
+
+static BOOL sdvHarmonyEngineEnabledForDocs(NSString *docsPath) {
+    if (!docsPath.length) return YES;
+    NSString *p = join(sdvHiddenGardenDir(docsPath), @"harmony_engine.cfg");
+    NSString *raw = [NSString stringWithContentsOfFile:p encoding:NSUTF8StringEncoding error:nil];
+    if (!raw.length) return YES; // Default ON in v3.0.0
+    NSString *t = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+    return !([t hasPrefix:@"0"] || [t isEqualToString:@"false"] || [t isEqualToString:@"off"]);
+}
+
+static void sdvSetHarmonyEngineEnabledForDocs(BOOL enabled, NSString *docsPath) {
+    if (!docsPath.length) return;
+    NSString *gdir = sdvHiddenGardenDir(docsPath);
+    [fm() createDirectoryAtPath:gdir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *p = join(gdir, @"harmony_engine.cfg");
+    sdvPrepareWritableFileTarget(p);
+    [(enabled ? @"1\n" : @"0\n") writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
 static NSString *const kSDVUpdateNotification = @"SDVLauncherUpdateDidChangeNotification";
 static NSString *const kSDVDismissedUpdatePrefKey = @"sdv_dismissed_update_id";
 static NSString *const kSDVDefaultDiscordURL = @"https://discord.gg/tuTKv9xQ2Z";

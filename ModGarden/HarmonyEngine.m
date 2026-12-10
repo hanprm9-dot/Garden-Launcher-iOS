@@ -1,0 +1,616 @@
+// ============================================================================
+// Garden Launcher iOS v3.0.0 — Universal Dual Harmony Engine
+//   Mode 1 (0% JIT):     Mono 8.0.33 Interpreter Detour via MINT_TIER_ENTER_METHOD
+//                        + selective hot_reload no_inline (0% RX memory writes,
+//                        works on stock iOS 14–27+ & LiveContainer without JIT!)
+//   Mode 2 (ARM64 JIT):  Delegates to SDViOS_JIT 5-tier ARM64 native code patcher
+//                        (supports MAP_JIT/APRR, RWX, Strict W^X, iOS 26/27 TXM!)
+// ============================================================================
+#import <Foundation/Foundation.h>
+#import <os/lock.h>
+#import <dlfcn.h>
+#import <stdint.h>
+#import <string.h>
+#import <stdio.h>
+#import <fcntl.h>
+#import <unistd.h>
+
+// Minimal-SDK-safe Darwin ARM64 Mach-O & dyld declarations (standard Apple libSystem ABI)
+#define SDV_MH_MAGIC_64    0xfeedfacfu
+#define SDV_LC_SEGMENT_64  0x19u
+
+typedef struct {
+    uint32_t magic;
+    int32_t  cputype;
+    int32_t  cpusubtype;
+    uint32_t filetype;
+    uint32_t ncmds;
+    uint32_t sizeofcmds;
+    uint32_t flags;
+    uint32_t reserved;
+} sdv_mach_header_64;
+
+typedef struct {
+    uint32_t cmd;
+    uint32_t cmdsize;
+} sdv_load_command;
+
+typedef struct {
+    uint32_t cmd;
+    uint32_t cmdsize;
+    char     segname[16];
+    uint64_t vmaddr;
+    uint64_t vmsize;
+    uint64_t fileoff;
+    uint64_t filesize;
+    int32_t  maxprot;
+    int32_t  initprot;
+    uint32_t nsects;
+    uint32_t flags;
+} sdv_segment_command_64;
+
+extern uint32_t    _dyld_image_count(void);
+extern const void *_dyld_get_image_header(uint32_t image_index);
+extern intptr_t    _dyld_get_image_vmaddr_slide(uint32_t image_index);
+extern const char *_dyld_get_image_name(uint32_t image_index);
+
+// ---- Shared JIT Backend Registration Function Types ----
+typedef int (*sdv_jit_detour_fn)(void *orig_method, void *repl_method);
+typedef int (*sdv_jit_undetour_fn)(void *orig_method);
+typedef int (*sdv_jit_int_fn)(void);
+
+static sdv_jit_detour_fn   gHarmonyJitDetour   = NULL;
+static sdv_jit_undetour_fn gHarmonyJitUndetour = NULL;
+static sdv_jit_int_fn      gHarmonyJitEnabled  = NULL;
+static sdv_jit_int_fn      gHarmonyJitCount    = NULL;
+
+// Called directly by SDViOS_JIT at startup (works on SideStore, TrollStore & LiveContainer!)
+__attribute__((visibility("default")))
+void sdv_harmony_register_jit_backend(
+    sdv_jit_detour_fn detour_fn,
+    sdv_jit_undetour_fn undetour_fn,
+    sdv_jit_int_fn enabled_fn,
+    sdv_jit_int_fn count_fn
+) {
+    gHarmonyJitDetour   = detour_fn;
+    gHarmonyJitUndetour = undetour_fn;
+    gHarmonyJitEnabled  = enabled_fn;
+    gHarmonyJitCount    = count_fn;
+}
+
+// ---- Exact Disassembly-Proven .NET 8.0.33 (da7a9beab) orig SDViOS Constants ----
+#define SDV_ORIG_VA_GET_IMETHOD       0x1002dbdacULL
+#define SDV_ORIG_VA_TRANSFORM_METHOD  0x1002f5970ULL
+#define SDV_ORIG_VA_TIER_UP_ENTER     0x1003083d0ULL
+#define SDV_ORIG_VA_ERROR_CLEANUP     0x1001be1d0ULL
+#define SDV_ORIG_VA_HR_FN_TABLE       0x1005f88b0ULL
+#define SDV_ORIG_VA_HR_STUB_ENABLED   0x1001aab10ULL
+#define SDV_ORIG_VA_HR_STUB_NOINLINE  0x1001aab20ULL
+#define SDV_ORIG_VA_HR_DISABLED_CACHE 0x10062dfd0ULL
+
+// Exact InterpMethod field offsets proven from ios_mono/libmonosgen-2.0.a & orig SDViOS
+#define SDV_IM_OFF_METHOD       0x00u
+#define SDV_IM_OFF_CODE         0x10u
+#define SDV_IM_OFF_STACK_SIZE   0x90u
+#define SDV_IM_OFF_ALLOCA_SIZE  0x94u
+#define SDV_IM_OFF_TRANSFORMED  0x9cu
+#define SDV_IM_OFF_PARAM_COUNT  0xa0u
+#define SDV_IM_OFF_HASTHIS      0xa4u
+#define SDV_IM_OFF_CODE_TYPE    0xacu
+#define SDV_IM_OFF_ENTRY_COUNT  0xb4u
+#define SDV_IM_OFF_OPTIMIZED    0xb8u
+
+// Exact MonoMethod / MonoClass / MonoImage field offsets proven from ios_mono/libmonosgen-2.0.a
+#define SDV_MONO_METHOD_KLASS_OFF  0x08u
+#define SDV_MONO_CLASS_IMAGE_OFF   0x38u
+#define SDV_MONO_IMAGE_NAME_OFF    0x30u
+
+#define SDV_IM_CODE_INTERP   0
+#define SDV_IM_CODE_COMPILED 1
+#define SDV_IM_CODE_UNKNOWN  2
+
+// Exact MINT opcodes proven from mintops.c.o:
+//   0x0273 (627) = MINT_TIER_ENTER_METHOD (oplen = 1)
+//   0x0297 (663) = MINT_NOP (oplen = 1)
+//   0x0004 (  4) = MINT_RET_VOID (oplen = 1)
+static const uint16_t kSdvInterpTierRedirectCode[4] = {
+    0x0273u, 0x0297u, 0x0297u, 0x0004u
+};
+
+typedef void *(*sdv_mono_interp_get_imethod_fn)(void *mono_method);
+typedef void  (*sdv_mono_interp_transform_method_fn)(void *imethod, void *context, void *mono_error);
+typedef void  (*sdv_mono_error_cleanup_fn)(void *mono_error);
+
+typedef struct {
+    void *orig_method;
+    void *orig_im;
+    void *cur_repl_im;
+    const uint16_t *saved_code;
+    uint32_t saved_stack_size;
+    uint32_t saved_alloca_size;
+    int32_t  saved_transformed;
+    int32_t  saved_code_type;
+    int      active;
+} SdvInterpDetourSlot;
+
+#define SDV_MAX_INTERP_DETOURS 2048
+
+static os_unfair_lock gHarmonyLock = OS_UNFAIR_LOCK_INIT;
+static SdvInterpDetourSlot gInterpDetours[SDV_MAX_INTERP_DETOURS];
+static int gInterpDetourUsed = 0;
+static volatile int32_t gInterpDetourActiveCount = 0;
+
+static volatile int32_t gHarmonyConfigEnabled = 1; // Default ON (user can disable Safe Mode in Settings)
+static volatile int32_t gHarmonyInterpReady   = 0;
+static volatile int32_t gHarmonyMode          = 0; // 0=Off/Uninit, 1=0% JIT Interp, 2=ARM64 JIT
+static char gHarmonyLogPath[1024] = {0};
+
+static sdv_mono_interp_get_imethod_fn      gFnGetImethod      = NULL;
+static sdv_mono_interp_transform_method_fn gFnTransformMethod = NULL;
+static sdv_mono_error_cleanup_fn           gFnErrorCleanup    = NULL;
+static volatile int32_t                   *gPtrHrDisabledFlag = NULL;
+
+static inline void *sdvImReadPtr(void *im, uint32_t off) {
+    void *v = NULL;
+    memcpy(&v, (const uint8_t *)im + off, sizeof(v));
+    return v;
+}
+static inline void sdvImWritePtr(void *im, uint32_t off, const void *v) {
+    memcpy((uint8_t *)im + off, &v, sizeof(v));
+}
+static inline uint32_t sdvImReadU32(void *im, uint32_t off) {
+    uint32_t v = 0;
+    memcpy(&v, (const uint8_t *)im + off, sizeof(v));
+    return v;
+}
+static inline void sdvImWriteU32(void *im, uint32_t off, uint32_t v) {
+    memcpy((uint8_t *)im + off, &v, sizeof(v));
+}
+static inline int32_t sdvImReadI32(void *im, uint32_t off) {
+    int32_t v = 0;
+    memcpy(&v, (const uint8_t *)im + off, sizeof(v));
+    return v;
+}
+static inline void sdvImWriteI32(void *im, uint32_t off, int32_t v) {
+    memcpy((uint8_t *)im + off, &v, sizeof(v));
+}
+
+static void sdvHarmonyLogLine(const char *msg) {
+    if (!msg || !gHarmonyLogPath[0]) return;
+    int fd = open(gHarmonyLogPath, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) {
+        (void)write(fd, msg, strlen(msg));
+        (void)write(fd, "\n", 1);
+        close(fd);
+    }
+}
+
+static const char *sdvGetMethodAssemblyName(void *mono_method) {
+    if (!mono_method) return NULL;
+    void *klass = sdvImReadPtr(mono_method, SDV_MONO_METHOD_KLASS_OFF);
+    if (!klass) return NULL;
+    void *image = sdvImReadPtr(klass, SDV_MONO_CLASS_IMAGE_OFF);
+    if (!image) return NULL;
+    return (const char *)sdvImReadPtr(image, SDV_MONO_IMAGE_NAME_OFF);
+}
+
+// Selective hot_reload hooks for 0% JIT Mono Interpreter:
+// - Keeps 100% full-speed inlining for .NET BCL (System.*, Microsoft.*, mscorlib, netstandard, JSON/Cecil)
+// - Forbids inlining for Stardew Valley, GameData, xTile, MonoGame, SMAPI, and ALL Mod DLLs!
+static int sdv_hr_update_enabled(int *flags) {
+    if (flags) *flags = 0;
+    return (__atomic_load_n(&gHarmonyConfigEnabled, __ATOMIC_RELAXED) &&
+            __atomic_load_n(&gHarmonyInterpReady, __ATOMIC_RELAXED)) ? 1 : 0;
+}
+
+static int sdv_hr_no_inline(void *caller, void *callee) {
+    (void)caller;
+    if (!__atomic_load_n(&gHarmonyConfigEnabled, __ATOMIC_RELAXED) || !callee) return 0;
+    const char *name = sdvGetMethodAssemblyName(callee);
+    if (!name || !name[0]) return 0;
+    // Allow full-speed Interpreter inlining for .NET BCL & tooling assemblies (0% FPS loss on List/Dict/Math/String!)
+    if (strncmp(name, "System.", 7) == 0 ||
+        strncmp(name, "Microsoft.", 10) == 0 ||
+        strcmp(name, "mscorlib") == 0 ||
+        strcmp(name, "netstandard") == 0 ||
+        strcmp(name, "0Harmony") == 0 ||
+        strcmp(name, "MonoMod.Common") == 0 ||
+        strcmp(name, "Mono.Cecil") == 0 ||
+        strcmp(name, "Newtonsoft.Json") == 0) {
+        return 0;
+    }
+    return 1; // Protect Stardew Valley, MonoGame.Framework, SMAPI & all Mods from being inlined away!
+}
+
+// Safely verifies that a loaded Mach-O image's __TEXT and __DATA cover our target VAs before dereferencing
+static int sdvMachoCoversRange(const sdv_mach_header_64 *mh, uint64_t va_start, uint64_t va_len) {
+    if (!mh || mh->magic != SDV_MH_MAGIC_64) return 0;
+    const uint8_t *p = (const uint8_t *)mh + sizeof(sdv_mach_header_64);
+    for (uint32_t i = 0; i < mh->ncmds; i++) {
+        const sdv_load_command *lc = (const sdv_load_command *)p;
+        if (lc->cmdsize == 0) break;
+        if (lc->cmd == SDV_LC_SEGMENT_64) {
+            const sdv_segment_command_64 *seg = (const sdv_segment_command_64 *)p;
+            if (va_start >= seg->vmaddr && (va_start + va_len) <= (seg->vmaddr + seg->vmsize)) {
+                return 1;
+            }
+        }
+        p += lc->cmdsize;
+    }
+    return 0;
+}
+
+static int sdvVerifyCodeWords(uintptr_t addr, uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3) {
+    const uint32_t *ins = (const uint32_t *)addr;
+    return (ins[0] == w0 && ins[1] == w1 && ins[2] == w2 && ins[3] == w3);
+}
+
+static int sdvTryResolveJitBackend(void) {
+    if (gHarmonyJitDetour) return 1;
+    // Fallback dynamic lookup if SDViOS_JIT was loaded with global symbols
+    sdv_jit_detour_fn d = (sdv_jit_detour_fn)dlsym(RTLD_DEFAULT, "sdv_jit_harmony_detour");
+    if (d) {
+        gHarmonyJitDetour   = d;
+        gHarmonyJitUndetour = (sdv_jit_undetour_fn)dlsym(RTLD_DEFAULT, "sdv_jit_harmony_undetour");
+        gHarmonyJitEnabled  = (sdv_jit_int_fn)dlsym(RTLD_DEFAULT, "sdv_jit_harmony_is_enabled");
+        gHarmonyJitCount    = (sdv_jit_int_fn)dlsym(RTLD_DEFAULT, "sdv_jit_harmony_get_detour_count");
+        return 1;
+    }
+    return 0;
+}
+
+static int sdvReadHarmonyConfigFlag(NSString *docsPath) {
+    if (!docsPath.length) return 1;
+    NSString *cfgPath = [[docsPath stringByAppendingPathComponent:@".garden"] stringByAppendingPathComponent:@"harmony_engine.cfg"];
+    NSString *raw = [NSString stringWithContentsOfFile:cfgPath encoding:NSUTF8StringEncoding error:nil];
+    if (!raw.length) return 1; // Default ON in v3.0.0!
+    NSString *trimmed = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([trimmed hasPrefix:@"0"] || [trimmed.lowercaseString isEqualToString:@"false"] || [trimmed.lowercaseString isEqualToString:@"off"]) {
+        return 0;
+    }
+    return 1;
+}
+
+// Called from startGardenControls() in Embedded.m BEFORE main() / mono_jit_init()!
+static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
+    if (docsPath.length) {
+        NSString *errDir = [docsPath stringByAppendingPathComponent:@"ErrorLogs"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:errDir withIntermediateDirectories:YES attributes:nil error:nil];
+        snprintf(gHarmonyLogPath, sizeof(gHarmonyLogPath), "%s/harmony-status.log", errDir.UTF8String);
+        unlink(gHarmonyLogPath);
+    }
+
+    int cfgOn = sdvReadHarmonyConfigFlag(docsPath);
+    __atomic_store_n(&gHarmonyConfigEnabled, cfgOn, __ATOMIC_RELEASE);
+
+    // 1. Check if running inside SDViOS_JIT (ARM64 Native JIT build)
+    if (sdvTryResolveJitBackend()) {
+        __atomic_store_n(&gHarmonyMode, cfgOn ? 2 : 0, __ATOMIC_RELEASE);
+        setenv("GARDEN_HARMONY_ENABLED", cfgOn ? "1" : "0", 1);
+        setenv("GARDEN_HARMONY_MODE", cfgOn ? "jit" : "off", 1);
+        sdvHarmonyLogLine(cfgOn
+            ? "[GardenHarmony v3.0.0] Detected SDViOS_JIT -> ARM64 Native 5-Tier JIT Harmony Engine ACTIVE."
+            : "[GardenHarmony v3.0.0] Detected SDViOS_JIT -> Harmony Engine DISABLED (Safe Mode).");
+        return;
+    }
+
+    // 2. 0% JIT build: scan loaded dyld images to find orig SDViOS (works on SideStore, TrollStore & LiveContainer!)
+    uint32_t imgCount = _dyld_image_count();
+    intptr_t foundSlide = 0;
+    int foundOrig = 0;
+    for (uint32_t pass = 0; pass < 2 && !foundOrig; pass++) {
+        for (uint32_t i = 0; i < imgCount; i++) {
+            const char *iname = _dyld_get_image_name(i);
+            if (!iname) continue;
+            // Pass 0: prioritize SDViOS executable path or image 0; Pass 1: check any remaining image
+            if (pass == 0) {
+                if (i != 0 && !strstr(iname, "/SDViOS")) continue;
+            }
+            const sdv_mach_header_64 *mh = (const sdv_mach_header_64 *)_dyld_get_image_header(i);
+            if (!mh || mh->magic != SDV_MH_MAGIC_64) continue;
+            if (!sdvMachoCoversRange(mh, SDV_ORIG_VA_GET_IMETHOD, 16)) continue;
+            if (!sdvMachoCoversRange(mh, SDV_ORIG_VA_TRANSFORM_METHOD, 16)) continue;
+            if (!sdvMachoCoversRange(mh, SDV_ORIG_VA_TIER_UP_ENTER, 16)) continue;
+            if (!sdvMachoCoversRange(mh, SDV_ORIG_VA_HR_FN_TABLE, 48)) continue;
+            if (!sdvMachoCoversRange(mh, SDV_ORIG_VA_HR_DISABLED_CACHE, 4)) continue;
+
+            intptr_t slide = _dyld_get_image_vmaddr_slide(i);
+            if (!sdvVerifyCodeWords((uintptr_t)(SDV_ORIG_VA_GET_IMETHOD + slide),
+                                    0xa9bc5ff8u, 0xa90157f6u, 0xa9024ff4u, 0xa9037bfdu)) continue;
+            if (!sdvVerifyCodeWords((uintptr_t)(SDV_ORIG_VA_TRANSFORM_METHOD + slide),
+                                    0xd10503ffu, 0xa90f67fau, 0xa9105ff8u, 0xa91157f6u)) continue;
+            if (!sdvVerifyCodeWords((uintptr_t)(SDV_ORIG_VA_TIER_UP_ENTER + slide),
+                                    0xa9be4ff4u, 0xa9017bfdu, 0x910043fdu, 0xaa0103f4u)) continue;
+
+            void **hrTable = (void **)(uintptr_t)(SDV_ORIG_VA_HR_FN_TABLE + slide);
+            if ((uintptr_t)hrTable[0] != 1u) continue;
+            if ((uintptr_t)hrTable[3] != (uintptr_t)(SDV_ORIG_VA_HR_STUB_ENABLED + slide)) continue;
+            if ((uintptr_t)hrTable[4] != (uintptr_t)(SDV_ORIG_VA_HR_STUB_NOINLINE + slide)) continue;
+
+            foundSlide = slide;
+            foundOrig = 1;
+            break;
+        }
+    }
+
+    if (!foundOrig) {
+        __atomic_store_n(&gHarmonyInterpReady, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&gHarmonyMode, 0, __ATOMIC_RELEASE);
+        setenv("GARDEN_HARMONY_ENABLED", "0", 1);
+        setenv("GARDEN_HARMONY_MODE", "unsupported", 1);
+        sdvHarmonyLogLine("[GardenHarmony v3.0.0] Binary fingerprint did not match orig 0% JIT SDViOS (waiting for JIT registration or staying safe-disabled).");
+        return;
+    }
+
+    gFnGetImethod      = (sdv_mono_interp_get_imethod_fn)(uintptr_t)(SDV_ORIG_VA_GET_IMETHOD + foundSlide);
+    gFnTransformMethod = (sdv_mono_interp_transform_method_fn)(uintptr_t)(SDV_ORIG_VA_TRANSFORM_METHOD + foundSlide);
+    gFnErrorCleanup    = (sdv_mono_error_cleanup_fn)(uintptr_t)(SDV_ORIG_VA_ERROR_CLEANUP + foundSlide);
+    gPtrHrDisabledFlag = (volatile int32_t *)(uintptr_t)(SDV_ORIG_VA_HR_DISABLED_CACHE + foundSlide);
+
+    if (!cfgOn) {
+        __atomic_store_n(&gHarmonyInterpReady, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&gHarmonyMode, 0, __ATOMIC_RELEASE);
+        setenv("GARDEN_HARMONY_ENABLED", "0", 1);
+        setenv("GARDEN_HARMONY_MODE", "off", 1);
+        sdvHarmonyLogLine("[GardenHarmony v3.0.0] 0% JIT Harmony Engine DISABLED by user (Safe Mode).");
+        return;
+    }
+
+    // Arm selective no_inline in writable __DATA,__data BEFORE main()/mono_jit_init()!
+    void **hrTable = (void **)(uintptr_t)(SDV_ORIG_VA_HR_FN_TABLE + foundSlide);
+    hrTable[3] = (void *)sdv_hr_update_enabled;
+    hrTable[4] = (void *)sdv_hr_no_inline;
+    if (gPtrHrDisabledFlag) {
+        __atomic_store_n(gPtrHrDisabledFlag, 0, __ATOMIC_RELEASE);
+    }
+
+    __atomic_store_n(&gHarmonyInterpReady, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&gHarmonyMode, 1, __ATOMIC_RELEASE);
+    setenv("GARDEN_HARMONY_ENABLED", "1", 1);
+    setenv("GARDEN_HARMONY_MODE", "interp", 1);
+
+    char buf[256];
+    snprintf(buf, sizeof(buf),
+             "[GardenHarmony v3.0.0] 0%% JIT Mono Interpreter Detour Engine ACTIVE (slide=0x%llx, selective no-inline armed, 0%% RX writes).",
+             (unsigned long long)(uintptr_t)foundSlide);
+    sdvHarmonyLogLine(buf);
+}
+
+// ---- Public Exported P/Invoke API (called by v3-0Harmony.dll & SDVMobileControls.dll) ----
+
+__attribute__((visibility("default")))
+int sdv_harmony_is_enabled(void) {
+    if (sdvTryResolveJitBackend() && gHarmonyJitEnabled) {
+        return gHarmonyJitEnabled();
+    }
+    return (__atomic_load_n(&gHarmonyConfigEnabled, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&gHarmonyInterpReady, __ATOMIC_ACQUIRE)) ? 1 : 0;
+}
+
+__attribute__((visibility("default")))
+int sdv_harmony_get_mode(void) {
+    if (sdvTryResolveJitBackend()) {
+        return (gHarmonyJitEnabled && gHarmonyJitEnabled()) ? 2 : 0;
+    }
+    return (__atomic_load_n(&gHarmonyConfigEnabled, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&gHarmonyInterpReady, __ATOMIC_ACQUIRE)) ? 1 : 0;
+}
+
+__attribute__((visibility("default")))
+int sdv_harmony_get_detour_count(void) {
+    if (sdvTryResolveJitBackend() && gHarmonyJitCount) {
+        return gHarmonyJitCount();
+    }
+    return __atomic_load_n(&gInterpDetourActiveCount, __ATOMIC_ACQUIRE);
+}
+
+__attribute__((visibility("default")))
+void sdv_harmony_tick_maintenance(void) {
+    if (sdvTryResolveJitBackend()) return; // Not needed for ARM64 native JIT
+    if (!__atomic_load_n(&gHarmonyInterpReady, __ATOMIC_ACQUIRE)) return;
+
+    os_unfair_lock_lock(&gHarmonyLock);
+    for (int i = 0; i < gInterpDetourUsed; i++) {
+        if (gInterpDetours[i].active && gInterpDetours[i].orig_im) {
+            // Keep entry_count safely above INTERP_TIER_ENTRY_LIMIT (1000) and far below INT32_MAX
+            // so even 100+ hour sessions calling a hot patched method 60k/sec never wrap int32!
+            sdvImWriteI32(gInterpDetours[i].orig_im, SDV_IM_OFF_ENTRY_COUNT, 100000);
+        }
+    }
+    os_unfair_lock_unlock(&gHarmonyLock);
+}
+
+static int sdvEnsureImethodTransformed(void *im) {
+    if (!im || !gFnTransformMethod) return -4;
+    if (sdvImReadI32(im, SDV_IM_OFF_TRANSFORMED) != 0 && sdvImReadPtr(im, SDV_IM_OFF_CODE) != NULL) {
+        return 0;
+    }
+    uint8_t errBuf[128];
+    memset(errBuf, 0, sizeof(errBuf));
+    gFnTransformMethod(im, NULL, errBuf);
+    uint16_t errCode = 0;
+    memcpy(&errCode, errBuf, sizeof(errCode));
+    if (errCode != 0) {
+        if (gFnErrorCleanup) gFnErrorCleanup(errBuf);
+        return -4;
+    }
+    if (sdvImReadI32(im, SDV_IM_OFF_TRANSFORMED) == 0 || sdvImReadPtr(im, SDV_IM_OFF_CODE) == NULL) {
+        return -4;
+    }
+    return 0;
+}
+
+__attribute__((visibility("default")))
+int sdv_harmony_detour(void *orig_method, void *repl_method) {
+    if (!orig_method || !repl_method || orig_method == repl_method) return -1;
+
+    // ARM64 JIT path (delegates to SDViOS_JIT 5-tier native ARM64 patcher)
+    if (sdvTryResolveJitBackend()) {
+        return gHarmonyJitDetour(orig_method, repl_method);
+    }
+
+    // 0% JIT Mono Interpreter path
+    if (!__atomic_load_n(&gHarmonyConfigEnabled, __ATOMIC_ACQUIRE)) return -2;
+    if (!__atomic_load_n(&gHarmonyInterpReady, __ATOMIC_ACQUIRE) || !gFnGetImethod || !gFnTransformMethod) return -2;
+
+    if (gPtrHrDisabledFlag && __atomic_load_n(gPtrHrDisabledFlag, __ATOMIC_RELAXED) != 0) {
+        __atomic_store_n(gPtrHrDisabledFlag, 0, __ATOMIC_RELEASE);
+    }
+
+    os_unfair_lock_lock(&gHarmonyLock);
+
+    void *orig_im = gFnGetImethod(orig_method);
+    void *repl_im = gFnGetImethod(repl_method);
+    if (!orig_im || !repl_im || orig_im == repl_im) {
+        os_unfair_lock_unlock(&gHarmonyLock);
+        return -1;
+    }
+
+    // Runtime ABI self-verification: InterpMethod+0x00 MUST match MonoMethod*
+    if (sdvImReadPtr(orig_im, SDV_IM_OFF_METHOD) != orig_method ||
+        sdvImReadPtr(repl_im, SDV_IM_OFF_METHOD) != repl_method) {
+        os_unfair_lock_unlock(&gHarmonyLock);
+        sdvHarmonyLogLine("[GardenHarmony] ERROR: InterpMethod ABI self-check failed!");
+        return -5;
+    }
+
+    // Reject AOT-compiled methods (System.Private.CoreLib.aotdata.arm64) safely instead of misdirecting
+    int32_t origCodeType = sdvImReadI32(orig_im, SDV_IM_OFF_CODE_TYPE);
+    if (origCodeType == SDV_IM_CODE_COMPILED) {
+        os_unfair_lock_unlock(&gHarmonyLock);
+        return -3;
+    }
+
+    // Verify Harmony calling-convention stack slot compatibility
+    uint32_t origParams = sdvImReadU32(orig_im, SDV_IM_OFF_PARAM_COUNT);
+    uint32_t origThis   = sdvImReadU32(orig_im, SDV_IM_OFF_HASTHIS);
+    uint32_t replParams = sdvImReadU32(repl_im, SDV_IM_OFF_PARAM_COUNT);
+    uint32_t replThis   = sdvImReadU32(repl_im, SDV_IM_OFF_HASTHIS);
+    int sigOk = 0;
+    if (origThis && !replThis) {
+        sigOk = (replParams == origParams + 1u);
+    } else if (origThis == replThis) {
+        sigOk = (replParams == origParams);
+    }
+    if (!sigOk) {
+        os_unfair_lock_unlock(&gHarmonyLock);
+        return -5;
+    }
+
+    // Find or allocate tracking slot for orig_im
+    SdvInterpDetourSlot *slot = NULL;
+    for (int i = 0; i < gInterpDetourUsed; i++) {
+        if (gInterpDetours[i].orig_im == orig_im) {
+            slot = &gInterpDetours[i];
+            break;
+        }
+    }
+    if (!slot) {
+        if (gInterpDetourUsed >= SDV_MAX_INTERP_DETOURS) {
+            os_unfair_lock_unlock(&gHarmonyLock);
+            return -6;
+        }
+        slot = &gInterpDetours[gInterpDetourUsed++];
+        memset(slot, 0, sizeof(*slot));
+        slot->orig_method = orig_method;
+        slot->orig_im     = orig_im;
+    }
+
+    // 1. Transform repl_im first so its code, stack_size, alloca_size & data_items are 100% finalized
+    if (sdvEnsureImethodTransformed(repl_im) != 0) {
+        os_unfair_lock_unlock(&gHarmonyLock);
+        return -4;
+    }
+
+    // 2. On first detour of orig_im, ensure orig_im is ALSO transformed once so arg_offsets / param_types /
+    //    saved_code are 100% initialized by Mono before any caller enters orig_im!
+    if (!slot->active) {
+        if (sdvEnsureImethodTransformed(orig_im) != 0) {
+            os_unfair_lock_unlock(&gHarmonyLock);
+            return -4;
+        }
+        slot->saved_code        = (const uint16_t *)sdvImReadPtr(orig_im, SDV_IM_OFF_CODE);
+        slot->saved_stack_size  = sdvImReadU32(orig_im, SDV_IM_OFF_STACK_SIZE);
+        slot->saved_alloca_size = sdvImReadU32(orig_im, SDV_IM_OFF_ALLOCA_SIZE);
+        slot->saved_transformed = sdvImReadI32(orig_im, SDV_IM_OFF_TRANSFORMED);
+        slot->saved_code_type   = sdvImReadI32(orig_im, SDV_IM_OFF_CODE_TYPE);
+    } else if (slot->cur_repl_im && slot->cur_repl_im != repl_im) {
+        // Multi-mod stacking: forward any cached delegate pointing at the superseded replacement!
+        void *prev_im = slot->cur_repl_im;
+        uint32_t rStack  = sdvImReadU32(repl_im, SDV_IM_OFF_STACK_SIZE);
+        uint32_t rAlloca = sdvImReadU32(repl_im, SDV_IM_OFF_ALLOCA_SIZE);
+        if (rStack > sdvImReadU32(prev_im, SDV_IM_OFF_STACK_SIZE))
+            sdvImWriteU32(prev_im, SDV_IM_OFF_STACK_SIZE, rStack);
+        if (rAlloca > sdvImReadU32(prev_im, SDV_IM_OFF_ALLOCA_SIZE))
+            sdvImWriteU32(prev_im, SDV_IM_OFF_ALLOCA_SIZE, rAlloca);
+        sdvImWritePtr(prev_im, SDV_IM_OFF_OPTIMIZED, repl_im);
+        sdvImWriteI32(prev_im, SDV_IM_OFF_ENTRY_COUNT, 100000);
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        sdvImWritePtr(prev_im, SDV_IM_OFF_CODE, kSdvInterpTierRedirectCode);
+    }
+
+    // 3. Ensure repl_im itself never triggers recursive tiering
+    sdvImWritePtr(repl_im, SDV_IM_OFF_OPTIMIZED, NULL);
+    sdvImWriteI32(repl_im, SDV_IM_OFF_ENTRY_COUNT, 0);
+
+    // 4. Grow orig_im stack_size & alloca_size to >= repl_im BEFORE redirecting code!
+    uint32_t replStack  = sdvImReadU32(repl_im, SDV_IM_OFF_STACK_SIZE);
+    uint32_t replAlloca = sdvImReadU32(repl_im, SDV_IM_OFF_ALLOCA_SIZE);
+    if (replStack > sdvImReadU32(orig_im, SDV_IM_OFF_STACK_SIZE))
+        sdvImWriteU32(orig_im, SDV_IM_OFF_STACK_SIZE, replStack);
+    if (replAlloca > sdvImReadU32(orig_im, SDV_IM_OFF_ALLOCA_SIZE))
+        sdvImWriteU32(orig_im, SDV_IM_OFF_ALLOCA_SIZE, replAlloca);
+
+    // 5. Publish optimized_imethod & high entry_count BEFORE installing kSdvInterpTierRedirectCode (ARM64 release fence)
+    const char *origAsm = sdvGetMethodAssemblyName(orig_method);
+    if (!origAsm || strcmp(origAsm, "System.Private.CoreLib") != 0) {
+        sdvImWriteI32(orig_im, SDV_IM_OFF_CODE_TYPE, SDV_IM_CODE_INTERP);
+    }
+    sdvImWritePtr(orig_im, SDV_IM_OFF_OPTIMIZED, repl_im);
+    sdvImWriteI32(orig_im, SDV_IM_OFF_ENTRY_COUNT, 100000);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    sdvImWritePtr(orig_im, SDV_IM_OFF_CODE, kSdvInterpTierRedirectCode);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    sdvImWriteI32(orig_im, SDV_IM_OFF_TRANSFORMED, 1);
+
+    int wasActive = slot->active;
+    slot->cur_repl_im = repl_im;
+    slot->active = 1;
+    if (!wasActive) {
+        __atomic_fetch_add(&gInterpDetourActiveCount, 1, __ATOMIC_RELEASE);
+    }
+
+    os_unfair_lock_unlock(&gHarmonyLock);
+    return 0;
+}
+
+__attribute__((visibility("default")))
+int sdv_harmony_undetour(void *orig_method) {
+    if (!orig_method) return -1;
+
+    if (sdvTryResolveJitBackend() && gHarmonyJitUndetour) {
+        return gHarmonyJitUndetour(orig_method);
+    }
+
+    if (!__atomic_load_n(&gHarmonyInterpReady, __ATOMIC_ACQUIRE) || !gFnGetImethod) return -2;
+
+    os_unfair_lock_lock(&gHarmonyLock);
+    void *orig_im = gFnGetImethod(orig_method);
+    int restored = 0;
+    for (int i = 0; i < gInterpDetourUsed; i++) {
+        SdvInterpDetourSlot *slot = &gInterpDetours[i];
+        if (slot->active && slot->orig_im == orig_im && slot->saved_code) {
+            sdvImWritePtr(orig_im, SDV_IM_OFF_CODE, slot->saved_code);
+            __atomic_thread_fence(__ATOMIC_RELEASE);
+            sdvImWritePtr(orig_im, SDV_IM_OFF_OPTIMIZED, NULL);
+            sdvImWriteI32(orig_im, SDV_IM_OFF_ENTRY_COUNT, 0);
+            slot->cur_repl_im = NULL;
+            slot->active = 0;
+            __atomic_fetch_sub(&gInterpDetourActiveCount, 1, __ATOMIC_RELEASE);
+            restored = 1;
+            break;
+        }
+    }
+    os_unfair_lock_unlock(&gHarmonyLock);
+    return restored ? 0 : -1;
+}

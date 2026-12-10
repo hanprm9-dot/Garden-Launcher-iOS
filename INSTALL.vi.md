@@ -2,7 +2,7 @@
 
 [English](INSTALL.md) · **Tiếng Việt** · [← Trang chủ](README.vi.md)
 
-Trang này giúp bạn chọn cách cài đặt **Garden Launcher iOS (`v2.0.6.1`)** phù hợp nhất và nhập dữ liệu bản quyền **Stardew Valley PC 1.6.15** trên iPhone hoặc iPad.
+Trang này giúp bạn chọn cách cài đặt **Garden Launcher iOS (`v3.0.0`)** phù hợp nhất và nhập dữ liệu bản quyền **Stardew Valley PC 1.6.15** trên iPhone hoặc iPad.
 
 > [!WARNING]
 > Garden Launcher **chỉ hoạt động trên iOS / iPadOS 14.0 trở lên**. Không hỗ trợ iOS 13 trở xuống.
@@ -26,10 +26,10 @@ Nhấn vào tên bất kỳ phương pháp nào trong bảng dưới đây để
 
 > [!NOTE]
 > **0% JIT vs ⚡ ARM64 JIT — Nên tải file IPA nào?**
-> - **Bản chuẩn (`0% JIT`):** Chạy được trên **mọi** phương pháp cài phía trên mà không cần kích JIT hay kết nối debugger. Hỗ trợ Content Patcher (`[CP]`), Stardew Valley Expanded, Ridgeside Village, SpaceCore, shader tùy chỉnh (`.mgfxo`) và đa số Mod SMAPI.
->   - Dùng **`Garden-Launcher-2.0.6.1-iOS14-15.ipa`** cho **iOS 14.0 – 15.x**.
->   - Dùng **`Garden-Launcher-2.0.6.1-iOS16-27.ipa`** cho **iOS 16.0 – 27+**.
-> - **⚡ ARM64 JIT (`Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa`, iOS 16.0+):** Kích hoạt nhân ARM64 Mono JIT thực (đầy đủ hook C# Harmony + tải các gói mod nặng nhanh hơn nhiều) trên chip **A10–A19 & M1–M4** qua **LiveContainer + StikDebug**, **SideStore + StikDebug**, hoặc **TrollStore**.
+> - **Bản chuẩn (`0% JIT` + Nhân Harmony thực):** Chạy được trên **mọi** phương pháp cài phía trên mà không cần kích JIT hay kết nối debugger. Từ **`v3.0.0`**, chạy trực tiếp **Mod C# Harmony thực** (Portraiture, SpaceCore, UI Info Suite 2, CJB, GMCM, Stardew Valley Expanded, Ridgeside Village, shader tùy chỉnh...) ngay trên iOS 14–27+ gốc!
+>   - Dùng **`Garden-Launcher-3.0.0-iOS14-15.ipa`** cho **iOS 14.0 – 15.x**.
+>   - Dùng **`Garden-Launcher-3.0.0-iOS16-27.ipa`** cho **iOS 16.0 – 27+**.
+> - **⚡ ARM64 JIT (`Garden-Launcher-3.0.0-JIT-iOS16-27.ipa`, iOS 16.0+):** Kích hoạt nhân ARM64 Mono JIT thực + vá mã máy Harmony 5 tầng cho tốc độ tải modpack nặng và hiệu năng cao nhất trên chip **A10–A19 & M1–M4** qua **LiveContainer + StikDebug**, **SideStore + StikDebug**, hoặc **TrollStore**.
 
 ---
 
@@ -89,14 +89,14 @@ StardewValley/
 
 ---
 
-## Nâng Cấp An Toàn (`v1.x / v2.0.x` → `v2.0.6.1`)
+## Nâng Cấp An Toàn (`v1.x / v2.0.x` → `v3.0.0`)
 
 > [!CAUTION]
 > **TUYỆT ĐỐI KHÔNG xóa ứng dụng Garden Launcher cũ trước khi nâng cấp!** Gỡ app sẽ xóa toàn bộ Save, Mod, các ô QuickSave và Cài đặt bên trong thiết bị.
 
-1. Tải bản `v2.0.6.1` `.ipa` có **cùng Bundle ID** (`com.gardenlauncher.sdvios` cho 0% JIT, hoặc `com.gardenlauncher.sdvios.jit` cho JIT).
+1. Tải bản `v3.0.0` `.ipa` có **cùng Bundle ID** (`com.gardenlauncher.sdvios` cho 0% JIT, hoặc `com.gardenlauncher.sdvios.jit` cho JIT).
 2. Cài đè trực tiếp **lên trên** ứng dụng hiện có bằng TrollStore / SideStore / LiveContainer / Sideloadly / công cụ ký của bạn.
-3. Mở app — 100% Save, Mod, Hồ sơ Mod và Cài đặt được giữ nguyên vẹn.
+3. Mở app — 100% Save, Mod, Hồ sơ Mod và Cài đặt được giữ nguyên vẹn (`0Harmony.dll` & `MonoMod.Common.dll` tự cập nhật).
 
 ---
 

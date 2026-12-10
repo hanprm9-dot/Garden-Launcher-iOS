@@ -78,6 +78,10 @@ namespace SDVMobileControls
         private static GardenVoidDelegate _fnReportRenderedFrame;
         private static GardenGetSafeAreaDelegate _fnGetSafeAreaInsets;
         private static GardenSetIntDelegate _fnTriggerHaptic;
+        private static GardenVoidDelegate _fnHarmonyTickMaint;
+        private static GardenGetIntDelegate _fnHarmonyGetMode;
+        private static GardenGetIntDelegate _fnHarmonyGetCount;
+        private static int _harmonyMaintTicks;
         private static IntPtr _registeredDisplayLinkPtr;
         private static int _displayLinkCheckTicks;
         private static int _lastSentMpFlag = -1;
@@ -167,6 +171,15 @@ namespace SDVMobileControls
                 IntPtr pHap = BootDarwinDlsym(rtldDefault, "sdv_trigger_haptic");
                 if (pHap != IntPtr.Zero)
                     _fnTriggerHaptic = Marshal.GetDelegateForFunctionPointer<GardenSetIntDelegate>(pHap);
+                IntPtr pHm = BootDarwinDlsym(rtldDefault, "sdv_harmony_tick_maintenance");
+                if (pHm != IntPtr.Zero)
+                    _fnHarmonyTickMaint = Marshal.GetDelegateForFunctionPointer<GardenVoidDelegate>(pHm);
+                IntPtr pHmode = BootDarwinDlsym(rtldDefault, "sdv_harmony_get_mode");
+                if (pHmode != IntPtr.Zero)
+                    _fnHarmonyGetMode = Marshal.GetDelegateForFunctionPointer<GardenGetIntDelegate>(pHmode);
+                IntPtr pHcnt = BootDarwinDlsym(rtldDefault, "sdv_harmony_get_detour_count");
+                if (pHcnt != IntPtr.Zero)
+                    _fnHarmonyGetCount = Marshal.GetDelegateForFunctionPointer<GardenGetIntDelegate>(pHcnt);
             }
             catch { }
         }
@@ -510,8 +523,16 @@ namespace SDVMobileControls
             BindAllLoadedTouchVirtualPads("GameLaunched");
             EnsureGardenModHooksInstalled("GameLaunched");
             InstallMobileHarmonyPatches("GameLaunched");
-            InstallExternalInputHarmonyPatches("GameLaunched");
             TryRegisterGameDisplayLinkWithNative();
+            try
+            {
+                EnsureGardenNativeBridgeResolved();
+                int hMode = _fnHarmonyGetMode != null ? _fnHarmonyGetMode() : 0;
+                int hCnt = _fnHarmonyGetCount != null ? _fnHarmonyGetCount() : 0;
+                string hDesc = hMode == 2 ? "ARM64 Native JIT Detour" : (hMode == 1 ? "0% JIT Mono Interpreter Detour" : "Safe Mode (Disabled)");
+                _monitor?.Log($"[GardenHarmony v3.0.0] Active Engine: {hDesc} ({hCnt} active detours).", LogLevel.Info);
+            }
+            catch { }
             try { RamOptimizer?.OnGameLaunched(); } catch { }
         }
 
@@ -1245,6 +1266,11 @@ namespace SDVMobileControls
             FlushPendingPortraitSync();
             PollMailboxWatchdog();
             PollOpenAlAudioResumeWatchdog();
+            if (++_harmonyMaintTicks >= 1800)
+            {
+                _harmonyMaintTicks = 0;
+                try { _fnHarmonyTickMaint?.Invoke(); } catch { }
+            }
             if (!_audioDiagRanLaunch && ++_audioDiagTicks >= 120)
             {
                 _audioDiagRanLaunch = true;
@@ -1255,7 +1281,7 @@ namespace SDVMobileControls
                 _shaderDiagWaitingSave = false;
                 RunShaderDiagnostic("SaveLoaded+3s");
             }
-            if (BoundPadTypes.Count >= 2 && _monoGamePadHookBound && _extHarmonyPatchesInstalled && (_gardenHooksInstalled || PatchedTouchHookTypes.Count >= 1))
+            if (BoundPadTypes.Count >= 2 && _monoGamePadHookBound && _gardenHooksInstalled)
                 return;
             if (BoundPadTypes.Count > 0 && _retryTicks > 300)
                 return;
@@ -1263,7 +1289,6 @@ namespace SDVMobileControls
             {
                 BindAllLoadedTouchVirtualPads("UpdateTicked");
                 EnsureGardenModHooksInstalled("UpdateTicked");
-                InstallExternalInputHarmonyPatches("UpdateTicked");
             }
         }
 
@@ -1900,20 +1925,11 @@ namespace SDVMobileControls
                     null);
                 TryApply("FishingRod.DoFunction", mDoFunc, nameof(PrefixFishingRodDoFunction), null);
 
-                // 4. BobberBar Mobile-feel physics (damping + crisp reversal braking + gentle edge bounce)
+                // 4. BobberBar Mobile-feel physics (damping + crisp reversal braking + gentle edge bounce; tick-deduped)
                 MethodInfo mBobberUpd = typeof(BobberBar).GetMethod("update", instAny, null, new[] { typeof(GameTime) }, null);
                 TryApply("BobberBar.update", mBobberUpd, null, nameof(PostfixBobberBarUpdate));
 
-                // 5. Direct HUDMessage relocation when Vertical Toolbar is enabled (zero SpriteBatch restart, zero __state!)
-                MethodInfo mHudDraw = typeof(HUDMessage).GetMethod(
-                    "draw",
-                    instAny,
-                    null,
-                    new[] { typeof(SpriteBatch), typeof(int), typeof(int).MakeByRefType() },
-                    null);
-                TryApply("HUDMessage.draw", mHudDraw, nameof(PrefixHudMessageDraw), null);
-
-                // 6. Tap-to-Move right-click synthesis for ShippingBin.doAction, FishPond.doAction, Furniture & modded buildings
+                // 5. Tap-to-Move right-click synthesis for ShippingBin.doAction, FishPond.doAction, Furniture & modded buildings
                 MethodInfo mRightClick = typeof(Game1).GetMethod(
                     "didPlayerJustRightClick",
                     BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
@@ -1922,29 +1938,13 @@ namespace SDVMobileControls
                     null);
                 TryApply("Game1.didPlayerJustRightClick", mRightClick, null, nameof(PostfixDidPlayerJustRightClick));
 
-                // 7. Live boot asset-loading progress telemetry (zero runtime cost after boot finishes!)
-                try
-                {
-                    Type sCoreType = typeof(Mod).Assembly.GetType("StardewModdingAPI.Framework.SCore", throwOnError: false);
-                    MethodInfo mOnAsset = sCoreType?.GetMethod("OnAssetLoaded", instAny);
-                    TryApply("SCore.OnAssetLoaded", mOnAsset, null, nameof(PostfixSmapiAssetLoaded));
-                }
-                catch { }
-
-                // 8-9. Repair upstream v1.0.1 MonoGame iOS SoundBank.Exists (which returned false and muted all audio!)
-                //      while also returning a non-null CueDefinition so SVE Data/AudioChanges never throws NRE.
-                try
-                {
-                    _soundBankSoundsField = typeof(SoundBank).GetField("_sounds", instAny);
-                    MethodInfo mSbExists = typeof(SoundBank).GetMethod("Exists", instAny, null, new[] { typeof(string) }, null);
-                    TryApply("SoundBank.Exists", mSbExists, nameof(PrefixSoundBankExists), null);
-                    MethodInfo mSbGetCueDef = typeof(SoundBank).GetMethod("GetCueDefinition", instAny, null, new[] { typeof(string) }, null);
-                    TryApply("SoundBank.GetCueDefinition", mSbGetCueDef, nameof(PrefixSoundBankGetCueDefinition), null);
-                }
-                catch { }
+                // NOTE (v3.0.0): HUDMessage relocation (Zero-Harmony OnRenderingHud/OnRenderedHud),
+                // Boot Asset progress (SMAPI Content.AssetReady), and SoundBank.Exists/GetCueDefinition
+                // (patched directly in v7-monogame.dll) are intentionally NOT patched via Harmony
+                // so real Harmony v3.0.0 never double-applies HUD drawing or returns blank CueDefinitions!
 
                 _harmonyPatchesInstalled = true;
-                _monitor?.Log($"[{phase}] Installed {applied}/9 Mobile Harmony patches (FishingRod + BobberBar + Direct HUDMessage + TapAction RightClick + BootAssetProgress + SoundBank Audio Fix).", LogLevel.Info);
+                _monitor?.Log($"[{phase}] Installed {applied}/5 Mobile Harmony patches (FishingRod + BobberBar + TapAction RightClick).", LogLevel.Info);
             }
             catch (Exception ex)
             {

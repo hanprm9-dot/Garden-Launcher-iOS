@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.0] — 2026-12-10
+
+- **Real Harmony Engine for 0% JIT (`iOS 14–27+`)**: Built a native Mono 8.0.33 Interpreter Detour Engine (`MINT_TIER_ENTER_METHOD` + `InterpMethod->optimized_imethod` + selective `hot_reload` `no_inline` that keeps `.NET` BCL inlined at full speed while protecting game & mod methods). Runs full C# Harmony mods (Prefix, Postfix, Transpiler, Finalizer, Constructors, large structs, multi-mod stacking, `Unpatch`) with **0% executable memory writes** on stock iOS & LiveContainer — no JIT required.
+- **5-Tier Native ARM64 JIT Harmony Engine (`iOS 16–27+`)**: Added a dedicated native ARM64 code-patching backend supporting all 5 JIT tiers (Mode 1 `MAP_JIT`+APRR, Mode 2 RWX, Mode 3 Strict W^X, Mode 4 iOS 26 Non-TXM RW Mirror, Mode 5 iOS 26/27 TXM Mirrored Pool) with 16-byte `LDR X16, #8; BR X16` and 4-byte `B #imm26` short-method trampolines.
+- **Patched `0Harmony.dll` & `MonoMod.Common.dll` (`v3` Pipeline)**: Aligned `MonoMod.Common` (`22.3.5.1`), fixed `.NET 8` `DynamicMethod._mhandle` & `RuntimeMethodInfo` resolution, eliminated `MonoMod` `_HookSelftest` crashes, and wired native P/Invoke detour/undetour with automatic SHA-256 upgrade sync.
+- **Safe Mode Toggle & Legacy Patch Cleanup**: Added a **Harmony Mod Engine** ON/OFF switch in **Mod Garden → Settings → Engine** (default ON) with live mode & active detour count in **About**; neutralized ~45 legacy dormant patches in `SDViOSTouchControls` and cleaned redundant host hooks.
+
+---
+
 ## [2.0.6.1] — 2026-12-09
 
 - **Magnetic Edit Layout & Button Shapes (`Rect` / `Square` / `Circle`)**: Complete Layout Editor overhaul with magnetic peer docking & alignment (hysteresis + glowing smart guides + gap badges + iOS Taptic Engine clicks), 2-finger pinch-to-resize, 25-step Undo, rapid multi-add PC Key Picker, selected-only outer corner resize handle, contextual micro-nudge/size/match-all/tidy-align Inspector bar, and per-key **Rectangle / 1:1 Square / 1:1 Circle** shapes with aspect-locked resizing.

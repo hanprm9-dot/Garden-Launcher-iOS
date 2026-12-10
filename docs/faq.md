@@ -5,10 +5,10 @@
 ---
 
 ### Which iOS / iPadOS versions and editions are available?
-Garden Launcher `v2.0.6.1` ships **three official IPAs** for **iOS & iPadOS 14.0 – 27+**:
-- **`Garden-Launcher-2.0.6.1-iOS14-15.ipa`** — **0% JIT**, Classic `UIApplicationDelegate` (`iOS 14.0 – 15.x`).
-- **`Garden-Launcher-2.0.6.1-iOS16-27.ipa`** — **0% JIT**, Modern `UIScene` (`iOS 16.0 – 27+`).
-- **`Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa`** — **⚡ ARM64 Mono JIT** (`iOS 16.0 – 27+`, A10–A19 / M1–M4 via LiveContainer + StikDebug or TrollStore).
+Garden Launcher `v3.0.0` ships **three official IPAs** for **iOS & iPadOS 14.0 – 27+**:
+- **`Garden-Launcher-3.0.0-iOS14-15.ipa`** — **0% JIT + Real Harmony Engine**, Classic `UIApplicationDelegate` (`iOS 14.0 – 15.x`).
+- **`Garden-Launcher-3.0.0-iOS16-27.ipa`** — **0% JIT + Real Harmony Engine**, Modern `UIScene` (`iOS 16.0 – 27+`).
+- **`Garden-Launcher-3.0.0-JIT-iOS16-27.ipa`** — **⚡ ARM64 Mono JIT + 5-Tier Native Harmony** (`iOS 16.0 – 27+`, A10–A19 / M1–M4 via LiveContainer + StikDebug or TrollStore).
 
 ---
 

@@ -28,15 +28,18 @@ Garden Launcher bundles **SMAPI 4.5.2** (LGPL-3.0) and the built-in **Mod Garden
 
 ---
 
-## 0% JIT vs ⚡ ARM64 JIT Compatibility
+## 0% JIT vs ⚡ ARM64 JIT Compatibility (`v3.0.0`)
 
 | Mod Category | Standard (`0% JIT`) | ⚡ ARM64 JIT Edition |
 | :--- | :---: | :---: |
 | Content Patcher (`[CP]`) packs, Retextures, Portraits, Translations (`i18n`) | Full Support | Full Support |
 | Major Expansions (*Stardew Valley Expanded*, *Ridgeside Village*, *East Scarp*) | Full Support | Full Support *(faster load)* |
-| Frameworks (*Farm Type Manager*, *SpaceCore*, *Generic Mod Config Menu*) | Full Support *(Zero-Harmony SpaceCore save bridge built-in)* | Full Support |
-| Shader Mods (`.mgfxo` GLSL ES, e.g., *SDV-Radiance* core pipeline) | Supported *(switch preset to Low Spec / Performance on mobile)* | Full Support *(including optional `SpriteBatch.Draw` Harmony hooks)* |
-| Harmony-only C# Detour Mods (e.g., *Portraiture*, *HD Portraits*, deep Harmony patches) | Harmony detours safely no-oped *(use `[CP]` portrait packs instead)* | Full Support |
+| Frameworks (*Farm Type Manager*, *SpaceCore*, *Generic Mod Config Menu*) | Full Support | Full Support |
+| Harmony C# Detour Mods (*Portraiture*, *HD Portraits*, *UI Info Suite 2*, *CJB*, *Automate*, etc.) | **Full Support** *(Mono 8.0.33 Interpreter Detour — 0% JIT!)* | **Full Support** *(5-tier Native ARM64 patcher)* |
+| Shader Mods (`.mgfxo` GLSL ES, e.g., *SDV-Radiance*) | Full Support *(use Low Spec / Performance preset on mobile)* | Full Support *(fastest frame pacing)* |
+
+> [!TIP]
+> **Harmony Safe Mode (`v3.0.0`):** If a specific mod ever causes trouble, you can toggle **Harmony Mod Engine** OFF in **Mod Garden → Controls & Engine → Engine** and restart the app.
 
 ---
 

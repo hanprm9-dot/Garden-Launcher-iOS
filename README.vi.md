@@ -52,18 +52,18 @@
 
 ---
 
-## Tải về (`v2.0.6.1`)
+## Tải về (`v3.0.0`)
 
 Chọn đúng bản IPA phù hợp với phiên bản iOS và nhu cầu của bạn:
 
 | Phiên bản | iOS hỗ trợ | Bundle ID | Kiến trúc / Hỗ trợ Mod | Link tải |
 | :--- | :--- | :--- | :--- | :--- |
-| **Bản chuẩn (iOS 14–15)** | iOS / iPadOS 14.0 – 15.x | `com.gardenlauncher.sdvios` | **0% JIT** (Mono Interpreter · Classic `UIApplicationDelegate`) | [`Garden-Launcher-2.0.6.1-iOS14-15.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS14-15.ipa) |
-| **Bản chuẩn (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ | `com.gardenlauncher.sdvios` | **0% JIT** (Mono Interpreter · Modern `UIScene`) | [`Garden-Launcher-2.0.6.1-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS16-27.ipa) |
-| **⚡ ARM64 JIT (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ (A10–A19 / M1–M4) | `com.gardenlauncher.sdvios.jit` | **ARM64 Mono JIT thực** (đầy đủ Mod C# Harmony + nhân JIT 5 tầng TXM) | [`Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa) |
+| **Bản chuẩn (iOS 14–15)** | iOS / iPadOS 14.0 – 15.x | `com.gardenlauncher.sdvios` | **0% JIT + Nhân Harmony thực** (Mono Interpreter Detour · Classic `UIApplicationDelegate`) | [`Garden-Launcher-3.0.0-iOS14-15.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.0/Garden-Launcher-3.0.0-iOS14-15.ipa) |
+| **Bản chuẩn (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ | `com.gardenlauncher.sdvios` | **0% JIT + Nhân Harmony thực** (Mono Interpreter Detour · Modern `UIScene`) | [`Garden-Launcher-3.0.0-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.0/Garden-Launcher-3.0.0-iOS16-27.ipa) |
+| **⚡ ARM64 JIT (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ (A10–A19 / M1–M4) | `com.gardenlauncher.sdvios.jit` | **ARM64 Mono JIT thực + Harmony 5 tầng** (tốc độ tải nhanh nhất + hỗ trợ TXM) | [`Garden-Launcher-3.0.0-JIT-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.0/Garden-Launcher-3.0.0-JIT-iOS16-27.ipa) |
 
 > [!TIP]
-> Chưa biết chọn bản nào? Hãy bắt đầu với **Bản chuẩn (0% JIT)** — cài trực tiếp là chơi ngay không cần kích JIT, chạy tốt Content Patcher, Stardew Valley Expanded, Ridgeside Village, SpaceCore, Shader và đa số Mod SMAPI. Chọn **⚡ ARM64 JIT** nếu bạn muốn bật toàn bộ hook C# Harmony và tốc độ tải nhanh nhất qua **LiveContainer + StikDebug** hoặc **TrollStore**.
+> Chưa biết chọn bản nào? Hãy bắt đầu với **Bản chuẩn (0% JIT)** — từ **`v3.0.0`**, bản 0% JIT đã chạy được **Mod C# Harmony thực** (Portraiture, SpaceCore, UI Info Suite 2, CJB, GMCM, Stardew Valley Expanded, Ridgeside Village, Shader...) trên mọi iPhone/iPad gốc không cần kích JIT. Chọn **⚡ ARM64 JIT** nếu bạn muốn thêm tốc độ biên dịch mã máy ARM64 và tải modpack nặng nhanh nhất qua **LiveContainer + StikDebug** hoặc **TrollStore**.
 
 ---
 
@@ -83,18 +83,18 @@ Chọn đúng bản IPA phù hợp với phiên bản iOS và nhu cầu của b�
 
 - **[Trung tâm cài đặt (`INSTALL.vi.md`)](INSTALL.vi.md)** — So sánh ưu/nhược điểm từng cách cài & hướng dẫn nạp dữ liệu PC 1.6.15
   - [Cài bằng SideStore](docs/vi/install-sidestore.md) · [Cài LiveContainer + StikDebug (⚡ JIT)](docs/vi/install-livecontainer.md) · [Cài TrollStore / Sideloadly / Chứng chỉ](docs/vi/install-trollstore-cert.md)
-- **[Hướng dẫn cài Mod](docs/vi/modding.md)** — Cài Mod qua Mod Garden, phân biệt 0% JIT vs JIT, sửa lỗi thiếu DLL / bản Android `-nrt`
+- **[Hướng dẫn cài Mod](docs/vi/modding.md)** — Cài Mod qua Mod Garden, hỗ trợ Harmony trên cả 0% JIT & JIT, sửa lỗi thiếu DLL / bản Android `-nrt`
 - **[Hướng dẫn Co-op LAN & VPN](docs/vi/coop.md)** — Chơi chung 2 chiều PC ↔ iOS, Radar tự quét phòng LAN, Tailscale & ZeroTier
 - **[Câu hỏi thường gặp & Sửa lỗi](docs/vi/faq.md)** — Tối ưu RAM cho máy 4GB/6GB, mẹo điều khiển & xử lý lỗi thường gặp
-- **[Lịch sử phiên bản](CHANGELOG.md)** — Toàn bộ thay đổi từ `v1.0.0` đến `v2.0.6.1`
+- **[Lịch sử phiên bản](CHANGELOG.md)** — Toàn bộ thay đổi từ `v1.0.0` đến `v3.0.0`
 
 ---
 
 ## Tính năng chính
 
-- **Hai nhân chạy linh hoạt:** Bản gốc **0% JIT** (.NET 8 Mono Interpreter kèm lớp bảo vệ 0Harmony & cầu lưu SpaceCore Zero-Harmony) hoặc bản **⚡ ARM64 Mono JIT** (nhân 5 tầng hỗ trợ iOS 16–27+, tự tích hợp `universal.js` TXM cho LiveContainer / StikDebug).
+- **Nhân Harmony Thực Kép (`v3.0.0`):** Chạy đầy đủ hook C# Harmony trên **cả hai** bản **0% JIT** (Mono 8.0.33 Interpreter Detour kèm no-inline chọn lọc — 0% ghi bộ nhớ thực thi, chạy iOS 14–27+ gốc) và **⚡ ARM64 Mono JIT** (vá mã máy ARM64 5 tầng, tự tích hợp `universal.js` TXM), có công tắc Chế độ An toàn trong **Cài đặt → Hiệu năng**.
 - **Trình quản lý Mod Garden (7 Tab tối giản):** Chạm **3 ngón × 2** mọi lúc để cài `.zip`/`.rar`/`.7z`/`.xnb`/thư mục, sửa `config.json` trực quan, chuyển Hồ sơ Mod, sửa lỗi hoa-thường APFS, xem Console Log SMAPI trực tiếp và Chẩn đoán xung đột tự động.
-- **Điều khiển Mobile & Thiết bị ngoài:** 4 chế độ cảm ứng (*Vô hình*, *2 Nút*, *Chạm đi A\**, *Kết hợp Hybrid*), nhắm chính xác từng ô chéo khi cuốc/trồng/tưới, tùy chọn **Auto-Tool** (mặc định tắt), kéo thả nội thất trực tiếp kèm lưới xanh/đỏ, ô báo vị trí đặt/trồng, thanh **Edit Layout** kéo di chuyển tự do, tối đa 16 phím PC tùy chỉnh, cùng hỗ trợ đầy đủ tay cầm MFi / Xbox / PS5 và bàn phím/chuột Bluetooth.
+- **Điều khiển Mobile & Thiết bị ngoài:** 4 chế độ cảm ứng (*Vô hình*, *2 Nút*, *Chạm đi A\**, *Kết hợp Hybrid*), nhắm chính xác từng ô chéo khi cuốc/trồng/tưới, **Auto-Tool** (tự bật ở Chạm đi), kéo thả nội thất trực tiếp kèm lưới xanh/đỏ, ô báo vị trí đặt/trồng, **Edit Layout** hút nam châm kèm nút Chữ nhật/Vuông/Tròn, cùng hỗ trợ đầy đủ tay cầm MFi / Xbox / PS5 và bàn phím/chuột Bluetooth.
 - **Save đa nền tảng & Co-op LAN 2 chiều:** Nhập/xuất Save giữa PC, Android và iOS (tự xóa UTF-8 BOM & chuẩn hóa APFS), 20 ô QuickSave trong game, Radar tự quét phòng LAN (`UDP 24642`) 1 chạm vào ngay và mã đồng bộ `#COOP`.
 - **Khiên RAM & Hiệu năng:** HUD RAM/FPS thực tùy chọn (mặc định tắt), tiết kiệm pin 60/45/30 FPS, tự dọn bộ nhớ trước khi iOS tràn Jetsam và cập nhật Safe Area tức thì khi xoay máy.
 

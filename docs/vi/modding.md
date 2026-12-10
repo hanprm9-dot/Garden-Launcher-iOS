@@ -28,15 +28,18 @@ Garden Launcher tích hợp sẵn **SMAPI 4.5.2** (LGPL-3.0) cùng trình quản
 
 ---
 
-## So Sánh Tương Thích: 0% JIT vs ⚡ ARM64 JIT
+## So Sánh Tương Thích: 0% JIT vs ⚡ ARM64 JIT (`v3.0.0`)
 
 | Nhóm Mod | Bản chuẩn (`0% JIT`) | Bản ⚡ ARM64 JIT |
 | :--- | :---: | :---: |
 | Gói Content Patcher (`[CP]`), Retexture, Chân dung (Portrait), Việt hóa (`i18n`) | Hỗ trợ đầy đủ | Hỗ trợ đầy đủ |
 | Bản mở rộng lớn (*Stardew Valley Expanded*, *Ridgeside Village*, *East Scarp*) | Hỗ trợ đầy đủ | Hỗ trợ đầy đủ *(tải nhanh hơn)* |
-| Mod lõi (*Farm Type Manager*, *SpaceCore*, *Generic Mod Config Menu*) | Hỗ trợ đầy đủ *(tích hợp cầu lưu SpaceCore Zero-Harmony)* | Hỗ trợ đầy đủ |
-| Mod Shader (`.mgfxo` GLSL ES, vd: *SDV-Radiance*) | Hỗ trợ *(chỉnh preset Low Spec / Performance trên mobile)* | Hỗ trợ đầy đủ *(gồm cả hook Harmony `SpriteBatch.Draw`)* |
-| Mod C# bắt buộc Harmony Detour (vd: *Portraiture*, *HD Portraits*, patch sâu) | Tự bỏ qua hook Harmony an toàn *(nên dùng gói chân dung `[CP]`)* | Hỗ trợ đầy đủ |
+| Mod lõi (*Farm Type Manager*, *SpaceCore*, *Generic Mod Config Menu*) | Hỗ trợ đầy đủ | Hỗ trợ đầy đủ |
+| Mod C# Harmony Detour (*Portraiture*, *HD Portraits*, *UI Info Suite 2*, *CJB*, *Automate*...) | **Hỗ trợ đầy đủ** *(Mono 8.0.33 Interpreter Detour — 0% JIT!)* | **Hỗ trợ đầy đủ** *(vá mã máy ARM64 5 tầng)* |
+| Mod Shader (`.mgfxo` GLSL ES, vd: *SDV-Radiance*) | Hỗ trợ đầy đủ *(chỉnh preset Low Spec / Performance trên mobile)* | Hỗ trợ đầy đủ *(FPS ổn định nhất)* |
+
+> [!TIP]
+> **Chế độ An toàn Harmony (`v3.0.0`):** Nếu cần kiểm tra xung đột mod, bạn có thể tắt công tắc **Harmony Mod Engine** tại **Mod Garden → Điều khiển & Hiệu năng → Hiệu năng** rồi mở lại ứng dụng.
 
 ---
 

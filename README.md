@@ -52,18 +52,18 @@
 
 ---
 
-## Downloads (`v2.0.6.1`)
+## Downloads (`v3.0.0`)
 
 Choose the build that matches your iOS version and preferred runtime:
 
 | Edition | Supported iOS | Bundle ID | Runtime / Mod Support | Download |
 | :--- | :--- | :--- | :--- | :--- |
-| **Standard (iOS 14–15)** | iOS / iPadOS 14.0 – 15.x | `com.gardenlauncher.sdvios` | **0% JIT** (Mono Interpreter · Classic `UIApplicationDelegate`) | [`Garden-Launcher-2.0.6.1-iOS14-15.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS14-15.ipa) |
-| **Standard (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ | `com.gardenlauncher.sdvios` | **0% JIT** (Mono Interpreter · Modern `UIScene`) | [`Garden-Launcher-2.0.6.1-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-iOS16-27.ipa) |
-| **⚡ ARM64 JIT (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ (A10–A19 / M1–M4) | `com.gardenlauncher.sdvios.jit` | **Real ARM64 Mono JIT** (Full Harmony C# mods + 5-tier TXM JIT engine) | [`Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v2.0.6.1/Garden-Launcher-2.0.6.1-JIT-iOS16-27.ipa) |
+| **Standard (iOS 14–15)** | iOS / iPadOS 14.0 – 15.x | `com.gardenlauncher.sdvios` | **0% JIT + Real Harmony Engine** (Mono Interpreter Detour · Classic `UIApplicationDelegate`) | [`Garden-Launcher-3.0.0-iOS14-15.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.0/Garden-Launcher-3.0.0-iOS14-15.ipa) |
+| **Standard (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ | `com.gardenlauncher.sdvios` | **0% JIT + Real Harmony Engine** (Mono Interpreter Detour · Modern `UIScene`) | [`Garden-Launcher-3.0.0-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.0/Garden-Launcher-3.0.0-iOS16-27.ipa) |
+| **⚡ ARM64 JIT (iOS 16–27+)** | iOS / iPadOS 16.0 – 27+ (A10–A19 / M1–M4) | `com.gardenlauncher.sdvios.jit` | **Real ARM64 Mono JIT + 5-Tier Native Harmony** (fastest load times + TXM support) | [`Garden-Launcher-3.0.0-JIT-iOS16-27.ipa`](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.0/Garden-Launcher-3.0.0-JIT-iOS16-27.ipa) |
 
 > [!TIP]
-> Not sure which edition to pick? Start with **Standard (0% JIT)** — it works on every stock iPhone/iPad with zero JIT setup and runs Content Patcher packs, Stardew Valley Expanded, Ridgeside Village, SpaceCore, shaders, and standard SMAPI mods. Choose **⚡ ARM64 JIT** if you want full Harmony C# mod detours and faster load times via **LiveContainer + StikDebug** or **TrollStore**.
+> Not sure which edition to pick? Start with **Standard (0% JIT)** — starting in **`v3.0.0`**, it runs **real C# Harmony mods** (Portraiture, SpaceCore, UI Info Suite 2, CJB, GMCM, Stardew Valley Expanded, Ridgeside Village, shaders, etc.) on every stock iPhone/iPad with zero JIT setup. Choose **⚡ ARM64 JIT** if you also want native ARM64 machine-code speed and faster heavy-modpack load times via **LiveContainer + StikDebug** or **TrollStore**.
 
 ---
 
@@ -83,18 +83,18 @@ Choose the build that matches your iOS version and preferred runtime:
 
 - **[Installation Guide (`INSTALL.md`)](INSTALL.md)** ([Tiếng Việt](INSTALL.vi.md)) — Compare sideloading methods and follow step-by-step setup guides
   - [SideStore Guide](docs/install-sidestore.md) · [LiveContainer + StikDebug (JIT) Guide](docs/install-livecontainer.md) · [TrollStore / Sideloadly / Certificate Guide](docs/install-trollstore-cert.md)
-- **[Modding Guide](docs/modding.md)** ([Tiếng Việt](docs/vi/modding.md)) — Installing mods via Mod Garden, 0% JIT vs ARM64 JIT compatibility, and Diagnostics
+- **[Modding Guide](docs/modding.md)** ([Tiếng Việt](docs/vi/modding.md)) — Installing mods via Mod Garden, 0% JIT vs ARM64 JIT Harmony support, and Diagnostics
 - **[Multiplayer & Co-op Guide](docs/coop.md)** ([Tiếng Việt](docs/vi/coop.md)) — 2-way LAN Co-op (PC ↔ iOS), Auto UDP Radar, Tailscale & ZeroTier
 - **[FAQ & Troubleshooting](docs/faq.md)** ([Tiếng Việt](docs/vi/faq.md)) — RAM tuning for 4GB/6GB devices, common fixes, and controls tips
-- **[Changelog](CHANGELOG.md)** — Full version history (`v1.0.0` – `v2.0.6.1`)
+- **[Changelog](CHANGELOG.md)** — Full version history (`v1.0.0` – `v3.0.0`)
 
 ---
 
 ## Features
 
-- **Dual Runtime Architecture:** Runs stock **0% JIT** (.NET 8 Mono Interpreter with automatic 0Harmony safety shims & Zero-Harmony SpaceCore save bridge) or optional **⚡ ARM64 Mono JIT** (5-tier engine supporting iOS 16–27+, including Mode 5 TXM Mirrored Pool via StikDebug `universal.js`).
+- **Dual Real Harmony Engine (`v3.0.0`):** Runs real C# Harmony detours on **both** **0% JIT** (Mono 8.0.33 Interpreter Detour with selective no-inline — 0% RX writes, works on stock iOS 14–27+) and **⚡ ARM64 Mono JIT** (5-tier native ARM64 patcher including Mode 5 TXM Mirrored Pool via StikDebug `universal.js`), with an optional Safe Mode toggle in **Settings → Engine**.
 - **Built-in Mod Garden (7-Tab Native UI):** Open anytime with a **3-finger double-tap** to install `.zip`/`.rar`/`.7z`/`.xnb`/folders, edit `config.json` visually, switch Mod Profiles, auto-heal APFS case mismatches, inspect live SMAPI Console Logs, and run automated Mod Conflict Diagnostics.
-- **Native Mobile Controls & External Input:** 4 touch modes (*Invisible*, *2-Button*, *Tap-to-Move A\**, *Hybrid*), exact diagonal tile targeting for watering/hoeing/planting, optional **Auto-Tool** (default OFF), direct drag-and-drop furniture placement & pickup, Mobile green/red placement indicators, movable **Edit Layout** toolbar, up to 16 customizable PC keys, plus full MFi / Xbox / DualSense controller and Bluetooth keyboard/mouse support.
+- **Native Mobile Controls & External Input:** 4 touch modes (*Invisible*, *2-Button*, *Tap-to-Move A\**, *Hybrid*), exact diagonal tile targeting for watering/hoeing/planting, **Auto-Tool** (auto-enabled in Tap-to-Move), direct drag-and-drop furniture placement & pickup, Mobile green/red placement indicators, magnetic **Edit Layout** with Rect/Square/Circle PC keys, plus full MFi / Xbox / DualSense controller and Bluetooth keyboard/mouse support.
 - **Cross-Platform Saves & 2-Way LAN Co-op:** Import/export saves between PC, Android, and iOS with automatic UTF-8 BOM & APFS normalization, 20 in-game QuickSave slots, automatic Lidgren UDP (`24642`) LAN room radar with 1-tap Join, and `#COOP` modlist sync codes.
 - **Performance & Memory Shield:** Optional Telemetry HUD (real game-rendered FPS & live RAM), 60/45/30 FPS battery saver, automatic tilesheet pruning before Jetsam OOM, and instant Safe Area rotation sync.
 
@@ -121,25 +121,26 @@ Garden Launcher iOS is **100% free, open-source, and ad-free**. If you'd like to
 <summary><strong>Expand build instructions (Windows / Linux / macOS)</strong></summary>
 
 ### Prerequisites
-- `.NET 8 / 6 SDK` (builds `ModGarden/SDVMobileControls`)
+- `.NET 8 / 6 SDK` (builds `ModGarden/SDVMobileControls` & `scripts/patch_harmony_v3`)
 - `Clang` (LLVM 18+) or `Zig` (`zig cc`) + `ld64.lld` + `iPhoneOS16.5.sdk`
 - `Python 3.10+` & `zsign`
-- Base `SDViosport` runtime IPA (MIT) and patched runtime DLLs (`scripts/patch_perf_v7.ps1`)
+- Base `SDViosport` runtime IPA (MIT) and patched runtime DLLs (`scripts/patch_harmony_v3` & `scripts/patch_perf_v7.ps1`)
 
 ### Build Commands
 ```bash
-# 1. Build the open-source SDVMobileControls SMAPI mod
+# 1. Build the open-source SDVMobileControls SMAPI mod & v3 Harmony DLL patcher
 dotnet build ModGarden/SDVMobileControls/SDVMobileControls.csproj -c Release
+dotnet run --project scripts/patch_harmony_v3/patch_harmony_v3.csproj
 
 # 2. Package 0% JIT IPA (iOS 14–15 Classic UIApplicationDelegate)
 python3 scripts/package_embedded.py --launcher --no-scene --min-ios=14.0 \
-  <base.ipa> <SDVModGarden_ios14.dylib> <zsign> Garden-Launcher-2.0.6.1-iOS14-15.ipa \
-  <v7-host.dll> <v7-touch.dll> <Lidgren.Network.dll>
+  <base.ipa> <SDVModGarden_ios14.dylib> <zsign> Garden-Launcher-3.0.0-iOS14-15.ipa \
+  <v3-host.dll> <v3-touch.dll> <Lidgren.Network.dll>
 
 # 3. Package 0% JIT IPA (iOS 16–27+ Modern UIScene)
 python3 scripts/package_embedded.py --launcher --min-ios=16.0 \
-  <base.ipa> <SDVModGarden_ios16.dylib> <zsign> Garden-Launcher-2.0.6.1-iOS16-27.ipa \
-  <v7-host.dll> <v7-touch.dll> <Lidgren.Network.dll>
+  <base.ipa> <SDVModGarden_ios16.dylib> <zsign> Garden-Launcher-3.0.0-iOS16-27.ipa \
+  <v3-host.dll> <v3-touch.dll> <Lidgren.Network.dll>
 
 # 4. Build & sign ARM64 Mono JIT IPA (iOS 16–27+)
 python3 scripts/build_jit.py

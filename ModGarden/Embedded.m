@@ -14,6 +14,7 @@
 #import <ifaddrs.h>
 #import <arpa/inet.h>
 #import <net/if.h>
+#import "HarmonyEngine.m"
 #import "main.m"
 
 // Self-contained compiler-rt helper for @available(...) when linking directly with LLVM ld64.lld
@@ -4602,6 +4603,7 @@ __attribute__((constructor)) static void startGardenControls(void) {
                 // Migrate & hide all non-user game/runtime/config files + dropped Saves/ BEFORE .NET GameHost initializes!
                 sdvMigrateDocumentsToHiddenLayout(docs);
                 @try { sdvMigrateLegacyDocumentsSaves(docs); } @catch (NSException *ignored) { }
+                sdvInitHarmonyEngineOnBoot(docs);
                 hpBootNote = sdvInitHotPatchOnBoot(docs);
                 NSString *gdir = sdvHiddenGardenDir(docs);
                 snprintf(gSdvPauseFlagPath, sizeof(gSdvPauseFlagPath), "%s/sdv_pause_now.flag", gdir.UTF8String);
