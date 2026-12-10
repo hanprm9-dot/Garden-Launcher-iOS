@@ -65,9 +65,9 @@ HARM_DLL = CLEAN_UI / "v3-0Harmony.dll"
 MM_DLL = CLEAN_UI / "v3-MonoMod.Common.dll"
 MG_DLL = CLEAN_UI / "v7-monogame.dll"
 LID_DLL = CLEAN_UI / "Lidgren.Network.dll"
-OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v3.0.0")))
+OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v3.0.1")))
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-OUT_IPA = OUT_DIR / "Garden-Launcher-3.0.0-JIT-iOS16-27.ipa"
+OUT_IPA = OUT_DIR / "Garden-Launcher-3.0.1-JIT-iOS16-27.ipa"
 
 # Official StikDebug / StikJIT universal.js protocol for iOS 26 / iOS 27 TXM devices
 UNIVERSAL_JS = r'''// Universal JIT Script for StikDebug / LiveContainer (iOS 26 / iOS 27 TXM)
@@ -348,6 +348,7 @@ def convert_maccat_archive_to_ios(src_ar: Path, dst_ar: Path) -> None:
     total_patched = 0
     renames = 0
     bulk_renames = 0
+    access_hooks = 0
     offset_map = {}
     symdef_spans = []
     while pos + 60 <= len(src):
@@ -395,6 +396,17 @@ def convert_maccat_archive_to_ios(src_ar: Path, dst_ar: Path) -> None:
                 renames += rename_macho_sym(sub, b"_mono_codeman_disable_write", b"_mono_codeman_disable_writ0")
             elif name in ("mini-posix.c.o", "mini-exceptions.c.o"):
                 renames += rename_macho_sym(sub, b"_sigaction", b"_jsigacton")
+            if name in ("method-to-ir.c.o", "transform.c.o"):
+                # v3.0.1: Redirect visibility checks for Harmony DMDASM / skip_visibility methods
+                # (fixes Mono 8.0.33 class.c _can_access_member Family/protected bug on 19+ Stardew methods!)
+                access_hooks += rename_macho_sym(
+                    sub, b"_mono_method_can_access_field", b"_sdv_jit_can_access_field",
+                    only_undef=True, allow_append=True,
+                )
+                access_hooks += rename_macho_sym(
+                    sub, b"_mono_method_can_access_method", b"_sdv_jit_can_access_method",
+                    only_undef=True, allow_append=True,
+                )
             if name in MONO_BULK_WRITE_OBJS:
                 for old_s, new_s in (
                     (b"_memcpy", b"_jmcpy0"),
@@ -430,8 +442,9 @@ def convert_maccat_archive_to_ios(src_ar: Path, dst_ar: Path) -> None:
                     struct.pack_into("<I", out, eoff + 4, offset_map[r_off])
 
     assert renames >= 9, f"Expected >=9 W^X symbol renames, got {renames}"
+    assert access_hooks == 4, f"Expected 4 Harmony visibility hooks (method-to-ir + transform), got {access_hooks}"
     dst_ar.write_bytes(out)
-    print(f"[OK] Converted {src_ar.name} -> {dst_ar.name}: {total_patched}/{total_objs} .o to iOS platform=2, {renames} W^X hooks, {bulk_renames} TXM bulk-write hooks")
+    print(f"[OK] Converted {src_ar.name} -> {dst_ar.name}: {total_patched}/{total_objs} .o to iOS platform=2, {renames} W^X hooks, {bulk_renames} TXM bulk-write hooks, {access_hooks} Harmony visibility hooks")
 
 
 def verify_no_icu_weak_leaks(exe_path: Path) -> None:
@@ -533,6 +546,14 @@ extern void mono_setmmapjit(int flag);
 extern void mono_jit_set_aot_mode(int mode);
 extern void *mono_dl_fallback_register(MonoDlFallbackLoad load_func, MonoDlFallbackSymbol symbol_func, MonoDlFallbackClose close_func, void *user_data);
 extern void *mono_compile_method(void *method);
+extern void *mono_compile_method_checked(void *method, void *error);
+extern const char *mono_error_get_message(void *error);
+extern void mono_error_cleanup(void *error);
+extern char *mono_method_full_name(void *method, int signature);
+extern void *mono_threads_enter_gc_unsafe_region_internal(void *stackdata);
+extern void mono_threads_exit_gc_unsafe_region_internal(void *cookie, void *stackdata);
+extern int mono_method_can_access_field(void *method, void *field);
+extern int mono_method_can_access_method(void *method, void *called);
 extern void *mono_domain_get(void);
 extern void *mono_jit_info_table_find(void *domain, void *addr);
 extern int mono_jit_info_get_code_size(void *ji);
@@ -2373,9 +2394,11 @@ static const char *sdv_jit_mode_name(int mode) {
 }
 
 // ============================================================================
-// GARDEN LAUNCHER v3.0.0 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
+// GARDEN LAUNCHER v3.0.1 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
 // Supports Mode 1 (MAP_JIT+APRR), Mode 2 (RWX), Mode 3 (Strict W^X),
 // Mode 4 (iOS 26 Non-TXM RW Mirror), Mode 5 (iOS 26/27 TXM Mirrored Pool)!
+// Includes v3.0.1 Mono 8.0.33 Family/protected visibility bypass for DMDASM.*
+// & skip_visibility methods + detailed MonoError compilation diagnostics.
 // ============================================================================
 typedef struct {
     void    *orig_method;
@@ -2392,9 +2415,82 @@ static SdvJitDetourSlot g_jit_detours[SDV_MAX_JIT_DETOURS];
 static int g_jit_detour_used = 0;
 static _Atomic int g_jit_detour_active_count = 0;
 static _Atomic int g_jit_harmony_enabled = 1;
+static char g_jit_harmony_last_err[512] = {0};
+static char g_jit_harmony_log_path[1024] = {0};
 
 static uint8_t *g_jit_tramp_page = NULL;
 static size_t   g_jit_tramp_off  = 0;
+
+static void sdv_jit_harmony_log(const char *msg) {
+    if (!msg) return;
+    sdv_jit_log(msg);
+    if (!g_jit_harmony_log_path[0]) return;
+    int fd = open(g_jit_harmony_log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) {
+        (void)write(fd, msg, strlen(msg));
+        (void)write(fd, "\n", 1);
+        close(fd);
+    }
+}
+
+// Disassembly-proven Mono 8.0.33 struct offsets (identical in maccat & ios_mono):
+//   MonoMethod+0x08 = klass, MonoMethod+0x21 bit 5 (0x20) = skip_visibility
+//   MonoClass+0x38  = image, MonoImage+0x30 = name
+static inline int sdv_jit_is_dmd_or_skip_vis(void *method) {
+    if (!method) return 0;
+    if ((((const uint8_t *)method)[0x21u] & 0x20u) != 0) return 1;
+    void *klass = NULL;
+    memcpy(&klass, (const uint8_t *)method + 0x08u, sizeof(klass));
+    if (!klass) return 0;
+    void *image = NULL;
+    memcpy(&image, (const uint8_t *)klass + 0x38u, sizeof(image));
+    if (!image) return 0;
+    const char *name = NULL;
+    memcpy(&name, (const uint8_t *)image + 0x30u, sizeof(name));
+    return (name && strncmp(name, "DMDASM.", 7) == 0) ? 1 : 0;
+}
+
+// Hooked from method-to-ir.c.o & transform.c.o in libmonosgen-2.0-ios-jit.a (4 symbol hooks / 11 call sites).
+// Fixes Mono 8.0.33 class.c _can_access_member Family (protected) bug for Harmony wrappers & AccessTools DMDs!
+__attribute__((visibility("default")))
+int sdv_jit_can_access_field(void *method, void *field) {
+    if (sdv_jit_is_dmd_or_skip_vis(method)) return 1;
+    return mono_method_can_access_field(method, field);
+}
+
+__attribute__((visibility("default")))
+int sdv_jit_can_access_method(void *method, void *called) {
+    if (sdv_jit_is_dmd_or_skip_vis(method)) return 1;
+    return mono_method_can_access_method(method, called);
+}
+
+static void sdv_jit_capture_compile_error(void *method, const char *role) {
+    if (!method) return;
+    void *stackdata[2];
+    stackdata[0] = (void *)stackdata;
+    stackdata[1] = (void *)"sdv_jit_capture_compile_error";
+    void *cookie = mono_threads_enter_gc_unsafe_region_internal(stackdata);
+    uint8_t errBuf[256];
+    memset(errBuf, 0, sizeof(errBuf));
+    (void)mono_compile_method_checked(method, errBuf);
+    const char *msg = mono_error_get_message(errBuf);
+    char *fname = mono_method_full_name(method, 1);
+    snprintf(g_jit_harmony_last_err, sizeof(g_jit_harmony_last_err), "%s compile failed (%s): %s",
+             role ? role : "method",
+             (fname && fname[0]) ? fname : "?",
+             (msg && msg[0]) ? msg : "unknown MonoError");
+    mono_error_cleanup(errBuf);
+    mono_threads_exit_gc_unsafe_region_internal(cookie, stackdata);
+    if (fname) free(fname);
+    char logBuf[640];
+    snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.1] ERROR: %s", g_jit_harmony_last_err);
+    sdv_jit_harmony_log(logBuf);
+}
+
+__attribute__((visibility("default")))
+const char *sdv_jit_harmony_last_error(void) {
+    return g_jit_harmony_last_err[0] ? g_jit_harmony_last_err : NULL;
+}
 
 static int sdv_jit_write_code(void *rx_dst, const void *src, size_t len) {
     if (!rx_dst || !src || len == 0) return -1;
@@ -2474,9 +2570,26 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
     if (!orig_method || !repl_method || orig_method == repl_method) return -1;
     if (!atomic_load_explicit(&g_jit_harmony_enabled, memory_order_acquire)) return -2;
 
+    g_jit_harmony_last_err[0] = '\0';
+
+    // CRITICAL v3.0.1 FIX: Mark repl_method skip_visibility=1 (+0x21 bit 5 = 0x20) BEFORE JIT compilation!
+    // Paired with sdv_jit_can_access_field/method hooks -> 100% resolves Family (protected) & private access in Mono 8.0.33!
+    atomic_fetch_or_explicit((_Atomic uint8_t *)((uint8_t *)repl_method + 0x21u), 0x20u, memory_order_release);
+
     void *orig_code = mono_compile_method(orig_method);
+    if (!orig_code) {
+        sdv_jit_capture_compile_error(orig_method, "orig");
+        return -4;
+    }
     void *repl_code = mono_compile_method(repl_method);
-    if (!orig_code || !repl_code || orig_code == repl_code) return -4;
+    if (!repl_code) {
+        sdv_jit_capture_compile_error(repl_method, "repl");
+        return -4;
+    }
+    if (orig_code == repl_code) {
+        snprintf(g_jit_harmony_last_err, sizeof(g_jit_harmony_last_err), "orig_code == repl_code (%p)", orig_code);
+        return -4;
+    }
 
     void *dom = mono_domain_get();
     void *ji = dom ? mono_jit_info_table_find(dom, orig_code) : NULL;
@@ -2573,8 +2686,11 @@ int sdv_jit_harmony_undetour(void *orig_method) {
 }
 
 static void sdv_jit_init_harmony_engine(NSString *docs) {
-    int enabled = 1; // Default ON in v3.0.0
+    int enabled = 1; // Default ON in v3.0.1
     if (docs.length) {
+        NSString *errDir = [docs stringByAppendingPathComponent:@"ErrorLogs"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:errDir withIntermediateDirectories:YES attributes:nil error:nil];
+        snprintf(g_jit_harmony_log_path, sizeof(g_jit_harmony_log_path), "%s/harmony-status.log", errDir.UTF8String);
         NSString *cfg = [[docs stringByAppendingPathComponent:@".garden"] stringByAppendingPathComponent:@"harmony_engine.cfg"];
         NSString *raw = [NSString stringWithContentsOfFile:cfg encoding:NSUTF8StringEncoding error:nil];
         if (raw.length) {
@@ -2597,9 +2713,14 @@ static void sdv_jit_init_harmony_engine(NSString *docs) {
               (void *)sdv_jit_harmony_is_enabled,
               (void *)sdv_jit_harmony_get_detour_count);
     }
-    sdv_jit_log(enabled
-        ? "[GardenJIT] v3.0.0 5-Tier ARM64 Native Harmony Engine ACTIVE (registered with SDVModGarden)."
-        : "[GardenJIT] v3.0.0 Harmony Engine DISABLED by user (Safe Mode).");
+    typedef void (*reg_err_fn_t)(void *);
+    reg_err_fn_t regErrFn = (reg_err_fn_t)dlsym(RTLD_DEFAULT, "sdv_harmony_register_jit_last_error");
+    if (regErrFn) {
+        regErrFn((void *)sdv_jit_harmony_last_error);
+    }
+    sdv_jit_harmony_log(enabled
+        ? "[GardenJIT] v3.0.1 5-Tier ARM64 Native Harmony Engine ACTIVE (skip_visibility + DMDASM visibility bypass armed)."
+        : "[GardenJIT] v3.0.1 Harmony Engine DISABLED by user (Safe Mode).");
 }
 
 static void xamarin_setup_impl(void) {
@@ -2788,7 +2909,7 @@ def main():
 
     # 3. Compile unified ModGarden Embedded.m directly (runtime-aware of GARDEN_JIT_BUILD/ACTIVE/MODE!)
     mod_dir = REPO / "ModGarden"
-    emb_o = WORK / "Embedded_jit_v300.o"
+    emb_o = WORK / "Embedded_jit_v301.o"
     cc_emb = [
         *CC_CMD_PREFIX, "-c", str(mod_dir / "Embedded.m"),
         "-ObjC", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Wunguarded-availability-new",
@@ -2807,7 +2928,7 @@ def main():
     if r3.returncode != 0:
         raise RuntimeError(f"Embedded.m JIT compile failed ({r3.returncode})")
 
-    jit_dylib = WORK / "SDVModGarden_jit_v300.dylib"
+    jit_dylib = WORK / "SDVModGarden_jit_v301.dylib"
     miniz_o = TEMP / "garden_build_v710" / "miniz_ios26.o"
     ld_dy = [
         str(LLD), str(emb_o), str(miniz_o),
@@ -2826,7 +2947,7 @@ def main():
     if r4.stdout: print(r4.stdout)
     if r4.stderr: print(r4.stderr)
     if r4.returncode != 0:
-        raise RuntimeError(f"SDVModGarden_jit_v300.dylib link failed ({r4.returncode})")
+        raise RuntimeError(f"SDVModGarden_jit_v301.dylib link failed ({r4.returncode})")
 
     # 4. Package, Sign (get-task-allow=true), Verify
     sys.path.insert(0, str(REPO / "scripts"))
@@ -2872,7 +2993,7 @@ def main():
                 dst = smapi_dir / "smapi-internal" / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(original.read(item.filename))
-        # Deploy real v3.0.0 patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/!
+        # Deploy real v3.0.1 patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/!
         (app / "0Harmony.dll").write_bytes(harm_bytes)
         (app / "MonoMod.Common.dll").write_bytes(mm_bytes)
         (smapi_dir / "smapi-internal" / "0Harmony.dll").write_bytes(harm_bytes)
@@ -2888,7 +3009,7 @@ def main():
         (fw / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleExecutable=FRAMEWORK, CFBundleName=FRAMEWORK,
             CFBundleIdentifier="dev.stardewmobile.gardenkit.jit",
-            CFBundlePackageType="FMWK", CFBundleVersion="30000", CFBundleShortVersionString="3.0.0",
+            CFBundlePackageType="FMWK", CFBundleVersion="30001", CFBundleShortVersionString="3.0.1",
             MinimumOSVersion="16.0", CFBundleSupportedPlatforms=["iPhoneOS"],
         )))
 
@@ -2924,7 +3045,7 @@ def main():
         info.update(
             UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
-            CFBundleVersion="30000", CFBundleShortVersionString="3.0.0", MinimumOSVersion="16.0",
+            CFBundleVersion="30001", CFBundleShortVersionString="3.0.1", MinimumOSVersion="16.0",
             CFBundleDisplayName="Garden JIT", CFBundleName="Garden JIT",
             CFBundleIdentifier="com.gardenlauncher.sdvios.jit",
             NSLocalNetworkUsageDescription="Garden JIT uses Local Network access to host and join Stardew Valley Co-op sessions over LAN or direct IP.",
@@ -2972,16 +3093,22 @@ def main():
             fw_b = res.read(APP + f"Frameworks/{FRAMEWORK}.framework/{FRAMEWORK}")
             pe.validate_macho(sdv_b, "SDViOS (JIT)", is_dylib=False, require_chained=True)
             pe.validate_macho(fw_b, "SDVModGarden (JIT)", is_dylib=True, require_chained=True)
-            for proof in (b"method-to-ir.c", b"linear-scan.c", b"mini-codegen.c", b"mini-arm64.c", b"Strict W^X", b"TXM Mirrored Pool", b"get-task-allow", b"sdv_jit_harmony_detour"):
+            for proof in (
+                b"method-to-ir.c", b"linear-scan.c", b"mini-codegen.c", b"mini-arm64.c",
+                b"Strict W^X", b"TXM Mirrored Pool", b"get-task-allow",
+                b"sdv_jit_harmony_detour", b"sdv_jit_can_access_field",
+                b"sdv_jit_can_access_method", b"sdv_jit_harmony_last_error",
+            ):
                 assert proof in sdv_b, f"Missing proof {proof!r}"
-            assert b"sdv_harmony_detour" in fw_b, "Missing sdv_harmony_detour in SDVModGarden!"
+            for fw_proof in (b"sdv_harmony_detour", b"sdv_harmony_allow_method", b"sdv_harmony_last_error"):
+                assert fw_proof in fw_b, f"Missing {fw_proof!r} in SDVModGarden!"
             assert hashlib.sha256(res.read(APP + "0Harmony.dll")).digest() == hashlib.sha256(harm_bytes).digest()
             assert hashlib.sha256(res.read(APP + "MonoMod.Common.dll")).digest() == hashlib.sha256(mm_bytes).digest()
             assert hashlib.sha256(res.read(APP + f"Frameworks/{FRAMEWORK}.framework/BundledSMAPI/smapi-internal/0Harmony.dll")).digest() == hashlib.sha256(harm_bytes).digest()
             assert hashlib.sha256(res.read(APP + f"Frameworks/{FRAMEWORK}.framework/BundledSMAPI/smapi-internal/MonoMod.Common.dll")).digest() == hashlib.sha256(mm_bytes).digest()
         os.replace(pending, OUT_IPA)
         sha = hashlib.sha256(OUT_IPA.read_bytes()).hexdigest()
-        print(f"\n=== BUILD & VERIFY UNIVERSAL ARM64 JIT + HARMONY v3.0.0 IPA 100% PASSED ===")
+        print(f"\n=== BUILD & VERIFY UNIVERSAL ARM64 JIT + HARMONY v3.0.1 IPA 100% PASSED ===")
         print(f"File: {OUT_IPA} ({OUT_IPA.stat().st_size/(1024*1024):.2f} MB) | SHA256: {sha}")
 
 

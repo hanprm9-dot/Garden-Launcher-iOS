@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.1] — 2026-12-10
+
+- **Fixed Harmony `code=-4` on 19+ Stardew Methods (`0% JIT` & `ARM64 JIT`)**: Resolved the `.NET 8.0.33` Mono `class.c` `_can_access_member` `Family` (`protected`) visibility bug affecting `SpaceCore`, `Json Assets`, `Polyamory Sweet`, `Wandering Spouses`, `Mail Framework Mod`, `BETAS`, `Hugs and Kisses`, `MiscMapActionsProperties`, and `Garden Mobile Controls` (`InputState`), via `MonoMethod->skip_visibility`, `DMDCecilGenerator` ancestor inheritance, `sdv_harmony_allow_method` for `protected` mod patch handlers, and native `sdv_jit_can_access_field`/`method` hooks covering all 11 compiler/interpreter call sites.
+- **Fixed `SIGABRT` Crash (`mono_class_from_mono_type_internal: implement me 0x00`)**: Stripped dangling `ParameterAttributes.HasDefault` flags lacking a `Constant` row in `MonoMod.Utils.Extensions.Clone(ParameterDefinition)`, eliminating crashes when mods call `MethodBase.GetParameters()` on patched methods with optional parameters.
+- **Hardened `SafeDetourRuntimePlatform` & Diagnostics**: Patched `GetNativeStart` to return `MethodHandle.Value` (0% JIT safe), implemented thread-safe GC pinning in `Pin(MethodBase)`, removed extraneous `System.Private.CoreLib` reference from `v3-MonoMod.Common.dll`, and added `sdv_harmony_last_error` exact `MonoError` reporting.
+
+---
+
 ## [3.0.0] — 2026-12-10
 
 - **Real Harmony Engine for 0% JIT (`iOS 14–27+`)**: Built a native Mono 8.0.33 Interpreter Detour Engine (`MINT_TIER_ENTER_METHOD` + `InterpMethod->optimized_imethod` + selective `hot_reload` `no_inline` that keeps `.NET` BCL inlined at full speed while protecting game & mod methods). Runs full C# Harmony mods (Prefix, Postfix, Transpiler, Finalizer, Constructors, large structs, multi-mod stacking, `Unpatch`) with **0% executable memory writes** on stock iOS & LiveContainer — no JIT required.

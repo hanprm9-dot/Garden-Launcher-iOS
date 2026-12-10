@@ -1,7 +1,8 @@
 // ============================================================================
-// Garden Launcher iOS v3.0.0 — Universal Dual Harmony Engine
+// Garden Launcher iOS v3.0.1 — Universal Dual Harmony Engine
 //   Mode 1 (0% JIT):     Mono 8.0.33 Interpreter Detour via MINT_TIER_ENTER_METHOD
-//                        + selective hot_reload no_inline (0% RX memory writes,
+//                        + selective hot_reload no_inline + skip_visibility
+//                        + Family access fix (0% RX memory writes,
 //                        works on stock iOS 14–27+ & LiveContainer without JIT!)
 //   Mode 2 (ARM64 JIT):  Delegates to SDViOS_JIT 5-tier ARM64 native code patcher
 //                        (supports MAP_JIT/APRR, RWX, Strict W^X, iOS 26/27 TXM!)
@@ -58,11 +59,13 @@ extern const char *_dyld_get_image_name(uint32_t image_index);
 typedef int (*sdv_jit_detour_fn)(void *orig_method, void *repl_method);
 typedef int (*sdv_jit_undetour_fn)(void *orig_method);
 typedef int (*sdv_jit_int_fn)(void);
+typedef const char *(*sdv_jit_str_fn)(void);
 
 static sdv_jit_detour_fn   gHarmonyJitDetour   = NULL;
 static sdv_jit_undetour_fn gHarmonyJitUndetour = NULL;
 static sdv_jit_int_fn      gHarmonyJitEnabled  = NULL;
 static sdv_jit_int_fn      gHarmonyJitCount    = NULL;
+static sdv_jit_str_fn      gHarmonyJitLastErr  = NULL;
 
 // Called directly by SDViOS_JIT at startup (works on SideStore, TrollStore & LiveContainer!)
 __attribute__((visibility("default")))
@@ -78,11 +81,17 @@ void sdv_harmony_register_jit_backend(
     gHarmonyJitCount    = count_fn;
 }
 
+__attribute__((visibility("default")))
+void sdv_harmony_register_jit_last_error(sdv_jit_str_fn last_err_fn) {
+    gHarmonyJitLastErr = last_err_fn;
+}
+
 // ---- Exact Disassembly-Proven .NET 8.0.33 (da7a9beab) orig SDViOS Constants ----
 #define SDV_ORIG_VA_GET_IMETHOD       0x1002dbdacULL
 #define SDV_ORIG_VA_TRANSFORM_METHOD  0x1002f5970ULL
 #define SDV_ORIG_VA_TIER_UP_ENTER     0x1003083d0ULL
 #define SDV_ORIG_VA_ERROR_CLEANUP     0x1001be1d0ULL
+#define SDV_ORIG_VA_ERROR_GET_MESSAGE 0x1001be2c4ULL
 #define SDV_ORIG_VA_HR_FN_TABLE       0x1005f88b0ULL
 #define SDV_ORIG_VA_HR_STUB_ENABLED   0x1001aab10ULL
 #define SDV_ORIG_VA_HR_STUB_NOINLINE  0x1001aab20ULL
@@ -100,10 +109,12 @@ void sdv_harmony_register_jit_backend(
 #define SDV_IM_OFF_ENTRY_COUNT  0xb4u
 #define SDV_IM_OFF_OPTIMIZED    0xb8u
 
-// Exact MonoMethod / MonoClass / MonoImage field offsets proven from ios_mono/libmonosgen-2.0.a
-#define SDV_MONO_METHOD_KLASS_OFF  0x08u
-#define SDV_MONO_CLASS_IMAGE_OFF   0x38u
-#define SDV_MONO_IMAGE_NAME_OFF    0x30u
+// Exact MonoMethod / MonoClass / MonoImage field offsets proven identical in BOTH ios_mono & maccat
+#define SDV_MONO_METHOD_FLAGS_OFF   0x00u
+#define SDV_MONO_METHOD_KLASS_OFF   0x08u
+#define SDV_MONO_METHOD_BITFLD_OFF  0x21u // bit 5 (0x20) = skip_visibility
+#define SDV_MONO_CLASS_IMAGE_OFF    0x38u
+#define SDV_MONO_IMAGE_NAME_OFF     0x30u
 
 #define SDV_IM_CODE_INTERP   0
 #define SDV_IM_CODE_COMPILED 1
@@ -120,6 +131,7 @@ static const uint16_t kSdvInterpTierRedirectCode[4] = {
 typedef void *(*sdv_mono_interp_get_imethod_fn)(void *mono_method);
 typedef void  (*sdv_mono_interp_transform_method_fn)(void *imethod, void *context, void *mono_error);
 typedef void  (*sdv_mono_error_cleanup_fn)(void *mono_error);
+typedef const char *(*sdv_mono_error_get_message_fn)(void *mono_error);
 
 typedef struct {
     void *orig_method;
@@ -144,10 +156,12 @@ static volatile int32_t gHarmonyConfigEnabled = 1; // Default ON (user can disab
 static volatile int32_t gHarmonyInterpReady   = 0;
 static volatile int32_t gHarmonyMode          = 0; // 0=Off/Uninit, 1=0% JIT Interp, 2=ARM64 JIT
 static char gHarmonyLogPath[1024] = {0};
+static char gHarmonyLastErr[512]  = {0};
 
 static sdv_mono_interp_get_imethod_fn      gFnGetImethod      = NULL;
 static sdv_mono_interp_transform_method_fn gFnTransformMethod = NULL;
 static sdv_mono_error_cleanup_fn           gFnErrorCleanup    = NULL;
+static sdv_mono_error_get_message_fn       gFnErrorGetMessage = NULL;
 static volatile int32_t                   *gPtrHrDisabledFlag = NULL;
 
 static inline void *sdvImReadPtr(void *im, uint32_t off) {
@@ -254,6 +268,7 @@ static int sdvTryResolveJitBackend(void) {
         gHarmonyJitUndetour = (sdv_jit_undetour_fn)dlsym(RTLD_DEFAULT, "sdv_jit_harmony_undetour");
         gHarmonyJitEnabled  = (sdv_jit_int_fn)dlsym(RTLD_DEFAULT, "sdv_jit_harmony_is_enabled");
         gHarmonyJitCount    = (sdv_jit_int_fn)dlsym(RTLD_DEFAULT, "sdv_jit_harmony_get_detour_count");
+        gHarmonyJitLastErr  = (sdv_jit_str_fn)dlsym(RTLD_DEFAULT, "sdv_jit_harmony_last_error");
         return 1;
     }
     return 0;
@@ -263,7 +278,7 @@ static int sdvReadHarmonyConfigFlag(NSString *docsPath) {
     if (!docsPath.length) return 1;
     NSString *cfgPath = [[docsPath stringByAppendingPathComponent:@".garden"] stringByAppendingPathComponent:@"harmony_engine.cfg"];
     NSString *raw = [NSString stringWithContentsOfFile:cfgPath encoding:NSUTF8StringEncoding error:nil];
-    if (!raw.length) return 1; // Default ON in v3.0.0!
+    if (!raw.length) return 1; // Default ON in v3.0.1!
     NSString *trimmed = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if ([trimmed hasPrefix:@"0"] || [trimmed.lowercaseString isEqualToString:@"false"] || [trimmed.lowercaseString isEqualToString:@"off"]) {
         return 0;
@@ -289,8 +304,8 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         setenv("GARDEN_HARMONY_ENABLED", cfgOn ? "1" : "0", 1);
         setenv("GARDEN_HARMONY_MODE", cfgOn ? "jit" : "off", 1);
         sdvHarmonyLogLine(cfgOn
-            ? "[GardenHarmony v3.0.0] Detected SDViOS_JIT -> ARM64 Native 5-Tier JIT Harmony Engine ACTIVE."
-            : "[GardenHarmony v3.0.0] Detected SDViOS_JIT -> Harmony Engine DISABLED (Safe Mode).");
+            ? "[GardenHarmony v3.0.1] Detected SDViOS_JIT -> ARM64 Native 5-Tier JIT Harmony Engine ACTIVE (skip_visibility + Family bypass)."
+            : "[GardenHarmony v3.0.1] Detected SDViOS_JIT -> Harmony Engine DISABLED (Safe Mode).");
         return;
     }
 
@@ -338,13 +353,17 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         __atomic_store_n(&gHarmonyMode, 0, __ATOMIC_RELEASE);
         setenv("GARDEN_HARMONY_ENABLED", "0", 1);
         setenv("GARDEN_HARMONY_MODE", "unsupported", 1);
-        sdvHarmonyLogLine("[GardenHarmony v3.0.0] Binary fingerprint did not match orig 0% JIT SDViOS (waiting for JIT registration or staying safe-disabled).");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.1] Binary fingerprint did not match orig 0% JIT SDViOS (waiting for JIT registration or staying safe-disabled).");
         return;
     }
 
     gFnGetImethod      = (sdv_mono_interp_get_imethod_fn)(uintptr_t)(SDV_ORIG_VA_GET_IMETHOD + foundSlide);
     gFnTransformMethod = (sdv_mono_interp_transform_method_fn)(uintptr_t)(SDV_ORIG_VA_TRANSFORM_METHOD + foundSlide);
     gFnErrorCleanup    = (sdv_mono_error_cleanup_fn)(uintptr_t)(SDV_ORIG_VA_ERROR_CLEANUP + foundSlide);
+    if (sdvVerifyCodeWords((uintptr_t)(SDV_ORIG_VA_ERROR_GET_MESSAGE + foundSlide),
+                           0xd10143ffu, 0xa90257f6u, 0xa9034ff4u, 0xa9047bfdu)) {
+        gFnErrorGetMessage = (sdv_mono_error_get_message_fn)(uintptr_t)(SDV_ORIG_VA_ERROR_GET_MESSAGE + foundSlide);
+    }
     gPtrHrDisabledFlag = (volatile int32_t *)(uintptr_t)(SDV_ORIG_VA_HR_DISABLED_CACHE + foundSlide);
 
     if (!cfgOn) {
@@ -352,7 +371,7 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         __atomic_store_n(&gHarmonyMode, 0, __ATOMIC_RELEASE);
         setenv("GARDEN_HARMONY_ENABLED", "0", 1);
         setenv("GARDEN_HARMONY_MODE", "off", 1);
-        sdvHarmonyLogLine("[GardenHarmony v3.0.0] 0% JIT Harmony Engine DISABLED by user (Safe Mode).");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.1] 0% JIT Harmony Engine DISABLED by user (Safe Mode).");
         return;
     }
 
@@ -371,7 +390,7 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
 
     char buf[256];
     snprintf(buf, sizeof(buf),
-             "[GardenHarmony v3.0.0] 0%% JIT Mono Interpreter Detour Engine ACTIVE (slide=0x%llx, selective no-inline armed, 0%% RX writes).",
+             "[GardenHarmony v3.0.1] 0%% JIT Mono Interpreter Detour Engine ACTIVE (slide=0x%llx, selective no-inline + skip_visibility armed, 0%% RX writes).",
              (unsigned long long)(uintptr_t)foundSlide);
     sdvHarmonyLogLine(buf);
 }
@@ -405,6 +424,32 @@ int sdv_harmony_get_detour_count(void) {
 }
 
 __attribute__((visibility("default")))
+const char *sdv_harmony_last_error(void) {
+    if (sdvTryResolveJitBackend() && gHarmonyJitLastErr) {
+        const char *s = gHarmonyJitLastErr();
+        if (s && s[0]) return s;
+    }
+    return gHarmonyLastErr[0] ? gHarmonyLastErr : NULL;
+}
+
+// Promotes protected (Family=4 / FamANDAssem=2) Harmony patch handler methods (Prefix/Postfix/Finalizer)
+// to Public (6) in MonoMethod->flags (+0x00, identical in BOTH 0% JIT & ARM64 JIT) so DMD wrappers can call them!
+__attribute__((visibility("default")))
+void sdv_harmony_allow_method(void *mono_method) {
+    if (!mono_method) return;
+    uint16_t *flagsPtr = (uint16_t *)((uint8_t *)mono_method + SDV_MONO_METHOD_FLAGS_OFF);
+    uint16_t cur = __atomic_load_n(flagsPtr, __ATOMIC_RELAXED);
+    for (;;) {
+        uint16_t acc = cur & 0x7u;
+        if (acc != 2u && acc != 4u) return; // FamANDAssem (2) or Family (4) only
+        uint16_t next = (uint16_t)((cur & ~0x7u) | 6u); // MethodAttributes.Public = 6
+        if (__atomic_compare_exchange_n(flagsPtr, &cur, next, 1, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+            return;
+        }
+    }
+}
+
+__attribute__((visibility("default")))
 void sdv_harmony_tick_maintenance(void) {
     if (sdvTryResolveJitBackend()) return; // Not needed for ARM64 native JIT
     if (!__atomic_load_n(&gHarmonyInterpReady, __ATOMIC_ACQUIRE)) return;
@@ -420,21 +465,28 @@ void sdv_harmony_tick_maintenance(void) {
     os_unfair_lock_unlock(&gHarmonyLock);
 }
 
-static int sdvEnsureImethodTransformed(void *im) {
+static int sdvEnsureImethodTransformed(void *im, const char *role) {
     if (!im || !gFnTransformMethod) return -4;
     if (sdvImReadI32(im, SDV_IM_OFF_TRANSFORMED) != 0 && sdvImReadPtr(im, SDV_IM_OFF_CODE) != NULL) {
         return 0;
     }
-    uint8_t errBuf[128];
+    uint8_t errBuf[256];
     memset(errBuf, 0, sizeof(errBuf));
     gFnTransformMethod(im, NULL, errBuf);
     uint16_t errCode = 0;
     memcpy(&errCode, errBuf, sizeof(errCode));
     if (errCode != 0) {
+        const char *msg = gFnErrorGetMessage ? gFnErrorGetMessage(errBuf) : NULL;
+        snprintf(gHarmonyLastErr, sizeof(gHarmonyLastErr), "%s transform MonoError(%u): %s",
+                 role ? role : "imethod", (unsigned)errCode, (msg && msg[0]) ? msg : "unknown");
+        char logBuf[640];
+        snprintf(logBuf, sizeof(logBuf), "[GardenHarmony v3.0.1] ERROR: %s", gHarmonyLastErr);
+        sdvHarmonyLogLine(logBuf);
         if (gFnErrorCleanup) gFnErrorCleanup(errBuf);
         return -4;
     }
     if (sdvImReadI32(im, SDV_IM_OFF_TRANSFORMED) == 0 || sdvImReadPtr(im, SDV_IM_OFF_CODE) == NULL) {
+        snprintf(gHarmonyLastErr, sizeof(gHarmonyLastErr), "%s transform returned empty code", role ? role : "imethod");
         return -4;
     }
     return 0;
@@ -457,7 +509,12 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
         __atomic_store_n(gPtrHrDisabledFlag, 0, __ATOMIC_RELEASE);
     }
 
+    // CRITICAL v3.0.1 FIX: Set MonoMethod->skip_visibility (+0x21 bit 5 = 0x20) on repl_method BEFORE transform!
+    // Disassembly-proven in ios_mono transform.c:0x18efc -> bypasses Mono's Family (protected) field access bug!
+    __atomic_fetch_or((uint8_t *)repl_method + SDV_MONO_METHOD_BITFLD_OFF, 0x20u, __ATOMIC_RELEASE);
+
     os_unfair_lock_lock(&gHarmonyLock);
+    gHarmonyLastErr[0] = '\0';
 
     void *orig_im = gFnGetImethod(orig_method);
     void *repl_im = gFnGetImethod(repl_method);
@@ -470,7 +527,8 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
     if (sdvImReadPtr(orig_im, SDV_IM_OFF_METHOD) != orig_method ||
         sdvImReadPtr(repl_im, SDV_IM_OFF_METHOD) != repl_method) {
         os_unfair_lock_unlock(&gHarmonyLock);
-        sdvHarmonyLogLine("[GardenHarmony] ERROR: InterpMethod ABI self-check failed!");
+        snprintf(gHarmonyLastErr, sizeof(gHarmonyLastErr), "InterpMethod ABI self-check failed");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.1] ERROR: InterpMethod ABI self-check failed!");
         return -5;
     }
 
@@ -517,7 +575,7 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
     }
 
     // 1. Transform repl_im first so its code, stack_size, alloca_size & data_items are 100% finalized
-    if (sdvEnsureImethodTransformed(repl_im) != 0) {
+    if (sdvEnsureImethodTransformed(repl_im, "repl") != 0) {
         os_unfair_lock_unlock(&gHarmonyLock);
         return -4;
     }
@@ -525,7 +583,7 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
     // 2. On first detour of orig_im, ensure orig_im is ALSO transformed once so arg_offsets / param_types /
     //    saved_code are 100% initialized by Mono before any caller enters orig_im!
     if (!slot->active) {
-        if (sdvEnsureImethodTransformed(orig_im) != 0) {
+        if (sdvEnsureImethodTransformed(orig_im, "orig") != 0) {
             os_unfair_lock_unlock(&gHarmonyLock);
             return -4;
         }

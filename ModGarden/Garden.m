@@ -3363,8 +3363,8 @@ static NSDictionary *plan(NSString *root, NSString *stage, NSArray *preferences,
 // ============================================================================
 // GARDEN LAUNCHER UPDATE CHECKER + OTA HOT-PATCH ENGINE (0% IPA Re-Signing!)
 // ============================================================================
-#define kSDVAppVersion @"3.0.0"
-#define kSDVAppBuild   30000
+#define kSDVAppVersion @"3.0.1"
+#define kSDVAppBuild   30001
 
 static BOOL sdvHarmonyEngineEnabledForDocs(NSString *docsPath) {
     if (!docsPath.length) return YES;

@@ -172,7 +172,7 @@ namespace PatchHarmonyV3
             var getFp = ilPlat.Methods.First(m => m.Name == "GetFunctionPointer" && m.Parameters.Count == 2);
             {
                 var rmhType = getFp.Parameters[1].ParameterType;
-                var getValueRef = new MethodReference("get_Value", mod.ImportReference(typeof(IntPtr)), rmhType)
+                var getValueRef = new MethodReference("get_Value", mod.TypeSystem.IntPtr, rmhType)
                 {
                     HasThis = true
                 };
@@ -183,7 +183,7 @@ namespace PatchHarmonyV3
                 il.Emit(OpCodes.Ldarga, getFp.Parameters[1]);
                 il.Emit(OpCodes.Call, getValueRef);
                 il.Emit(OpCodes.Ret);
-                Console.WriteLine("  - Patched DetourRuntimeILPlatform.GetFunctionPointer -> handle.Value (0% JIT safe).");
+                Console.WriteLine("  - Patched DetourRuntimeILPlatform.GetFunctionPointer -> handle.Value (0% JIT safe, zero CoreLib leak).");
             }
 
             // 1e. DetourRuntimeILPlatform.PrepareMethod (both overloads) -> safe no-op (native sdv_harmony_detour prepares directly)
@@ -195,6 +195,357 @@ namespace PatchHarmonyV3
             }
             if (prepCnt < 2) throw new Exception($"Expected >=2 PrepareMethod overloads, found {prepCnt}");
             Console.WriteLine($"  - Patched {prepCnt} DetourRuntimeILPlatform.PrepareMethod overloads to safe no-op.");
+
+            // 1f. MonoMod.Utils.Extensions.Clone(ParameterDefinition):
+            //     CRITICAL v3.0.1 FIX for SIGABRT (`mono_class_from_mono_type_internal: implement me 0x00`)!
+            //     DynamicMethodDefinition.Reload copies ParameterAttributes.HasDefault (0x1000) without setting
+            //     ParameterDefinition.Constant, emitting a dangling HasDefault flag with NO Constant table row.
+            //     Mono's param_objects_construct aborts when MethodBase.GetParameters() reads const_type=0x00.
+            //     Strip HasDefault (0x1000) whenever !param.HasConstant!
+            var extType = mod.GetType("MonoMod.Utils.Extensions")
+                ?? throw new Exception("Missing MonoMod.Utils.Extensions");
+            var cloneParam = extType.Methods.First(m =>
+                m.Name == "Clone" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.Name == "ParameterDefinition");
+            {
+                var ins = cloneParam.Body.Instructions;
+                var getAttrsIns = ins.FirstOrDefault(i =>
+                    i.OpCode == OpCodes.Callvirt && i.Operand is MethodReference mr &&
+                    mr.Name == "get_Attributes" && mr.DeclaringType.Name == "ParameterDefinition")
+                    ?? throw new Exception("Could not find ParameterDefinition::get_Attributes in Extensions.Clone");
+                var getHasConstRef = ins.Select(i => i.Operand as MethodReference).FirstOrDefault(mr =>
+                    mr != null && mr.Name == "get_HasConstant" && mr.DeclaringType.Name == "ParameterDefinition")
+                    ?? throw new Exception("Could not find ParameterDefinition::get_HasConstant in Extensions.Clone");
+
+                var il = cloneParam.Body.GetILProcessor();
+                var nextIns = getAttrsIns.Next ?? throw new Exception("Unexpected end of Clone(ParameterDefinition)");
+                // Stack currently has [paramName, paramAttrs]. If !param.HasConstant, mask off HasDefault (0x1000).
+                il.InsertAfter(getAttrsIns, il.Create(OpCodes.And));
+                il.InsertAfter(getAttrsIns, il.Create(OpCodes.Ldc_I4, ~0x1000));
+                il.InsertAfter(getAttrsIns, il.Create(OpCodes.Brtrue_S, nextIns));
+                il.InsertAfter(getAttrsIns, il.Create(OpCodes.Callvirt, getHasConstRef));
+                il.InsertAfter(getAttrsIns, il.Create(OpCodes.Ldarg_0));
+                Console.WriteLine("  - Fixed Extensions.Clone(ParameterDefinition): strip dangling ParameterAttributes.HasDefault when !HasConstant (fixes Mono SIGABRT).");
+            }
+
+            // 1g. MonoMod.Utils.DMDCecilGenerator._Generate:
+            //     CRITICAL v3.0.1 FIX for Mono 8.0.33 `class.c` _can_access_member Family (protected) bug on 0% JIT & JIT!
+            //     Mono's _can_access_member checks _is_valid_family_access() WITHOUT checking IgnoresAccessChecksTo.
+            //     Make the generated `DMD<...>` type `public abstract class` inheriting from `orig.DeclaringType`
+            //     (or nearest visible non-sealed non-generic reference ancestor) so all `protected` methods on `this`/base
+            //     pass `_is_valid_family_access` natively on BOTH 0% JIT and ARM64 JIT!
+            var dmdCecilType = mod.GetType("MonoMod.Utils.DMDCecilGenerator")
+                ?? throw new Exception("Missing MonoMod.Utils.DMDCecilGenerator");
+            var genMethod = dmdCecilType.Methods.First(m => m.Name == "_Generate");
+            {
+                var coreScope = mod.TypeSystem.CoreLibrary;
+                var cecilScope = mod.AssemblyReferences.First(a => a.Name == "Mono.Cecil");
+                var collScope = mod.AssemblyReferences.First(a => a.Name == "System.Collections");
+
+                TypeReference RefIn(IMetadataScope scope, string ns, string name, bool isVal = false)
+                    => new TypeReference(ns, name, mod, scope, isVal);
+                MethodReference MRef(TypeReference decl, string name, TypeReference ret, bool hasThis, params TypeReference[] ps)
+                {
+                    var mr = new MethodReference(name, ret, decl) { HasThis = hasThis };
+                    foreach (var pt in ps) mr.Parameters.Add(new ParameterDefinition(pt));
+                    return mr;
+                }
+
+                var tVoid = mod.TypeSystem.Void;
+                var tBool = mod.TypeSystem.Boolean;
+                var tInt32 = mod.TypeSystem.Int32;
+                var tString = mod.TypeSystem.String;
+                var tObject = mod.TypeSystem.Object;
+                var tType = RefIn(coreScope, "System", "Type");
+                var tMethodBase = RefIn(coreScope, "System.Reflection", "MethodBase");
+                var tAssembly = RefIn(coreScope, "System.Reflection", "Assembly");
+                var tAssemblyName = RefIn(coreScope, "System.Reflection", "AssemblyName");
+                var tException = RefIn(coreScope, "System", "Exception");
+
+                // Reuse exact Cecil & MonoMod types already referenced in _Generate
+                var tDmd = genMethod.Parameters[0].ParameterType;
+                var dmdTypeDef = mod.GetType("MonoMod.Utils.DynamicMethodDefinition")
+                    ?? throw new Exception("Missing MonoMod.Utils.DynamicMethodDefinition");
+                var fGardenDeclType = new FieldDefinition("GardenDeclaringType", FieldAttributes.Public, tType);
+                dmdTypeDef.Fields.Add(fGardenDeclType);
+
+                var tTypeDef = genMethod.Body.Variables[1].VariableType; // Mono.Cecil.TypeDefinition
+                var tHashSetStr = genMethod.Body.Variables[3].VariableType; // System.Collections.Generic.HashSet`1<string>
+                var dispClass = genMethod.Body.Variables[0].VariableType.Resolve();
+                var fDispModule = dispClass.Fields.First(f => f.Name == "module");
+                var tModDef = fDispModule.FieldType; // Mono.Cecil.ModuleDefinition
+                var tTypeRef = RefIn(cecilScope, "Mono.Cecil", "TypeReference");
+                var tTypeAttrs = RefIn(cecilScope, "Mono.Cecil", "TypeAttributes", true);
+                var tTypeSystem = RefIn(cecilScope, "Mono.Cecil", "TypeSystem");
+                var tAsmDef = RefIn(cecilScope, "Mono.Cecil", "AssemblyDefinition");
+                var tMethodRef = RefIn(cecilScope, "Mono.Cecil", "MethodReference");
+                var tCustAttr = RefIn(cecilScope, "Mono.Cecil", "CustomAttribute");
+                var tCustAttrArg = RefIn(cecilScope, "Mono.Cecil", "CustomAttributeArgument", true);
+                var tColOpen = new TypeReference("Mono.Collections.Generic", "Collection`1", mod, cecilScope, false);
+                tColOpen.GenericParameters.Add(new GenericParameter("T", tColOpen));
+                var tColCustAttr = new GenericInstanceType(tColOpen);
+                tColCustAttr.GenericArguments.Add(tCustAttr);
+                var tColCustAttrArg = new GenericInstanceType(tColOpen);
+                tColCustAttrArg.GenericArguments.Add(tCustAttrArg);
+
+                var mOrigMethod = MRef(tDmd, "get_OriginalMethod", tMethodBase, true);
+                var mDeclType = MRef(tMethodBase, "get_DeclaringType", tType, true);
+                var mTypeFullName = MRef(tType, "get_FullName", tString, true);
+                var mTypeBaseType = MRef(tType, "get_BaseType", tType, true);
+                var mTypeIsInterface = MRef(tType, "get_IsInterface", tBool, true);
+                var mTypeIsValueType = MRef(tType, "get_IsValueType", tBool, true);
+                var mTypeIsSealed = MRef(tType, "get_IsSealed", tBool, true);
+                var mTypeIsGenericType = MRef(tType, "get_IsGenericType", tBool, true);
+                var mTypeContainsGP = MRef(tType, "get_ContainsGenericParameters", tBool, true);
+                var mTypeIsArray = MRef(tType, "get_IsArray", tBool, true);
+                var mTypeIsByRef = MRef(tType, "get_IsByRef", tBool, true);
+                var mTypeIsPointer = MRef(tType, "get_IsPointer", tBool, true);
+                var mTypeIsVisible = MRef(tType, "get_IsVisible", tBool, true);
+                var mTypeAssembly = MRef(tType, "get_Assembly", tAssembly, true);
+                var mAsmGetName = MRef(tAssembly, "GetName", tAssemblyName, true);
+                var mAsmNameGetName = MRef(tAssemblyName, "get_Name", tString, true);
+                var mStrEq = MRef(tString, "op_Equality", tBool, false, tString, tString);
+                var mStrIsNullOrEmpty = MRef(tString, "IsNullOrEmpty", tBool, false, tString);
+
+                var mModImportType = MRef(tModDef, "ImportReference", tTypeRef, true, tType);
+                var mModImportMethod = MRef(tModDef, "ImportReference", tMethodRef, true, tMethodBase);
+                var mModGetTypeSystem = MRef(tModDef, "get_TypeSystem", tTypeSystem, true);
+                var mTsGetString = MRef(tTypeSystem, "get_String", tTypeRef, true);
+                var mModGetAsm = MRef(tModDef, "get_Assembly", tAsmDef, true);
+                var mAsmGetCAs = MRef(tAsmDef, "get_CustomAttributes", tColCustAttr, true);
+                var mTypeDefSetBase = MRef(tTypeDef, "set_BaseType", tVoid, true, tTypeRef);
+                var mTypeDefGetAttrs = MRef(tTypeDef, "get_Attributes", tTypeAttrs, true);
+                var mTypeDefSetAttrs = MRef(tTypeDef, "set_Attributes", tVoid, true, tTypeAttrs);
+                var mCaCtor = MRef(tCustAttr, ".ctor", tVoid, true, tMethodRef);
+                var mCaGetArgs = MRef(tCustAttr, "get_ConstructorArguments", tColCustAttrArg, true);
+                var mCaArgCtor = MRef(tCustAttrArg, ".ctor", tVoid, true, tTypeRef, tObject);
+
+                var mColCaAdd = new MethodReference("Add", tVoid, tColCustAttr) { HasThis = true };
+                mColCaAdd.Parameters.Add(new ParameterDefinition(tColOpen.GenericParameters[0]));
+                var mColArgAdd = new MethodReference("Add", tVoid, tColCustAttrArg) { HasThis = true };
+                mColArgAdd.Parameters.Add(new ParameterDefinition(tColOpen.GenericParameters[0]));
+
+                var hashSetContainsRef = genMethod.Body.Instructions
+                    .Select(i => i.Operand as MethodReference)
+                    .First(mr => mr != null && mr.Name == "Contains" && mr.DeclaringType.Name.StartsWith("HashSet"));
+                var hashSetAddRef = genMethod.Body.Instructions
+                    .Select(i => i.Operand as MethodReference)
+                    .First(mr => mr != null && mr.Name == "Add" && mr.DeclaringType.Name.StartsWith("HashSet"));
+                var fIgnoresAccessChecksCtor = genMethod.Body.Instructions
+                    .Select(i => i.Operand as FieldReference)
+                    .First(fr => fr != null && fr.Name == "c_IgnoresAccessChecksToAttribute");
+
+                // static void ConfigureDmdType(TypeDefinition typeDef, DynamicMethodDefinition dmd, ModuleDefinition module, HashSet<string> accessChecksIgnored)
+                var mCfg = new MethodDefinition(
+                    "ConfigureDmdType",
+                    MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig,
+                    tVoid);
+                mCfg.Parameters.Add(new ParameterDefinition("typeDef", ParameterAttributes.None, tTypeDef));
+                mCfg.Parameters.Add(new ParameterDefinition("dmd", ParameterAttributes.None, tDmd));
+                mCfg.Parameters.Add(new ParameterDefinition("module", ParameterAttributes.None, tModDef));
+                mCfg.Parameters.Add(new ParameterDefinition("accessChecksIgnored", ParameterAttributes.None, tHashSetStr));
+
+                var vOrig = new VariableDefinition(tMethodBase);
+                var vType = new VariableDefinition(tType);
+                var vFullName = new VariableDefinition(tString);
+                var vBaseRef = new VariableDefinition(tTypeRef);
+                var vAsm = new VariableDefinition(tAssembly);
+                var vAsmNameObj = new VariableDefinition(tAssemblyName);
+                var vAsmName = new VariableDefinition(tString);
+                var vCa = new VariableDefinition(tCustAttr);
+                mCfg.Body.Variables.Add(vOrig);
+                mCfg.Body.Variables.Add(vType);
+                mCfg.Body.Variables.Add(vFullName);
+                mCfg.Body.Variables.Add(vBaseRef);
+                mCfg.Body.Variables.Add(vAsm);
+                mCfg.Body.Variables.Add(vAsmNameObj);
+                mCfg.Body.Variables.Add(vAsmName);
+                mCfg.Body.Variables.Add(vCa);
+                mCfg.Body.InitLocals = true;
+
+                {
+                    var il = mCfg.Body.GetILProcessor();
+                    var endRet = il.Create(OpCodes.Ret);
+                    var catchStart = il.Create(OpCodes.Pop);
+                    var lblLeaveEnd = il.Create(OpCodes.Leave, endRet);
+
+                    var tryStart = il.Create(OpCodes.Ldarg_0);
+                    il.Append(tryStart);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+                    il.Emit(OpCodes.Ldarg_2);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+
+                    // t = dmd.OriginalMethod?.DeclaringType ?? dmd.GardenDeclaringType;
+                    var lblCheckGardenType = il.Create(OpCodes.Ldloc, vType);
+                    var lblLoop = il.Create(OpCodes.Ldloc, vType);
+                    var lblNextBase = il.Create(OpCodes.Ldloc, vType);
+
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Callvirt, mOrigMethod);
+                    il.Emit(OpCodes.Stloc, vOrig);
+                    il.Emit(OpCodes.Ldloc, vOrig);
+                    il.Emit(OpCodes.Brfalse, lblCheckGardenType);
+                    il.Emit(OpCodes.Ldloc, vOrig);
+                    il.Emit(OpCodes.Callvirt, mDeclType);
+                    il.Emit(OpCodes.Stloc, vType);
+
+                    il.Append(lblCheckGardenType);
+                    il.Emit(OpCodes.Brtrue, lblLoop);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldfld, fGardenDeclType);
+                    il.Emit(OpCodes.Stloc, vType);
+
+                    il.Append(lblLoop);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+
+                    // fullName = t.FullName; if (fullName == null) break;
+                    il.Emit(OpCodes.Ldloc, vType);
+                    il.Emit(OpCodes.Callvirt, mTypeFullName);
+                    il.Emit(OpCodes.Stloc, vFullName);
+                    il.Emit(OpCodes.Ldloc, vFullName);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+
+                    // Reject ECMA-335 forbidden system base classes
+                    foreach (var forbidden in new[] { "System.Object", "System.ValueType", "System.Enum", "System.Delegate", "System.MulticastDelegate", "System.Array" })
+                    {
+                        il.Emit(OpCodes.Ldloc, vFullName);
+                        il.Emit(OpCodes.Ldstr, forbidden);
+                        il.Emit(OpCodes.Call, mStrEq);
+                        il.Emit(OpCodes.Brtrue, lblLeaveEnd);
+                    }
+
+                    // Check suitability: !IsInterface && !IsValueType && !IsSealed && !IsGenericType && !ContainsGenericParameters && !IsArray && !IsByRef && !IsPointer && IsVisible
+                    foreach (var rejectProp in new[] { mTypeIsInterface, mTypeIsValueType, mTypeIsSealed, mTypeIsGenericType, mTypeContainsGP, mTypeIsArray, mTypeIsByRef, mTypeIsPointer })
+                    {
+                        il.Emit(OpCodes.Ldloc, vType);
+                        il.Emit(OpCodes.Callvirt, rejectProp);
+                        il.Emit(OpCodes.Brtrue, lblNextBase);
+                    }
+                    il.Emit(OpCodes.Ldloc, vType);
+                    il.Emit(OpCodes.Callvirt, mTypeIsVisible);
+                    il.Emit(OpCodes.Brfalse, lblNextBase);
+
+                    // baseRef = module.ImportReference(t); if (baseRef == null) leave end;
+                    il.Emit(OpCodes.Ldarg_2);
+                    il.Emit(OpCodes.Ldloc, vType);
+                    il.Emit(OpCodes.Callvirt, mModImportType);
+                    il.Emit(OpCodes.Stloc, vBaseRef);
+                    il.Emit(OpCodes.Ldloc, vBaseRef);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+
+                    // typeDef.BaseType = baseRef;
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Ldloc, vBaseRef);
+                    il.Emit(OpCodes.Callvirt, mTypeDefSetBase);
+
+                    // typeDef.Attributes = (typeDef.Attributes & ~0x100) | 0x80; (clear Sealed, keep Public|Abstract)
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Callvirt, mTypeDefGetAttrs);
+                    il.Emit(OpCodes.Ldc_I4, ~0x100);
+                    il.Emit(OpCodes.And);
+                    il.Emit(OpCodes.Ldc_I4, 0x80);
+                    il.Emit(OpCodes.Or);
+                    il.Emit(OpCodes.Callvirt, mTypeDefSetAttrs);
+
+                    // Ensure IgnoresAccessChecksTo for t.Assembly if accessChecksIgnored != null
+                    il.Emit(OpCodes.Ldarg_3);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+                    il.Emit(OpCodes.Ldloc, vType);
+                    il.Emit(OpCodes.Callvirt, mTypeAssembly);
+                    il.Emit(OpCodes.Stloc, vAsm);
+                    il.Emit(OpCodes.Ldloc, vAsm);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+                    il.Emit(OpCodes.Ldloc, vAsm);
+                    il.Emit(OpCodes.Callvirt, mAsmGetName);
+                    il.Emit(OpCodes.Stloc, vAsmNameObj);
+                    il.Emit(OpCodes.Ldloc, vAsmNameObj);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+                    il.Emit(OpCodes.Ldloc, vAsmNameObj);
+                    il.Emit(OpCodes.Callvirt, mAsmNameGetName);
+                    il.Emit(OpCodes.Stloc, vAsmName);
+                    il.Emit(OpCodes.Ldloc, vAsmName);
+                    il.Emit(OpCodes.Call, mStrIsNullOrEmpty);
+                    il.Emit(OpCodes.Brtrue, lblLeaveEnd);
+                    il.Emit(OpCodes.Ldarg_3);
+                    il.Emit(OpCodes.Ldloc, vAsmName);
+                    il.Emit(OpCodes.Callvirt, hashSetContainsRef);
+                    il.Emit(OpCodes.Brtrue, lblLeaveEnd);
+
+                    // ca = new CustomAttribute(module.ImportReference(c_IgnoresAccessChecksToAttribute));
+                    il.Emit(OpCodes.Ldarg_2);
+                    il.Emit(OpCodes.Ldsfld, fIgnoresAccessChecksCtor);
+                    il.Emit(OpCodes.Callvirt, mModImportMethod);
+                    il.Emit(OpCodes.Newobj, mCaCtor);
+                    il.Emit(OpCodes.Stloc, vCa);
+
+                    // ca.ConstructorArguments.Add(new CustomAttributeArgument(module.TypeSystem.String, asmName));
+                    il.Emit(OpCodes.Ldloc, vCa);
+                    il.Emit(OpCodes.Callvirt, mCaGetArgs);
+                    il.Emit(OpCodes.Ldarg_2);
+                    il.Emit(OpCodes.Callvirt, mModGetTypeSystem);
+                    il.Emit(OpCodes.Callvirt, mTsGetString);
+                    il.Emit(OpCodes.Ldloc, vAsmName);
+                    il.Emit(OpCodes.Newobj, mCaArgCtor);
+                    il.Emit(OpCodes.Callvirt, mColArgAdd);
+
+                    // module.Assembly.CustomAttributes.Add(ca); accessChecksIgnored.Add(asmName);
+                    il.Emit(OpCodes.Ldarg_2);
+                    il.Emit(OpCodes.Callvirt, mModGetAsm);
+                    il.Emit(OpCodes.Callvirt, mAsmGetCAs);
+                    il.Emit(OpCodes.Ldloc, vCa);
+                    il.Emit(OpCodes.Callvirt, mColCaAdd);
+                    il.Emit(OpCodes.Ldarg_3);
+                    il.Emit(OpCodes.Ldloc, vAsmName);
+                    il.Emit(OpCodes.Callvirt, hashSetAddRef);
+                    il.Emit(OpCodes.Pop);
+                    il.Emit(OpCodes.Leave, endRet);
+
+                    // Next base type in hierarchy: t = t.BaseType; goto loop;
+                    il.Append(lblNextBase);
+                    il.Emit(OpCodes.Callvirt, mTypeBaseType);
+                    il.Emit(OpCodes.Stloc, vType);
+                    il.Emit(OpCodes.Br, lblLoop);
+
+                    il.Append(lblLeaveEnd);
+
+                    // catch (Exception) { }
+                    il.Append(catchStart);
+                    il.Emit(OpCodes.Leave, endRet);
+
+                    il.Append(endRet);
+
+                    mCfg.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+                    {
+                        CatchType = tException,
+                        TryStart = tryStart,
+                        TryEnd = catchStart,
+                        HandlerStart = catchStart,
+                        HandlerEnd = endRet,
+                    });
+                }
+                dmdCecilType.Methods.Add(mCfg);
+
+                // Hook ConfigureDmdType(V_1, arg1, V_0.module, V_3) right after `set_BaseType(Object); stloc.1` in _Generate!
+                var setBaseIns = genMethod.Body.Instructions.FirstOrDefault(i =>
+                    i.OpCode == OpCodes.Callvirt && i.Operand is MethodReference mr &&
+                    mr.Name == "set_BaseType" && mr.DeclaringType.Name == "TypeDefinition")
+                    ?? throw new Exception("Could not find TypeDefinition::set_BaseType in DMDCecilGenerator._Generate");
+                var stloc1 = setBaseIns.Next;
+                if (stloc1 == null || (stloc1.OpCode != OpCodes.Stloc_1 && stloc1.OpCode != OpCodes.Stloc && stloc1.OpCode != OpCodes.Stloc_S))
+                    throw new Exception($"Unexpected instruction after set_BaseType: {stloc1}");
+
+                var gil = genMethod.Body.GetILProcessor();
+                // Insert in reverse order after stloc.1
+                gil.InsertAfter(stloc1, gil.Create(OpCodes.Call, mCfg));
+                gil.InsertAfter(stloc1, gil.Create(OpCodes.Ldloc_3));
+                gil.InsertAfter(stloc1, gil.Create(OpCodes.Ldfld, fDispModule));
+                gil.InsertAfter(stloc1, gil.Create(OpCodes.Ldloc_0));
+                gil.InsertAfter(stloc1, gil.Create(OpCodes.Ldarg_1));
+                gil.InsertAfter(stloc1, gil.Create(OpCodes.Ldloc_1));
+                Console.WriteLine("  - Injected DMDCecilGenerator.ConfigureDmdType (public abstract class inheriting safe ancestor for native Family/protected access).");
+            }
 
             asm.Write(outPath);
             Console.WriteLine($"  [OK] Wrote {outPath} ({new FileInfo(outPath).Length} B)");
@@ -307,6 +658,13 @@ namespace PatchHarmonyV3
             var pNativeDetour = MakePInvoke("NativeDetour", "sdv_harmony_detour", tInt32, ("orig", tIntPtr), ("repl", tIntPtr));
             var pNativeUndetour = MakePInvoke("NativeUndetour", "sdv_harmony_undetour", tInt32, ("orig", tIntPtr));
             var pNativeIsEnabled = MakePInvoke("NativeIsEnabled", "sdv_harmony_is_enabled", tInt32);
+            var pNativeAllowMethod = MakePInvoke("NativeAllowMethod", "sdv_harmony_allow_method", tVoid, ("m", tIntPtr));
+            var pNativeLastError = MakePInvoke("NativeLastError", "sdv_harmony_last_error", tIntPtr);
+
+            var interopScope = (IMetadataScope)mod.AssemblyReferences.FirstOrDefault(a => a.Name == "System.Runtime.InteropServices") ?? coreScope;
+            var tMarshal = new TypeReference("System.Runtime.InteropServices", "Marshal", mod, interopScope, false);
+            var mMarshalPtrToStringAnsi = CoreMethod(tMarshal, "PtrToStringAnsi", tString, false, tIntPtr);
+            var mStringIsNullOrEmpty = CoreMethod(tString, "IsNullOrEmpty", tBool, false, tString);
 
             // Dummy placeholder method returned when Safe Mode skips constructor patching (prevents Dictionary<MethodInfo, MethodBase> null-key exception!)
             var mDummyNoop = new MethodDefinition("SafeModePlaceholder", MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig, tVoid);
@@ -535,6 +893,115 @@ namespace PatchHarmonyV3
             }
             bridgeType.Methods.Add(mTryUndetour);
 
+            // Helper types for AllowPatchMethods
+            var piType = mod.GetType("HarmonyLib.PatchInfo") ?? throw new Exception("Missing PatchInfo");
+            var patchType = mod.GetType("HarmonyLib.Patch") ?? throw new Exception("Missing HarmonyLib.Patch");
+            var fPref = piType.Fields.First(f => f.Name == "prefixes");
+            var fPost = piType.Fields.First(f => f.Name == "postfixes");
+            var fTran = piType.Fields.First(f => f.Name == "transpilers");
+            var fFin  = piType.Fields.First(f => f.Name == "finalizers");
+            var mPatchGetMethod = patchType.Methods.First(m => m.Name == "get_PatchMethod");
+
+            // static void AllowPatchArray(Patch[] arr)
+            var mAllowPatchArray = new MethodDefinition("AllowPatchArray", MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig, tVoid);
+            mAllowPatchArray.Parameters.Add(new ParameterDefinition("arr", ParameterAttributes.None, new ArrayType(patchType)));
+            {
+                var vIdx = new VariableDefinition(tInt32);
+                var vP = new VariableDefinition(patchType);
+                var vMi = new VariableDefinition(tMethodInfo);
+                var vPtr = new VariableDefinition(tIntPtr);
+                mAllowPatchArray.Body.Variables.Add(vIdx);
+                mAllowPatchArray.Body.Variables.Add(vP);
+                mAllowPatchArray.Body.Variables.Add(vMi);
+                mAllowPatchArray.Body.Variables.Add(vPtr);
+                mAllowPatchArray.Body.InitLocals = true;
+                var il = mAllowPatchArray.Body.GetILProcessor();
+
+                var lblRet = il.Create(OpCodes.Ret);
+                var lblCond = il.Create(OpCodes.Ldloc, vIdx);
+                var lblBody = il.Create(OpCodes.Ldarg_0);
+                var lblInc = il.Create(OpCodes.Ldloc, vIdx);
+
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Brfalse, lblRet);
+                il.Emit(OpCodes.Ldc_I4_0);
+                il.Emit(OpCodes.Stloc, vIdx);
+                il.Emit(OpCodes.Br, lblCond);
+
+                il.Append(lblBody);
+                il.Emit(OpCodes.Ldloc, vIdx);
+                il.Emit(OpCodes.Ldelem_Ref);
+                il.Emit(OpCodes.Stloc, vP);
+                il.Emit(OpCodes.Ldloc, vP);
+                il.Emit(OpCodes.Brfalse, lblInc);
+                il.Emit(OpCodes.Ldloc, vP);
+                il.Emit(OpCodes.Callvirt, mPatchGetMethod);
+                il.Emit(OpCodes.Stloc, vMi);
+                il.Emit(OpCodes.Ldloc, vMi);
+                il.Emit(OpCodes.Brfalse, lblInc);
+                il.Emit(OpCodes.Ldloc, vMi);
+                il.Emit(OpCodes.Call, mExtractPtr);
+                il.Emit(OpCodes.Stloc, vPtr);
+                il.Emit(OpCodes.Ldloc, vPtr);
+                il.Emit(OpCodes.Ldsfld, mIntPtrZero);
+                il.Emit(OpCodes.Call, mIntPtrOpEq);
+                il.Emit(OpCodes.Brtrue, lblInc);
+                il.Emit(OpCodes.Ldloc, vPtr);
+                il.Emit(OpCodes.Call, pNativeAllowMethod);
+
+                il.Append(lblInc);
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Add);
+                il.Emit(OpCodes.Stloc, vIdx);
+
+                il.Append(lblCond);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldlen);
+                il.Emit(OpCodes.Conv_I4);
+                il.Emit(OpCodes.Blt, lblBody);
+
+                il.Append(lblRet);
+            }
+            bridgeType.Methods.Add(mAllowPatchArray);
+
+            // static void AllowPatchMethods(PatchInfo patchInfo)
+            //   Promotes protected (Family / FamANDAssem) mod patch handlers to Public so 0% JIT & JIT wrappers can always call them.
+            var mAllowPatchMethods = new MethodDefinition("AllowPatchMethods", MethodAttributes.Assembly | MethodAttributes.Static | MethodAttributes.HideBySig, tVoid);
+            mAllowPatchMethods.Parameters.Add(new ParameterDefinition("patchInfo", ParameterAttributes.None, piType));
+            {
+                var il = mAllowPatchMethods.Body.GetILProcessor();
+                var endRet = il.Create(OpCodes.Ret);
+                var catchStart = il.Create(OpCodes.Pop);
+                var lblLeave = il.Create(OpCodes.Leave, endRet);
+                var tryStart = il.Create(OpCodes.Ldarg_0);
+
+                il.Append(tryStart);
+                il.Emit(OpCodes.Brfalse, lblLeave);
+
+                foreach (var f in new[] { fPref, fPost, fFin })
+                {
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Ldfld, f);
+                    il.Emit(OpCodes.Call, mAllowPatchArray);
+                }
+                il.Append(lblLeave);
+
+                il.Append(catchStart);
+                il.Emit(OpCodes.Leave, endRet);
+
+                il.Append(endRet);
+
+                mAllowPatchMethods.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+                {
+                    CatchType = tException,
+                    TryStart = tryStart,
+                    TryEnd = catchStart,
+                    HandlerStart = catchStart,
+                    HandlerEnd = endRet,
+                });
+            }
+            bridgeType.Methods.Add(mAllowPatchMethods);
+
             // static string DetourBridge(MethodBase original, MethodBase replacement)
             var mDetourBridge = new MethodDefinition("DetourBridge", MethodAttributes.Assembly | MethodAttributes.Static | MethodAttributes.HideBySig, tString);
             mDetourBridge.Parameters.Add(new ParameterDefinition("original", ParameterAttributes.None, tMethodBase));
@@ -544,10 +1011,14 @@ namespace PatchHarmonyV3
                 var vRepl = new VariableDefinition(tIntPtr);
                 var vRc = new VariableDefinition(tInt32);
                 var vRes = new VariableDefinition(tString);
+                var vErrPtr = new VariableDefinition(tIntPtr);
+                var vErrStr = new VariableDefinition(tString);
                 mDetourBridge.Body.Variables.Add(vOrig);
                 mDetourBridge.Body.Variables.Add(vRepl);
                 mDetourBridge.Body.Variables.Add(vRc);
                 mDetourBridge.Body.Variables.Add(vRes);
+                mDetourBridge.Body.Variables.Add(vErrPtr);
+                mDetourBridge.Body.Variables.Add(vErrStr);
                 mDetourBridge.Body.InitLocals = true;
                 var il = mDetourBridge.Body.GetILProcessor();
 
@@ -576,6 +1047,7 @@ namespace PatchHarmonyV3
                 var lblRcNotDisabled = il.Create(OpCodes.Ldloc, vRc);
                 var lblRcNotAot = il.Create(OpCodes.Ldloc, vRc);
                 var lblRcGeneric = il.Create(OpCodes.Ldstr, "GardenHarmony native detour failed (code=");
+                var lblCloseParen = il.Create(OpCodes.Ldloc, vRes);
 
                 // try {
                 il.Append(tryStart);
@@ -642,11 +1114,34 @@ namespace PatchHarmonyV3
                 il.Emit(OpCodes.Stloc, vRes);
                 il.Emit(OpCodes.Leave, endLoad);
 
-                // return "GardenHarmony native detour failed (code=" + rc.ToString() + ")";
+                // res = "GardenHarmony native detour failed (code=" + rc.ToString();
                 il.Append(lblRcGeneric);
                 il.Emit(OpCodes.Ldloca, vRc);
                 il.Emit(OpCodes.Call, mInt32ToString);
                 il.Emit(OpCodes.Call, mStringConcat2);
+                il.Emit(OpCodes.Stloc, vRes);
+
+                // Append exact native Mono error string if available
+                il.Emit(OpCodes.Call, pNativeLastError);
+                il.Emit(OpCodes.Stloc, vErrPtr);
+                il.Emit(OpCodes.Ldloc, vErrPtr);
+                il.Emit(OpCodes.Ldsfld, mIntPtrZero);
+                il.Emit(OpCodes.Call, mIntPtrOpEq);
+                il.Emit(OpCodes.Brtrue, lblCloseParen);
+                il.Emit(OpCodes.Ldloc, vErrPtr);
+                il.Emit(OpCodes.Call, mMarshalPtrToStringAnsi);
+                il.Emit(OpCodes.Stloc, vErrStr);
+                il.Emit(OpCodes.Ldloc, vErrStr);
+                il.Emit(OpCodes.Call, mStringIsNullOrEmpty);
+                il.Emit(OpCodes.Brtrue, lblCloseParen);
+                il.Emit(OpCodes.Ldloc, vRes);
+                il.Emit(OpCodes.Ldstr, ": ");
+                il.Emit(OpCodes.Call, mStringConcat2);
+                il.Emit(OpCodes.Ldloc, vErrStr);
+                il.Emit(OpCodes.Call, mStringConcat2);
+                il.Emit(OpCodes.Stloc, vRes);
+
+                il.Append(lblCloseParen);
                 il.Emit(OpCodes.Ldstr, ")");
                 il.Emit(OpCodes.Call, mStringConcat2);
                 il.Emit(OpCodes.Stloc, vRes);
@@ -704,24 +1199,20 @@ namespace PatchHarmonyV3
                 il.Emit(OpCodes.Call, mDetourBridge);
                 il.Emit(OpCodes.Ret);
             }
-            Console.WriteLine("  - Wired HarmonyLib.Memory.DetourMethod -> GardenHarmonyBridge.DetourBridge (__Internal sdv_harmony_detour).");
+            Console.WriteLine("  - Wired HarmonyLib.Memory.DetourMethod -> GardenHarmonyBridge.DetourBridge (__Internal sdv_harmony_detour + error details).");
 
             // 2c. Patch HarmonyLib.PatchFunctions.UpdateWrapper:
             //     1) If Safe Mode disabled -> return GetSafePlaceholder(original) (0 CPU/RAM overhead!)
             //     2) If all 4 patch arrays are empty (full Unpatch!) -> TryUndetour(original) & return GetSafePlaceholder(original)
+            //     3) Promote any protected (Family/FamANDAssem) mod patch handlers via AllowPatchMethods(patchInfo)
             var pf = mod.GetType("HarmonyLib.PatchFunctions") ?? throw new Exception("Missing PatchFunctions");
             var updWrap = pf.Methods.First(m => m.Name == "UpdateWrapper");
-            var piType = mod.GetType("HarmonyLib.PatchInfo") ?? throw new Exception("Missing PatchInfo");
-            var fPref = piType.Fields.First(f => f.Name == "prefixes");
-            var fPost = piType.Fields.First(f => f.Name == "postfixes");
-            var fTran = piType.Fields.First(f => f.Name == "transpilers");
-            var fFin  = piType.Fields.First(f => f.Name == "finalizers");
             {
                 var il = updWrap.Body.GetILProcessor();
                 var origFirst = updWrap.Body.Instructions[0];
 
                 var insList = new List<Instruction>();
-                var lblContinue = origFirst;
+                var lblAllowAndContinue = il.Create(OpCodes.Ldarg_1);
                 var lblCheckEmpty = il.Create(OpCodes.Ldarg_1);
 
                 // if (GardenHarmonyBridge.IsSafeModeDisabled()) return GetSafePlaceholder(original);
@@ -734,17 +1225,17 @@ namespace PatchHarmonyV3
                 // if (patchInfo != null && prefixes.Length == 0 && postfixes.Length == 0 && transpilers.Length == 0 && finalizers.Length == 0)
                 //     { TryUndetour(original); return GetSafePlaceholder(original); }
                 insList.Add(lblCheckEmpty);
-                insList.Add(il.Create(OpCodes.Brfalse, lblContinue));
+                insList.Add(il.Create(OpCodes.Brfalse, lblAllowAndContinue));
                 foreach (var f in new[] { fPref, fPost, fTran, fFin })
                 {
                     insList.Add(il.Create(OpCodes.Ldarg_1));
                     insList.Add(il.Create(OpCodes.Ldfld, f));
-                    insList.Add(il.Create(OpCodes.Brfalse, lblContinue));
+                    insList.Add(il.Create(OpCodes.Brfalse, lblAllowAndContinue));
                     insList.Add(il.Create(OpCodes.Ldarg_1));
                     insList.Add(il.Create(OpCodes.Ldfld, f));
                     insList.Add(il.Create(OpCodes.Ldlen));
                     insList.Add(il.Create(OpCodes.Conv_I4));
-                    insList.Add(il.Create(OpCodes.Brtrue, lblContinue));
+                    insList.Add(il.Create(OpCodes.Brtrue, lblAllowAndContinue));
                 }
                 insList.Add(il.Create(OpCodes.Ldarg_0));
                 insList.Add(il.Create(OpCodes.Call, mTryUndetour));
@@ -752,10 +1243,33 @@ namespace PatchHarmonyV3
                 insList.Add(il.Create(OpCodes.Call, mGetPlaceholder));
                 insList.Add(il.Create(OpCodes.Ret));
 
+                // AllowPatchMethods(patchInfo);
+                insList.Add(lblAllowAndContinue);
+                insList.Add(il.Create(OpCodes.Call, mAllowPatchMethods));
+
                 foreach (var instr in insList)
                     il.InsertBefore(origFirst, instr);
             }
-            Console.WriteLine("  - Patched HarmonyLib.PatchFunctions.UpdateWrapper (Safe Mode zero-cost bypass + native Unpatch restore).");
+            Console.WriteLine("  - Patched HarmonyLib.PatchFunctions.UpdateWrapper (Safe Mode bypass + native Unpatch + Family patch handler promotion).");
+
+            // 2d. Patch HarmonyLib.MethodPatcher.CreateDynamicMethod(MethodBase original, ...):
+            //     Set `dmd.GardenDeclaringType = original.DeclaringType` so DMDCecilGenerator.ConfigureDmdType knows
+            //     the original declaring type even though Harmony builds DMD via signature ctor (OriginalMethod == null)!
+            var mpType = mod.GetType("HarmonyLib.MethodPatcher") ?? throw new Exception("Missing HarmonyLib.MethodPatcher");
+            var cdm = mpType.Methods.First(m => m.Name == "CreateDynamicMethod");
+            {
+                var dmdTypeRef = cdm.ReturnType; // MonoMod.Utils.DynamicMethodDefinition
+                var fGardenDeclTypeRef = new FieldReference("GardenDeclaringType", tType, dmdTypeRef);
+                var mGetDeclType = CoreMethod(RefCore("System.Reflection", "MemberInfo"), "get_DeclaringType", tType, true);
+                var retIns = cdm.Body.Instructions.Last(i => i.OpCode == OpCodes.Ret);
+                var il = cdm.Body.GetILProcessor();
+                // Stack at retIns holds [dmd]; dup -> [dmd, dmd], load original.DeclaringType, stfld -> leaves [dmd] to return!
+                il.InsertBefore(retIns, il.Create(OpCodes.Dup));
+                il.InsertBefore(retIns, il.Create(OpCodes.Ldarg_0));
+                il.InsertBefore(retIns, il.Create(OpCodes.Callvirt, mGetDeclType));
+                il.InsertBefore(retIns, il.Create(OpCodes.Stfld, fGardenDeclTypeRef));
+                Console.WriteLine("  - Patched HarmonyLib.MethodPatcher.CreateDynamicMethod -> sets dmd.GardenDeclaringType = original.DeclaringType.");
+            }
 
             asm.Write(outPath);
             Console.WriteLine($"  [OK] Wrote {outPath} ({new FileInfo(outPath).Length} B)");
@@ -817,11 +1331,131 @@ namespace PatchHarmonyV3
 
         private static void PatchHostResources(string srcHost, string outHost, byte[] v3HarmonyBytes, byte[] v3TouchBytes, params string[] searchDirs)
         {
-            Console.WriteLine("[4/4] Updating embedded resources in v7-host.dll -> v3-host.dll...");
+            Console.WriteLine("[4/4] Patching SafeDetourRuntimePlatform & updating embedded resources in v7-host.dll -> v3-host.dll...");
             var rp = new ReaderParameters { AssemblyResolver = MakeResolver(searchDirs) };
             using var asm = AssemblyDefinition.ReadAssembly(srcHost, rp);
-            var res = asm.MainModule.Resources;
+            var mod = asm.MainModule;
+            var res = mod.Resources;
 
+            // 4a. Patch SafeDetourRuntimePlatform in SDViOS.dll (v3.0.1):
+            //     - GetNativeStart(MethodBase) -> return method.MethodHandle.Value (0% JIT safe, never calls GetFunctionPointer!)
+            //     - Pin(MethodBase) -> store in static locked List<MethodBase> so GC never collects dynamic Harmony assemblies/methods!
+            var safePlat = mod.Types.FirstOrDefault(t => t.Name == "SafeDetourRuntimePlatform")
+                ?? throw new Exception("Missing SafeDetourRuntimePlatform in v7-host.dll");
+            {
+                var coreScope = mod.TypeSystem.CoreLibrary;
+                var collScope = (IMetadataScope)mod.AssemblyReferences.FirstOrDefault(a => a.Name == "System.Collections") ?? coreScope;
+                var thrScope = (IMetadataScope)mod.AssemblyReferences.FirstOrDefault(a => a.Name == "System.Threading") ?? coreScope;
+
+                var tVoid = mod.TypeSystem.Void;
+                var tObject = mod.TypeSystem.Object;
+                var tIntPtr = mod.TypeSystem.IntPtr;
+                var tMethodBase = new TypeReference("System.Reflection", "MethodBase", mod, coreScope, false);
+
+                // Patch GetNativeStart: replace GetFunctionPointer() with get_Value()
+                var getNative = safePlat.Methods.First(m => m.Name == "GetNativeStart");
+                bool replacedGetFp = false;
+                foreach (var ins in getNative.Body.Instructions)
+                {
+                    if (ins.OpCode == OpCodes.Call && ins.Operand is MethodReference mr &&
+                        mr.DeclaringType.Name == "RuntimeMethodHandle" && mr.Name == "GetFunctionPointer")
+                    {
+                        ins.Operand = new MethodReference("get_Value", tIntPtr, mr.DeclaringType) { HasThis = true };
+                        replacedGetFp = true;
+                        break;
+                    }
+                }
+                if (!replacedGetFp) throw new Exception("Could not find RuntimeMethodHandle::GetFunctionPointer in SafeDetourRuntimePlatform.GetNativeStart");
+                Console.WriteLine("  - Patched SafeDetourRuntimePlatform.GetNativeStart -> MethodHandle.Value (0% JIT safe).");
+
+                // Patch Pin(MethodBase): thread-safe static pin list so GC never reclaims dynamic Harmony methods/assemblies
+                var tListOpen = new TypeReference("System.Collections.Generic", "List`1", mod, collScope, false);
+                tListOpen.GenericParameters.Add(new GenericParameter("T", tListOpen));
+                var tListMb = new GenericInstanceType(tListOpen);
+                tListMb.GenericArguments.Add(tMethodBase);
+
+                var mObjCtor = new MethodReference(".ctor", tVoid, tObject) { HasThis = true };
+                var mListCtor = new MethodReference(".ctor", tVoid, tListMb) { HasThis = true };
+                var mListAdd = new MethodReference("Add", tVoid, tListMb) { HasThis = true };
+                mListAdd.Parameters.Add(new ParameterDefinition(tListOpen.GenericParameters[0]));
+
+                var tMonitor = new TypeReference("System.Threading", "Monitor", mod, thrScope, false);
+                var mMonEnter = new MethodReference("Enter", tVoid, tMonitor) { HasThis = false };
+                mMonEnter.Parameters.Add(new ParameterDefinition(tObject));
+                var mMonExit = new MethodReference("Exit", tVoid, tMonitor) { HasThis = false };
+                mMonExit.Parameters.Add(new ParameterDefinition(tObject));
+
+                var fPinLock = new FieldDefinition("_gardenPinLock", FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly, tObject);
+                var fPinned = new FieldDefinition("_gardenPinned", FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly, tListMb);
+                safePlat.Fields.Add(fPinLock);
+                safePlat.Fields.Add(fPinned);
+
+                var cctor = safePlat.Methods.FirstOrDefault(m => m.Name == ".cctor");
+                if (cctor == null)
+                {
+                    cctor = new MethodDefinition(
+                        ".cctor",
+                        MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                        tVoid);
+                    var cil = cctor.Body.GetILProcessor();
+                    cil.Emit(OpCodes.Newobj, mObjCtor);
+                    cil.Emit(OpCodes.Stsfld, fPinLock);
+                    cil.Emit(OpCodes.Newobj, mListCtor);
+                    cil.Emit(OpCodes.Stsfld, fPinned);
+                    cil.Emit(OpCodes.Ret);
+                    safePlat.Methods.Add(cctor);
+                }
+                else
+                {
+                    var first = cctor.Body.Instructions[0];
+                    var cil = cctor.Body.GetILProcessor();
+                    cil.InsertBefore(first, cil.Create(OpCodes.Newobj, mObjCtor));
+                    cil.InsertBefore(first, cil.Create(OpCodes.Stsfld, fPinLock));
+                    cil.InsertBefore(first, cil.Create(OpCodes.Newobj, mListCtor));
+                    cil.InsertBefore(first, cil.Create(OpCodes.Stsfld, fPinned));
+                }
+
+                var pinMethod = safePlat.Methods.First(m => m.Name == "Pin");
+                pinMethod.Body.ExceptionHandlers.Clear();
+                pinMethod.Body.Variables.Clear();
+                pinMethod.Body.Instructions.Clear();
+                {
+                    var pil = pinMethod.Body.GetILProcessor();
+                    var endRet = pil.Create(OpCodes.Ret);
+
+                    // if (method == null) return;
+                    pil.Emit(OpCodes.Ldarg_1);
+                    pil.Emit(OpCodes.Brfalse, endRet);
+
+                    // Monitor.Enter(_gardenPinLock); try { _gardenPinned.Add(method); } finally { Monitor.Exit(_gardenPinLock); }
+                    pil.Emit(OpCodes.Ldsfld, fPinLock);
+                    pil.Emit(OpCodes.Call, mMonEnter);
+
+                    var tryStart = pil.Create(OpCodes.Ldsfld, fPinned);
+                    pil.Append(tryStart);
+                    pil.Emit(OpCodes.Ldarg_1);
+                    pil.Emit(OpCodes.Callvirt, mListAdd);
+                    pil.Emit(OpCodes.Leave, endRet);
+
+                    var finStart = pil.Create(OpCodes.Ldsfld, fPinLock);
+                    pil.Append(finStart);
+                    pil.Emit(OpCodes.Call, mMonExit);
+                    pil.Emit(OpCodes.Endfinally);
+
+                    pil.Append(endRet);
+
+                    pinMethod.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Finally)
+                    {
+                        TryStart = tryStart,
+                        TryEnd = finStart,
+                        HandlerStart = finStart,
+                        HandlerEnd = endRet,
+                    });
+                }
+                Console.WriteLine("  - Patched SafeDetourRuntimePlatform.Pin -> thread-safe static pin list (prevents GC of dynamic Harmony methods).");
+            }
+
+            // 4b. Replace embedded 0Harmony.dll + SDViOSTouchControls.dll resources
             bool repHarmony = false, repTouch = false;
             for (int i = 0; i < res.Count; i++)
             {
@@ -865,6 +1499,21 @@ namespace PatchHarmonyV3
                 var cctor = monoPlat.Methods.First(m => m.Name == ".cctor");
                 if (!cctor.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == "_mhandle"))
                     throw new Exception("FAIL: DetourRuntimeMonoPlatform..cctor missing _mhandle!");
+                var ext = mm.MainModule.GetType("MonoMod.Utils.Extensions");
+                var cloneP = ext.Methods.First(m => m.Name == "Clone" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.Name == "ParameterDefinition");
+                if (!cloneP.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldc_I4 && (int)i.Operand == ~0x1000))
+                    throw new Exception("FAIL: Extensions.Clone(ParameterDefinition) missing HasDefault strip mask!");
+                var dmdType = mm.MainModule.GetType("MonoMod.Utils.DynamicMethodDefinition");
+                if (dmdType.Fields.All(f => f.Name != "GardenDeclaringType"))
+                    throw new Exception("FAIL: DynamicMethodDefinition missing GardenDeclaringType field!");
+                var dmdGen = mm.MainModule.GetType("MonoMod.Utils.DMDCecilGenerator");
+                if (dmdGen.Methods.All(m => m.Name != "ConfigureDmdType"))
+                    throw new Exception("FAIL: DMDCecilGenerator missing ConfigureDmdType!");
+                var gen = dmdGen.Methods.First(m => m.Name == "_Generate");
+                if (!gen.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("ConfigureDmdType") == true))
+                    throw new Exception("FAIL: DMDCecilGenerator._Generate does not call ConfigureDmdType!");
+                if (mm.MainModule.AssemblyReferences.Any(a => a.Name == "System.Private.CoreLib"))
+                    throw new Exception("FAIL: Extraneous System.Private.CoreLib reference introduced in v3-MonoMod.Common.dll!");
             }
 
             using (var h = AssemblyDefinition.ReadAssembly(hPath))
@@ -872,13 +1521,18 @@ namespace PatchHarmonyV3
                 var bridge = h.MainModule.GetType("HarmonyLib.GardenHarmonyBridge")
                     ?? throw new Exception("FAIL: Missing HarmonyLib.GardenHarmonyBridge!");
                 var pinvokes = bridge.Methods.Where(m => m.IsPInvokeImpl).Select(m => m.PInvokeInfo.EntryPoint).ToHashSet();
-                foreach (var ep in new[] { "sdv_harmony_detour", "sdv_harmony_undetour", "sdv_harmony_is_enabled" })
+                foreach (var ep in new[] { "sdv_harmony_detour", "sdv_harmony_undetour", "sdv_harmony_is_enabled", "sdv_harmony_allow_method", "sdv_harmony_last_error" })
                     if (!pinvokes.Contains(ep))
                         throw new Exception($"FAIL: Missing P/Invoke {ep}!");
                 var dm = h.MainModule.GetType("HarmonyLib.Memory").Methods.First(m => m.Name == "DetourMethod");
                 if (!dm.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenHarmonyBridge::DetourBridge") == true))
                     throw new Exception("FAIL: Memory.DetourMethod not wired to GardenHarmonyBridge!");
-                // Ensure zero extraneous System.Private.CoreLib reference was introduced
+                var uw = h.MainModule.GetType("HarmonyLib.PatchFunctions").Methods.First(m => m.Name == "UpdateWrapper");
+                if (!uw.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenHarmonyBridge::AllowPatchMethods") == true))
+                    throw new Exception("FAIL: PatchFunctions.UpdateWrapper missing AllowPatchMethods call!");
+                var cdm = h.MainModule.GetType("HarmonyLib.MethodPatcher").Methods.First(m => m.Name == "CreateDynamicMethod");
+                if (!cdm.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenDeclaringType") == true))
+                    throw new Exception("FAIL: MethodPatcher.CreateDynamicMethod missing GardenDeclaringType propagation!");
                 if (h.MainModule.AssemblyReferences.Any(a => a.Name == "System.Private.CoreLib"))
                     throw new Exception("FAIL: Extraneous System.Private.CoreLib reference introduced in v3-0Harmony.dll!");
             }
@@ -897,6 +1551,15 @@ namespace PatchHarmonyV3
 
             using (var host = AssemblyDefinition.ReadAssembly(hostPath))
             {
+                var safePlat = host.MainModule.Types.First(t => t.Name == "SafeDetourRuntimePlatform");
+                var gn = safePlat.Methods.First(m => m.Name == "GetNativeStart");
+                if (!gn.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("RuntimeMethodHandle::get_Value") == true))
+                    throw new Exception("FAIL: SafeDetourRuntimePlatform.GetNativeStart not patched to get_Value!");
+                var pin = safePlat.Methods.First(m => m.Name == "Pin");
+                if (!pin.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("_gardenPinned") == true))
+                    throw new Exception("FAIL: SafeDetourRuntimePlatform.Pin not patched!");
+                if (host.MainModule.AssemblyReferences.Any(a => a.Name == "System.Private.CoreLib"))
+                    throw new Exception("FAIL: Extraneous System.Private.CoreLib reference introduced in v3-host.dll!");
                 var hRes = (EmbeddedResource)host.MainModule.Resources.First(r => r.Name == "SDViOS.Resources.0Harmony.dll");
                 var tRes = (EmbeddedResource)host.MainModule.Resources.First(r => r.Name == "SDViOS.Resources.Mods.SDViOSTouchControls.SDViOSTouchControls.dll");
                 if (!hRes.GetResourceData().SequenceEqual(File.ReadAllBytes(hPath)))
