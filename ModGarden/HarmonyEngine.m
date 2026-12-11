@@ -1,6 +1,7 @@
 // ============================================================================
-// Garden Launcher iOS v3.0.1 — Universal Dual Harmony Engine
+// Garden Launcher iOS v3.0.3 — Universal Dual Harmony Engine
 //   Mode 1 (0% JIT):     Mono 8.0.33 Interpreter Detour via MINT_TIER_ENTER_METHOD
+//                        + Coop GC Unsafe P/Invoke transition
 //                        + selective hot_reload no_inline + skip_visibility
 //                        + Family access fix (0% RX memory writes,
 //                        works on stock iOS 14–27+ & LiveContainer without JIT!)
@@ -90,6 +91,8 @@ void sdv_harmony_register_jit_last_error(sdv_jit_str_fn last_err_fn) {
 #define SDV_ORIG_VA_GET_IMETHOD       0x1002dbdacULL
 #define SDV_ORIG_VA_TRANSFORM_METHOD  0x1002f5970ULL
 #define SDV_ORIG_VA_TIER_UP_ENTER     0x1003083d0ULL
+#define SDV_ORIG_VA_ENTER_GC_UNSAFE   0x1001c7540ULL
+#define SDV_ORIG_VA_EXIT_GC_UNSAFE    0x1001c7880ULL
 #define SDV_ORIG_VA_ERROR_CLEANUP     0x1001be1d0ULL
 #define SDV_ORIG_VA_ERROR_GET_MESSAGE 0x1001be2c4ULL
 #define SDV_ORIG_VA_HR_FN_TABLE       0x1005f88b0ULL
@@ -110,11 +113,12 @@ void sdv_harmony_register_jit_last_error(sdv_jit_str_fn last_err_fn) {
 #define SDV_IM_OFF_OPTIMIZED    0xb8u
 
 // Exact MonoMethod / MonoClass / MonoImage field offsets proven identical in BOTH ios_mono & maccat
-#define SDV_MONO_METHOD_FLAGS_OFF   0x00u
-#define SDV_MONO_METHOD_KLASS_OFF   0x08u
-#define SDV_MONO_METHOD_BITFLD_OFF  0x21u // bit 5 (0x20) = skip_visibility
-#define SDV_MONO_CLASS_IMAGE_OFF    0x38u
-#define SDV_MONO_IMAGE_NAME_OFF     0x30u
+#define SDV_MONO_METHOD_FLAGS_OFF     0x00u
+#define SDV_MONO_METHOD_KLASS_OFF     0x08u
+#define SDV_MONO_METHOD_BITFLD_OFF    0x21u // bit 4 (0x10) = is_inflated, bit 5 (0x20) = skip_visibility
+#define SDV_MONO_INFLATED_DECL_OFF    0x40u // ((MonoMethodInflated*)m)->declaring
+#define SDV_MONO_CLASS_IMAGE_OFF      0x38u
+#define SDV_MONO_IMAGE_NAME_OFF       0x30u
 
 #define SDV_IM_CODE_INTERP   0
 #define SDV_IM_CODE_COMPILED 1
@@ -130,6 +134,8 @@ static const uint16_t kSdvInterpTierRedirectCode[4] = {
 
 typedef void *(*sdv_mono_interp_get_imethod_fn)(void *mono_method);
 typedef void  (*sdv_mono_interp_transform_method_fn)(void *imethod, void *context, void *mono_error);
+typedef void *(*sdv_mono_enter_gc_unsafe_fn)(void *stackdata);
+typedef void  (*sdv_mono_exit_gc_unsafe_fn)(void *cookie, void *stackdata);
 typedef void  (*sdv_mono_error_cleanup_fn)(void *mono_error);
 typedef const char *(*sdv_mono_error_get_message_fn)(void *mono_error);
 
@@ -147,6 +153,21 @@ typedef struct {
 
 #define SDV_MAX_INTERP_DETOURS 2048
 
+static dispatch_semaphore_t sdvHarmonyDetourSem(void) {
+    static dispatch_once_t onceToken;
+    static dispatch_semaphore_t sem = nil;
+    dispatch_once(&onceToken, ^{
+        sem = dispatch_semaphore_create(1);
+    });
+    return sem;
+}
+static inline void sdvHarmonyDetourLock(void) {
+    dispatch_semaphore_wait(sdvHarmonyDetourSem(), DISPATCH_TIME_FOREVER);
+}
+static inline void sdvHarmonyDetourUnlock(void) {
+    dispatch_semaphore_signal(sdvHarmonyDetourSem());
+}
+
 static os_unfair_lock gHarmonyLock = OS_UNFAIR_LOCK_INIT;
 static SdvInterpDetourSlot gInterpDetours[SDV_MAX_INTERP_DETOURS];
 static int gInterpDetourUsed = 0;
@@ -160,6 +181,8 @@ static char gHarmonyLastErr[512]  = {0};
 
 static sdv_mono_interp_get_imethod_fn      gFnGetImethod      = NULL;
 static sdv_mono_interp_transform_method_fn gFnTransformMethod = NULL;
+static sdv_mono_enter_gc_unsafe_fn         gFnEnterGcUnsafe   = NULL;
+static sdv_mono_exit_gc_unsafe_fn          gFnExitGcUnsafe    = NULL;
 static sdv_mono_error_cleanup_fn           gFnErrorCleanup    = NULL;
 static sdv_mono_error_get_message_fn       gFnErrorGetMessage = NULL;
 static volatile int32_t                   *gPtrHrDisabledFlag = NULL;
@@ -304,8 +327,8 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         setenv("GARDEN_HARMONY_ENABLED", cfgOn ? "1" : "0", 1);
         setenv("GARDEN_HARMONY_MODE", cfgOn ? "jit" : "off", 1);
         sdvHarmonyLogLine(cfgOn
-            ? "[GardenHarmony v3.0.2] Detected SDViOS_JIT -> ARM64 Native 5-Tier JIT Harmony Engine ACTIVE (skip_visibility + Family bypass)."
-            : "[GardenHarmony v3.0.2] Detected SDViOS_JIT -> Harmony Engine DISABLED (Safe Mode).");
+            ? "[GardenHarmony v3.0.3] Detected SDViOS_JIT -> ARM64 Native 5-Tier JIT Harmony Engine ACTIVE (skip_visibility + Family bypass)."
+            : "[GardenHarmony v3.0.3] Detected SDViOS_JIT -> Harmony Engine DISABLED (Safe Mode).");
         return;
     }
 
@@ -326,6 +349,8 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
             if (!sdvMachoCoversRange(mh, SDV_ORIG_VA_GET_IMETHOD, 16)) continue;
             if (!sdvMachoCoversRange(mh, SDV_ORIG_VA_TRANSFORM_METHOD, 16)) continue;
             if (!sdvMachoCoversRange(mh, SDV_ORIG_VA_TIER_UP_ENTER, 16)) continue;
+            if (!sdvMachoCoversRange(mh, SDV_ORIG_VA_ENTER_GC_UNSAFE, 16)) continue;
+            if (!sdvMachoCoversRange(mh, SDV_ORIG_VA_EXIT_GC_UNSAFE, 16)) continue;
             if (!sdvMachoCoversRange(mh, SDV_ORIG_VA_HR_FN_TABLE, 48)) continue;
             if (!sdvMachoCoversRange(mh, SDV_ORIG_VA_HR_DISABLED_CACHE, 4)) continue;
 
@@ -336,6 +361,10 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
                                     0xd10503ffu, 0xa90f67fau, 0xa9105ff8u, 0xa91157f6u)) continue;
             if (!sdvVerifyCodeWords((uintptr_t)(SDV_ORIG_VA_TIER_UP_ENTER + slide),
                                     0xa9be4ff4u, 0xa9017bfdu, 0x910043fdu, 0xaa0103f4u)) continue;
+            if (!sdvVerifyCodeWords((uintptr_t)(SDV_ORIG_VA_ENTER_GC_UNSAFE + slide),
+                                    0xa9be4ff4u, 0xa9017bfdu, 0x910043fdu, 0xaa0003f3u)) continue;
+            if (!sdvVerifyCodeWords((uintptr_t)(SDV_ORIG_VA_EXIT_GC_UNSAFE + slide),
+                                    0xa9be4ff4u, 0xa9017bfdu, 0x910043fdu, 0xb0002368u)) continue;
 
             void **hrTable = (void **)(uintptr_t)(SDV_ORIG_VA_HR_FN_TABLE + slide);
             if ((uintptr_t)hrTable[0] != 1u) continue;
@@ -353,12 +382,14 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         __atomic_store_n(&gHarmonyMode, 0, __ATOMIC_RELEASE);
         setenv("GARDEN_HARMONY_ENABLED", "0", 1);
         setenv("GARDEN_HARMONY_MODE", "unsupported", 1);
-        sdvHarmonyLogLine("[GardenHarmony v3.0.2] Binary fingerprint did not match orig 0% JIT SDViOS (waiting for JIT registration or staying safe-disabled).");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.3] Binary fingerprint did not match orig 0% JIT SDViOS (waiting for JIT registration or staying safe-disabled).");
         return;
     }
 
     gFnGetImethod      = (sdv_mono_interp_get_imethod_fn)(uintptr_t)(SDV_ORIG_VA_GET_IMETHOD + foundSlide);
     gFnTransformMethod = (sdv_mono_interp_transform_method_fn)(uintptr_t)(SDV_ORIG_VA_TRANSFORM_METHOD + foundSlide);
+    gFnEnterGcUnsafe   = (sdv_mono_enter_gc_unsafe_fn)(uintptr_t)(SDV_ORIG_VA_ENTER_GC_UNSAFE + foundSlide);
+    gFnExitGcUnsafe    = (sdv_mono_exit_gc_unsafe_fn)(uintptr_t)(SDV_ORIG_VA_EXIT_GC_UNSAFE + foundSlide);
     gFnErrorCleanup    = (sdv_mono_error_cleanup_fn)(uintptr_t)(SDV_ORIG_VA_ERROR_CLEANUP + foundSlide);
     if (sdvVerifyCodeWords((uintptr_t)(SDV_ORIG_VA_ERROR_GET_MESSAGE + foundSlide),
                            0xd10143ffu, 0xa90257f6u, 0xa9034ff4u, 0xa9047bfdu)) {
@@ -371,7 +402,7 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         __atomic_store_n(&gHarmonyMode, 0, __ATOMIC_RELEASE);
         setenv("GARDEN_HARMONY_ENABLED", "0", 1);
         setenv("GARDEN_HARMONY_MODE", "off", 1);
-        sdvHarmonyLogLine("[GardenHarmony v3.0.2] 0% JIT Harmony Engine DISABLED by user (Safe Mode).");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.3] 0% JIT Harmony Engine DISABLED by user (Safe Mode).");
         return;
     }
 
@@ -390,7 +421,7 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
 
     char buf[256];
     snprintf(buf, sizeof(buf),
-             "[GardenHarmony v3.0.2] 0%% JIT Mono Interpreter Detour Engine ACTIVE (slide=0x%llx, selective no-inline + skip_visibility armed, 0%% RX writes).",
+             "[GardenHarmony v3.0.3] 0%% JIT Mono Interpreter Detour Engine ACTIVE (slide=0x%llx, Coop GC Unsafe + selective no-inline + skip_visibility armed, 0%% RX writes).",
              (unsigned long long)(uintptr_t)foundSlide);
     sdvHarmonyLogLine(buf);
 }
@@ -432,20 +463,41 @@ const char *sdv_harmony_last_error(void) {
     return gHarmonyLastErr[0] ? gHarmonyLastErr : NULL;
 }
 
-// Promotes protected (Family=4 / FamANDAssem=2) Harmony patch handler methods (Prefix/Postfix/Finalizer)
-// to Public (6) in MonoMethod->flags (+0x00, identical in BOTH 0% JIT & ARM64 JIT) so DMD wrappers can call them!
-__attribute__((visibility("default")))
-void sdv_harmony_allow_method(void *mono_method) {
-    if (!mono_method) return;
-    uint16_t *flagsPtr = (uint16_t *)((uint8_t *)mono_method + SDV_MONO_METHOD_FLAGS_OFF);
+static void sdvWidenSingleMonoMethodFlags(void *m) {
+    if (!m) return;
+    uint16_t *flagsPtr = (uint16_t *)((uint8_t *)m + SDV_MONO_METHOD_FLAGS_OFF);
     uint16_t cur = __atomic_load_n(flagsPtr, __ATOMIC_RELAXED);
     for (;;) {
         uint16_t acc = cur & 0x7u;
         if (acc != 2u && acc != 4u) return; // FamANDAssem (2) or Family (4) only
-        uint16_t next = (uint16_t)((cur & ~0x7u) | 6u); // MethodAttributes.Public = 6
+        uint16_t targetAcc;
+        if ((cur & 0x0040u) != 0u) {
+            // Virtual method: widen Family (4) -> FamORAssem (5, protected internal) and FamANDAssem (2) -> Assembly (3, internal)
+            // so [IgnoresAccessChecksTo] passes mono_method_can_access_method while keeping 100% ECMA-335 vtable override validity!
+            targetAcc = (acc == 4u) ? 5u : 3u;
+        } else {
+            // Non-virtual method (e.g. static Prefix/Postfix/Finalizer or non-virtual helper): promote to Public (6)
+            targetAcc = 6u;
+        }
+        uint16_t next = (uint16_t)((cur & ~0x7u) | targetAcc);
         if (__atomic_compare_exchange_n(flagsPtr, &cur, next, 1, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
             return;
         }
+    }
+}
+
+// Widens protected (Family=4 / FamANDAssem=2) methods (including unwrapping MonoMethodInflated->declaring at +0x40)
+// so DMD wrappers pass mono_method_can_access_method on 0% JIT even for sealed/generic/struct/unrelated targets!
+__attribute__((visibility("default")))
+void sdv_harmony_allow_method(void *mono_method) {
+    void *cur = mono_method;
+    for (int depth = 0; cur && depth < 8; depth++) {
+        sdvWidenSingleMonoMethodFlags(cur);
+        uint8_t bitfld = *((const uint8_t *)cur + SDV_MONO_METHOD_BITFLD_OFF);
+        if ((bitfld & 0x10u) == 0u) break; // not is_inflated
+        void *decl = sdvImReadPtr(cur, SDV_MONO_INFLATED_DECL_OFF);
+        if (!decl || decl == cur) break;
+        cur = decl;
     }
 }
 
@@ -465,6 +517,7 @@ void sdv_harmony_tick_maintenance(void) {
     os_unfair_lock_unlock(&gHarmonyLock);
 }
 
+// MUST only be called while the current thread is inside gFnEnterGcUnsafe (STATE_RUNNING)!
 static int sdvEnsureImethodTransformed(void *im, const char *role) {
     if (!im || !gFnTransformMethod) return -4;
     if (sdvImReadI32(im, SDV_IM_OFF_TRANSFORMED) != 0 && sdvImReadPtr(im, SDV_IM_OFF_CODE) != NULL) {
@@ -480,7 +533,7 @@ static int sdvEnsureImethodTransformed(void *im, const char *role) {
         snprintf(gHarmonyLastErr, sizeof(gHarmonyLastErr), "%s transform MonoError(%u): %s",
                  role ? role : "imethod", (unsigned)errCode, (msg && msg[0]) ? msg : "unknown");
         char logBuf[640];
-        snprintf(logBuf, sizeof(logBuf), "[GardenHarmony v3.0.2] ERROR: %s", gHarmonyLastErr);
+        snprintf(logBuf, sizeof(logBuf), "[GardenHarmony v3.0.3] ERROR: %s", gHarmonyLastErr);
         sdvHarmonyLogLine(logBuf);
         if (gFnErrorCleanup) gFnErrorCleanup(errBuf);
         return -4;
@@ -503,59 +556,84 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
 
     // 0% JIT Mono Interpreter path
     if (!__atomic_load_n(&gHarmonyConfigEnabled, __ATOMIC_ACQUIRE)) return -2;
-    if (!__atomic_load_n(&gHarmonyInterpReady, __ATOMIC_ACQUIRE) || !gFnGetImethod || !gFnTransformMethod) return -2;
+    if (!__atomic_load_n(&gHarmonyInterpReady, __ATOMIC_ACQUIRE) ||
+        !gFnGetImethod || !gFnTransformMethod || !gFnEnterGcUnsafe || !gFnExitGcUnsafe) return -2;
 
     if (gPtrHrDisabledFlag && __atomic_load_n(gPtrHrDisabledFlag, __ATOMIC_RELAXED) != 0) {
         __atomic_store_n(gPtrHrDisabledFlag, 0, __ATOMIC_RELEASE);
     }
 
-    // CRITICAL v3.0.1 FIX: Set MonoMethod->skip_visibility (+0x21 bit 5 = 0x20) on repl_method BEFORE transform!
-    // Disassembly-proven in ios_mono transform.c:0x18efc -> bypasses Mono's Family (protected) field access bug!
+    // Set MonoMethod->skip_visibility (+0x21 bit 5 = 0x20) on repl_method BEFORE transform!
     __atomic_fetch_or((uint8_t *)repl_method + SDV_MONO_METHOD_BITFLD_OFF, 0x20u, __ATOMIC_RELEASE);
 
-    os_unfair_lock_lock(&gHarmonyLock);
+    // Serialize detours while in STATE_BLOCKING (GC Safe) so waiting never blocks Mono SGen Coop GC,
+    // and NEVER hold os_unfair_lock (&gHarmonyLock) across Mono runtime calls!
+    sdvHarmonyDetourLock();
     gHarmonyLastErr[0] = '\0';
+
+    int alreadyActive = 0;
+    os_unfair_lock_lock(&gHarmonyLock);
+    for (int i = 0; i < gInterpDetourUsed; i++) {
+        if (gInterpDetours[i].orig_method == orig_method && gInterpDetours[i].active) {
+            alreadyActive = 1;
+            break;
+        }
+    }
+    os_unfair_lock_unlock(&gHarmonyLock);
+
+    // CRITICAL v3.0.3 FIX: P/Invoke enters native C in STATE_BLOCKING (GC Safe).
+    // mono_interp_get_imethod & mono_interp_transform_method require STATE_RUNNING (GC Unsafe);
+    // calling them in STATE_BLOCKING caused Mono Coop GC to abort (`Cannot transition thread from STATE_BLOCKING with DO_BLOCKING`)
+    // whenever transform initialized a class or acquired a MonoCoopMutex!
+    void *stackdata[2];
+    stackdata[0] = (void *)stackdata;
+    stackdata[1] = (void *)"sdv_harmony_detour";
+    void *gcCookie = gFnEnterGcUnsafe(stackdata);
 
     void *orig_im = gFnGetImethod(orig_method);
     void *repl_im = gFnGetImethod(repl_method);
+    int preErr = 0;
+
     if (!orig_im || !repl_im || orig_im == repl_im) {
-        os_unfair_lock_unlock(&gHarmonyLock);
-        return -1;
-    }
-
-    // Runtime ABI self-verification: InterpMethod+0x00 MUST match MonoMethod*
-    if (sdvImReadPtr(orig_im, SDV_IM_OFF_METHOD) != orig_method ||
-        sdvImReadPtr(repl_im, SDV_IM_OFF_METHOD) != repl_method) {
-        os_unfair_lock_unlock(&gHarmonyLock);
+        preErr = -1;
+    } else if (sdvImReadPtr(orig_im, SDV_IM_OFF_METHOD) != orig_method ||
+               sdvImReadPtr(repl_im, SDV_IM_OFF_METHOD) != repl_method) {
         snprintf(gHarmonyLastErr, sizeof(gHarmonyLastErr), "InterpMethod ABI self-check failed");
-        sdvHarmonyLogLine("[GardenHarmony v3.0.2] ERROR: InterpMethod ABI self-check failed!");
-        return -5;
+        sdvHarmonyLogLine("[GardenHarmony v3.0.3] ERROR: InterpMethod ABI self-check failed!");
+        preErr = -5;
+    } else if (sdvImReadI32(orig_im, SDV_IM_OFF_CODE_TYPE) == SDV_IM_CODE_COMPILED) {
+        // Reject AOT-compiled methods (System.Private.CoreLib.aotdata.arm64) safely
+        preErr = -3;
+    } else {
+        uint32_t origParams = sdvImReadU32(orig_im, SDV_IM_OFF_PARAM_COUNT);
+        uint32_t origThis   = sdvImReadU32(orig_im, SDV_IM_OFF_HASTHIS);
+        uint32_t replParams = sdvImReadU32(repl_im, SDV_IM_OFF_PARAM_COUNT);
+        uint32_t replThis   = sdvImReadU32(repl_im, SDV_IM_OFF_HASTHIS);
+        int sigOk = 0;
+        if (origThis && !replThis) {
+            sigOk = (replParams == origParams + 1u);
+        } else if (origThis == replThis) {
+            sigOk = (replParams == origParams);
+        }
+        if (!sigOk) {
+            preErr = -5;
+        } else if (sdvEnsureImethodTransformed(repl_im, "repl") != 0) {
+            preErr = -4;
+        } else if (!alreadyActive && sdvEnsureImethodTransformed(orig_im, "orig") != 0) {
+            preErr = -4;
+        }
     }
 
-    // Reject AOT-compiled methods (System.Private.CoreLib.aotdata.arm64) safely instead of misdirecting
-    int32_t origCodeType = sdvImReadI32(orig_im, SDV_IM_OFF_CODE_TYPE);
-    if (origCodeType == SDV_IM_CODE_COMPILED) {
-        os_unfair_lock_unlock(&gHarmonyLock);
-        return -3;
+    gFnExitGcUnsafe(gcCookie, stackdata);
+
+    if (preErr != 0) {
+        sdvHarmonyDetourUnlock();
+        return preErr;
     }
 
-    // Verify Harmony calling-convention stack slot compatibility
-    uint32_t origParams = sdvImReadU32(orig_im, SDV_IM_OFF_PARAM_COUNT);
-    uint32_t origThis   = sdvImReadU32(orig_im, SDV_IM_OFF_HASTHIS);
-    uint32_t replParams = sdvImReadU32(repl_im, SDV_IM_OFF_PARAM_COUNT);
-    uint32_t replThis   = sdvImReadU32(repl_im, SDV_IM_OFF_HASTHIS);
-    int sigOk = 0;
-    if (origThis && !replThis) {
-        sigOk = (replParams == origParams + 1u);
-    } else if (origThis == replThis) {
-        sigOk = (replParams == origParams);
-    }
-    if (!sigOk) {
-        os_unfair_lock_unlock(&gHarmonyLock);
-        return -5;
-    }
+    // Pure in-memory table & InterpMethod pointer swap (0 Mono calls while holding gHarmonyLock!)
+    os_unfair_lock_lock(&gHarmonyLock);
 
-    // Find or allocate tracking slot for orig_im
     SdvInterpDetourSlot *slot = NULL;
     for (int i = 0; i < gInterpDetourUsed; i++) {
         if (gInterpDetours[i].orig_im == orig_im) {
@@ -566,6 +644,7 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
     if (!slot) {
         if (gInterpDetourUsed >= SDV_MAX_INTERP_DETOURS) {
             os_unfair_lock_unlock(&gHarmonyLock);
+            sdvHarmonyDetourUnlock();
             return -6;
         }
         slot = &gInterpDetours[gInterpDetourUsed++];
@@ -574,19 +653,7 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
         slot->orig_im     = orig_im;
     }
 
-    // 1. Transform repl_im first so its code, stack_size, alloca_size & data_items are 100% finalized
-    if (sdvEnsureImethodTransformed(repl_im, "repl") != 0) {
-        os_unfair_lock_unlock(&gHarmonyLock);
-        return -4;
-    }
-
-    // 2. On first detour of orig_im, ensure orig_im is ALSO transformed once so arg_offsets / param_types /
-    //    saved_code are 100% initialized by Mono before any caller enters orig_im!
     if (!slot->active) {
-        if (sdvEnsureImethodTransformed(orig_im, "orig") != 0) {
-            os_unfair_lock_unlock(&gHarmonyLock);
-            return -4;
-        }
         slot->saved_code        = (const uint16_t *)sdvImReadPtr(orig_im, SDV_IM_OFF_CODE);
         slot->saved_stack_size  = sdvImReadU32(orig_im, SDV_IM_OFF_STACK_SIZE);
         slot->saved_alloca_size = sdvImReadU32(orig_im, SDV_IM_OFF_ALLOCA_SIZE);
@@ -607,11 +674,11 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
         sdvImWritePtr(prev_im, SDV_IM_OFF_CODE, kSdvInterpTierRedirectCode);
     }
 
-    // 3. Ensure repl_im itself never triggers recursive tiering
+    // Ensure repl_im itself never triggers recursive tiering
     sdvImWritePtr(repl_im, SDV_IM_OFF_OPTIMIZED, NULL);
     sdvImWriteI32(repl_im, SDV_IM_OFF_ENTRY_COUNT, 0);
 
-    // 4. Grow orig_im stack_size & alloca_size to >= repl_im BEFORE redirecting code!
+    // Grow orig_im stack_size & alloca_size to >= repl_im BEFORE redirecting code!
     uint32_t replStack  = sdvImReadU32(repl_im, SDV_IM_OFF_STACK_SIZE);
     uint32_t replAlloca = sdvImReadU32(repl_im, SDV_IM_OFF_ALLOCA_SIZE);
     if (replStack > sdvImReadU32(orig_im, SDV_IM_OFF_STACK_SIZE))
@@ -619,7 +686,7 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
     if (replAlloca > sdvImReadU32(orig_im, SDV_IM_OFF_ALLOCA_SIZE))
         sdvImWriteU32(orig_im, SDV_IM_OFF_ALLOCA_SIZE, replAlloca);
 
-    // 5. Publish optimized_imethod & high entry_count BEFORE installing kSdvInterpTierRedirectCode (ARM64 release fence)
+    // Publish optimized_imethod & high entry_count BEFORE installing kSdvInterpTierRedirectCode (ARM64 release fence)
     const char *origAsm = sdvGetMethodAssemblyName(orig_method);
     if (!origAsm || strcmp(origAsm, "System.Private.CoreLib") != 0) {
         sdvImWriteI32(orig_im, SDV_IM_OFF_CODE_TYPE, SDV_IM_CODE_INTERP);
@@ -639,6 +706,7 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
     }
 
     os_unfair_lock_unlock(&gHarmonyLock);
+    sdvHarmonyDetourUnlock();
     return 0;
 }
 
@@ -650,14 +718,15 @@ int sdv_harmony_undetour(void *orig_method) {
         return gHarmonyJitUndetour(orig_method);
     }
 
-    if (!__atomic_load_n(&gHarmonyInterpReady, __ATOMIC_ACQUIRE) || !gFnGetImethod) return -2;
+    if (!__atomic_load_n(&gHarmonyInterpReady, __ATOMIC_ACQUIRE)) return -2;
 
+    sdvHarmonyDetourLock();
     os_unfair_lock_lock(&gHarmonyLock);
-    void *orig_im = gFnGetImethod(orig_method);
     int restored = 0;
     for (int i = 0; i < gInterpDetourUsed; i++) {
         SdvInterpDetourSlot *slot = &gInterpDetours[i];
-        if (slot->active && slot->orig_im == orig_im && slot->saved_code) {
+        if (slot->active && slot->orig_method == orig_method && slot->orig_im && slot->saved_code) {
+            void *orig_im = slot->orig_im;
             sdvImWritePtr(orig_im, SDV_IM_OFF_CODE, slot->saved_code);
             __atomic_thread_fence(__ATOMIC_RELEASE);
             sdvImWritePtr(orig_im, SDV_IM_OFF_OPTIMIZED, NULL);
@@ -670,5 +739,6 @@ int sdv_harmony_undetour(void *orig_method) {
         }
     }
     os_unfair_lock_unlock(&gHarmonyLock);
+    sdvHarmonyDetourUnlock();
     return restored ? 0 : -1;
 }

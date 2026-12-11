@@ -1,29 +1,32 @@
 {
-  "version": "3.0.2",
-  "build": 30002,
-  "min_ipa_build": 30002,
-  "date": "2026-12-10",
+  "version": "3.0.3",
+  "build": 30003,
+  "min_ipa_build": 30003,
+  "date": "2026-12-11",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.2",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.2/Garden-Launcher-3.0.2-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.2/Garden-Launcher-3.0.2-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.2/Garden-Launcher-3.0.2-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.2/Garden-Launcher-3.0.2-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.2/Garden-Launcher-3.0.2-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.3",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.3/Garden-Launcher-3.0.3-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.3/Garden-Launcher-3.0.3-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.3/Garden-Launcher-3.0.3-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.3/Garden-Launcher-3.0.3-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.3/Garden-Launcher-3.0.3-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "Fixed SpaceCore NPC.draw InvalidProgramException on Mono (0% JIT & ARM64 JIT) via automatic ECMA-335 int32/float IL sanitizer in MonoMod.Common.",
-    "Fixed Json Assets HoeDirtPatcher InvalidProgramException via safe stack-balanced no-op handling in Harmony Transpilers.MethodReplacer."
+    "Fixed 0% JIT immediate launch crash caused by AppDelegate Static Registrar metadata token shift in SDViOS.dll (preserved 100% original tokens).",
+    "Fixed 0% JIT SIGABRT crash during Harmony mod loading (Custom Bush, SpaceCore, etc.) by entering Mono Coop GC Unsafe mode before interpreter method transform.",
+    "Added full 0% JIT protected (Family) method access parity (including generic/virtual/sealed calls) and kept all v3.0.2 SpaceCore & Json Assets IL fixes."
   ],
   "summary_en": [
-    "Fixed SpaceCore NPC.draw InvalidProgramException on Mono (0% JIT & ARM64 JIT) via automatic ECMA-335 int32/float IL sanitizer in MonoMod.Common.",
-    "Fixed Json Assets HoeDirtPatcher InvalidProgramException via safe stack-balanced no-op handling in Harmony Transpilers.MethodReplacer."
+    "Fixed 0% JIT immediate launch crash caused by AppDelegate Static Registrar metadata token shift in SDViOS.dll (preserved 100% original tokens).",
+    "Fixed 0% JIT SIGABRT crash during Harmony mod loading (Custom Bush, SpaceCore, etc.) by entering Mono Coop GC Unsafe mode before interpreter method transform.",
+    "Added full 0% JIT protected (Family) method access parity (including generic/virtual/sealed calls) and kept all v3.0.2 SpaceCore & Json Assets IL fixes."
   ],
   "summary_vi": [
-    "Sửa lỗi SpaceCore NPC.draw (InvalidProgramException trên Mono) bằng bộ chuẩn hóa IL int32/float trong MonoMod.Common (cả 0% JIT & ARM64 JIT).",
-    "Sửa lỗi Json Assets HoeDirtPatcher (InvalidProgramException) bằng cơ chế cân bằng stack an toàn trong Harmony Transpilers.MethodReplacer."
+    "Sửa lỗi văng game ngay khi mở trên bản 0% JIT do lệch Metadata Token của AppDelegate trong SDViOS.dll (bảo toàn 100% token gốc).",
+    "Sửa lỗi crash SIGABRT trên bản 0% JIT khi nạp mod Harmony (Custom Bush, SpaceCore...) bằng chuyển đổi trạng thái luồng Mono Coop GC Unsafe chuẩn.",
+    "Đồng bộ quyền gọi hàm protected (kể cả generic/virtual/sealed) trên 0% JIT tương đương bản JIT và giữ trọn bản vá SpaceCore & Json Assets."
   ]
 }

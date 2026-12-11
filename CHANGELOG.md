@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.3] — 2026-12-11
+
+- **Fixed `0% JIT` Launch Crash (Static Registrar Metadata Token Parity)**: Moved the Harmony GC pin store out of `SafeDetourRuntimePlatform` (`Type 0x02000003`) into an appended helper type (`SDViOS.GardenSafePinStore`) at the end of `SDViOS.dll`, preserving 100% bit-exact `TypeDef`, `FieldDef`, and `MethodDef` metadata tokens across all 47 original types (notably `SDViOS.AppDelegate..ctor` `0x06000040`) required by the `0% JIT` Static Objective-C Registrar.
+- **Fixed `0% JIT` `SIGABRT` During Harmony Mod Loading (`Coop GC` State Transition)**: Wrapped `mono_interp_get_imethod` and `mono_interp_transform_method` inside `sdv_harmony_detour` with `mono_threads_enter_gc_unsafe_region` / `mono_threads_exit_gc_unsafe_region` (and decoupled `os_unfair_lock` from Mono runtime calls), fixing `Cannot transition thread from STATE_BLOCKING with DO_BLOCKING` when `mono_interp_transform_method` initializes classes or acquires `MonoCoopMutex` locks from P/Invoke.
+- **Full `0% JIT` `protected` (`Family`) Method Call Parity (`0% RX Writes`)**: Added `GardenHarmonyBridge.AllowFinalInstructions` and inflated-generic / vtable-safe `MonoMethod` access widening (`Family` virtual → `FamORAssem`, non-virtual → `Public`), giving `0% JIT` full parity with `ARM64 JIT` even on `sealed`, `generic`, `struct`, and cross-hierarchy `protected` calls.
+
+---
+
 ## [3.0.2] — 2026-12-10
 
 - **Fixed `SpaceCore` `NPC.draw` `InvalidProgramException` (`0% JIT` & `ARM64 JIT`)**: Added `DMDCecilGenerator.SanitizeMonoCompatIL` in `MonoMod.Common` to normalize non-ECMA-335 mixed `int32`/`float` arithmetic emitted by PC transpilers (e.g. `SpaceCore 1.28.4` `AnimatedSpriteDrawExtrasPatch3`: `ldc.i4.4; mul; ldloc <Single>; mul` → `conv.r4` + `conv.i4`) with automatic short-branch widening.

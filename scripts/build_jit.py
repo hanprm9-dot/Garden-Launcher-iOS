@@ -65,9 +65,9 @@ HARM_DLL = CLEAN_UI / "v3-0Harmony.dll"
 MM_DLL = CLEAN_UI / "v3-MonoMod.Common.dll"
 MG_DLL = CLEAN_UI / "v7-monogame.dll"
 LID_DLL = CLEAN_UI / "Lidgren.Network.dll"
-OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v3.0.2")))
+OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v3.0.3")))
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-OUT_IPA = OUT_DIR / "Garden-Launcher-3.0.2-JIT-iOS16-27.ipa"
+OUT_IPA = OUT_DIR / "Garden-Launcher-3.0.3-JIT-iOS16-27.ipa"
 
 # Official StikDebug / StikJIT universal.js protocol for iOS 26 / iOS 27 TXM devices
 UNIVERSAL_JS = r'''// Universal JIT Script for StikDebug / LiveContainer (iOS 26 / iOS 27 TXM)
@@ -2483,7 +2483,7 @@ static void sdv_jit_capture_compile_error(void *method, const char *role) {
     mono_threads_exit_gc_unsafe_region_internal(cookie, stackdata);
     if (fname) free(fname);
     char logBuf[640];
-    snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.2] ERROR: %s", g_jit_harmony_last_err);
+    snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.3] ERROR: %s", g_jit_harmony_last_err);
     sdv_jit_harmony_log(logBuf);
 }
 
@@ -2719,8 +2719,8 @@ static void sdv_jit_init_harmony_engine(NSString *docs) {
         regErrFn((void *)sdv_jit_harmony_last_error);
     }
     sdv_jit_harmony_log(enabled
-        ? "[GardenJIT] v3.0.2 5-Tier ARM64 Native Harmony Engine ACTIVE (skip_visibility + DMDASM visibility bypass + IL sanitizer armed)."
-        : "[GardenJIT] v3.0.2 Harmony Engine DISABLED by user (Safe Mode).");
+        ? "[GardenJIT] v3.0.3 5-Tier ARM64 Native Harmony Engine ACTIVE (skip_visibility + DMDASM visibility bypass + IL sanitizer armed)."
+        : "[GardenJIT] v3.0.3 Harmony Engine DISABLED by user (Safe Mode).");
 }
 
 static void xamarin_setup_impl(void) {
@@ -2909,7 +2909,7 @@ def main():
 
     # 3. Compile unified ModGarden Embedded.m directly (runtime-aware of GARDEN_JIT_BUILD/ACTIVE/MODE!)
     mod_dir = REPO / "ModGarden"
-    emb_o = WORK / "Embedded_jit_v302.o"
+    emb_o = WORK / "Embedded_jit_v303.o"
     cc_emb = [
         *CC_CMD_PREFIX, "-c", str(mod_dir / "Embedded.m"),
         "-ObjC", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Wunguarded-availability-new",
@@ -2928,7 +2928,7 @@ def main():
     if r3.returncode != 0:
         raise RuntimeError(f"Embedded.m JIT compile failed ({r3.returncode})")
 
-    jit_dylib = WORK / "SDVModGarden_jit_v302.dylib"
+    jit_dylib = WORK / "SDVModGarden_jit_v303.dylib"
     miniz_o = TEMP / "garden_build_v710" / "miniz_ios26.o"
     ld_dy = [
         str(LLD), str(emb_o), str(miniz_o),
@@ -2947,7 +2947,7 @@ def main():
     if r4.stdout: print(r4.stdout)
     if r4.stderr: print(r4.stderr)
     if r4.returncode != 0:
-        raise RuntimeError(f"SDVModGarden_jit_v302.dylib link failed ({r4.returncode})")
+        raise RuntimeError(f"SDVModGarden_jit_v303.dylib link failed ({r4.returncode})")
 
     # 4. Package, Sign (get-task-allow=true), Verify
     sys.path.insert(0, str(REPO / "scripts"))
@@ -2993,7 +2993,7 @@ def main():
                 dst = smapi_dir / "smapi-internal" / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(original.read(item.filename))
-        # Deploy real v3.0.2 patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/!
+        # Deploy real v3.0.3 patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/!
         (app / "0Harmony.dll").write_bytes(harm_bytes)
         (app / "MonoMod.Common.dll").write_bytes(mm_bytes)
         (smapi_dir / "smapi-internal" / "0Harmony.dll").write_bytes(harm_bytes)
@@ -3009,7 +3009,7 @@ def main():
         (fw / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleExecutable=FRAMEWORK, CFBundleName=FRAMEWORK,
             CFBundleIdentifier="dev.stardewmobile.gardenkit.jit",
-            CFBundlePackageType="FMWK", CFBundleVersion="30002", CFBundleShortVersionString="3.0.2",
+            CFBundlePackageType="FMWK", CFBundleVersion="30003", CFBundleShortVersionString="3.0.3",
             MinimumOSVersion="16.0", CFBundleSupportedPlatforms=["iPhoneOS"],
         )))
 
@@ -3045,7 +3045,7 @@ def main():
         info.update(
             UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
-            CFBundleVersion="30002", CFBundleShortVersionString="3.0.2", MinimumOSVersion="16.0",
+            CFBundleVersion="30003", CFBundleShortVersionString="3.0.3", MinimumOSVersion="16.0",
             CFBundleDisplayName="Garden JIT", CFBundleName="Garden JIT",
             CFBundleIdentifier="com.gardenlauncher.sdvios.jit",
             NSLocalNetworkUsageDescription="Garden JIT uses Local Network access to host and join Stardew Valley Co-op sessions over LAN or direct IP.",
@@ -3108,7 +3108,7 @@ def main():
             assert hashlib.sha256(res.read(APP + f"Frameworks/{FRAMEWORK}.framework/BundledSMAPI/smapi-internal/MonoMod.Common.dll")).digest() == hashlib.sha256(mm_bytes).digest()
         os.replace(pending, OUT_IPA)
         sha = hashlib.sha256(OUT_IPA.read_bytes()).hexdigest()
-        print(f"\n=== BUILD & VERIFY UNIVERSAL ARM64 JIT + HARMONY v3.0.2 IPA 100% PASSED ===")
+        print(f"\n=== BUILD & VERIFY UNIVERSAL ARM64 JIT + HARMONY v3.0.3 IPA 100% PASSED ===")
         print(f"File: {OUT_IPA} ({OUT_IPA.stat().st_size/(1024*1024):.2f} MB) | SHA256: {sha}")
 
 

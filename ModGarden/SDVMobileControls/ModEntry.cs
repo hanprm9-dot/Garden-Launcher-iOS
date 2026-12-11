@@ -530,7 +530,7 @@ namespace SDVMobileControls
                 int hMode = _fnHarmonyGetMode != null ? _fnHarmonyGetMode() : 0;
                 int hCnt = _fnHarmonyGetCount != null ? _fnHarmonyGetCount() : 0;
                 string hDesc = hMode == 2 ? "ARM64 Native JIT Detour" : (hMode == 1 ? "0% JIT Mono Interpreter Detour" : "Safe Mode (Disabled)");
-                _monitor?.Log($"[GardenHarmony v3.0.2] Active Engine: {hDesc} ({hCnt} active detours).", LogLevel.Info);
+                _monitor?.Log($"[GardenHarmony v3.0.3] Active Engine: {hDesc} ({hCnt} active detours).", LogLevel.Info);
             }
             catch { }
             try { RamOptimizer?.OnGameLaunched(); } catch { }
