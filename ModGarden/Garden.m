@@ -3363,8 +3363,8 @@ static NSDictionary *plan(NSString *root, NSString *stage, NSArray *preferences,
 // ============================================================================
 // GARDEN LAUNCHER UPDATE CHECKER + OTA HOT-PATCH ENGINE (0% IPA Re-Signing!)
 // ============================================================================
-#define kSDVAppVersion @"3.0.4"
-#define kSDVAppBuild   30004
+#define kSDVAppVersion @"3.0.5"
+#define kSDVAppBuild   30005
 
 static BOOL sdvHarmonyEngineEnabledForDocs(NSString *docsPath) {
     if (!docsPath.length) return YES;
@@ -3591,9 +3591,10 @@ static NSDictionary *sdvComputeCoopModpackInfo(NSString *root) {
     [sigItems sortUsingSelector:@selector(compare:)];
     [humanLines sortUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
     NSString *joined = sigItems.count ? [sigItems componentsJoinedByString:@"|"] : @"vanilla-1.6.15";
-    NSString *fullSha = [hashData([joined dataUsingEncoding:NSUTF8StringEncoding]) uppercaseString];
+    NSString *fullSha = [hashData([joined dataUsingEncoding:NSUTF8StringEncoding]) uppercaseString] ?: @"000000";
+    NSString *shortSha = (fullSha.length >= 6) ? [fullSha substringToIndex:6] : fullSha;
     NSString *code = sigItems.count
-        ? [NSString stringWithFormat:@"#COOP-%@", [fullSha substringToIndex:6]]
+        ? [NSString stringWithFormat:@"#COOP-%@", shortSha]
         : @"#COOP-VANILLA";
     NSMutableString *copyText = [NSMutableString stringWithFormat:SDVL(@"Co-op Sync Code: %@ (Stardew 1.6.15 · %lu active mods)", @"Mã đồng bộ Co-op: %@ (Stardew 1.6.15 · %lu Mod active)"), code, (unsigned long)sigItems.count];
     if (humanLines.count) {
@@ -3920,9 +3921,11 @@ static NSUInteger sdvInstallHotPatchSync(NSDictionary *info, NSString *docsPath)
     }
 
     // 2. Cryptographic SHA-256 verification BEFORE touching disk extraction!
-    NSString *actualSha = [hashData(dlData) lowercaseString];
+    NSString *actualSha = [hashData(dlData) lowercaseString] ?: @"";
     if (![actualSha isEqualToString:expSha]) {
-        fail([NSString stringWithFormat:SDVL(@"SHA-256 checksum mismatch (got %@…, expected %@…). Installation aborted for safety.", @"Mã xác thực SHA-256 không khớp (nhận %@…, cần %@…). Đã hủy cài đặt để bảo vệ an toàn!"), [actualSha substringToIndex:10], [expSha substringToIndex:10]]);
+        NSString *gotShort = (actualSha.length >= 10) ? [actualSha substringToIndex:10] : actualSha;
+        NSString *expShort = (expSha.length >= 10) ? [expSha substringToIndex:10] : (expSha ?: @"");
+        fail([NSString stringWithFormat:SDVL(@"SHA-256 checksum mismatch (got %@…, expected %@…). Installation aborted for safety.", @"Mã xác thực SHA-256 không khớp (nhận %@…, cần %@…). Đã hủy cài đặt để bảo vệ an toàn!"), gotShort, expShort]);
     }
 
     // 3. Extract & strictly whitelist every file in isolated temp directories

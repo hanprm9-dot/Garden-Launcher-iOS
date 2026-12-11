@@ -946,13 +946,20 @@ static NSString *sdvProbeLocalNetwork(void) {
 #endif
 
 -(void)presentSafely:(UIViewController *)vc {
+    if (!vc || !self.view.window) return;
+    UIViewController *host = self;
+    while (host.presentedViewController && !host.presentedViewController.isBeingDismissed) {
+        host = host.presentedViewController;
+    }
+    if (host.isBeingDismissed || host.isBeingPresented) return;
     if (vc.popoverPresentationController) {
-        vc.popoverPresentationController.sourceView = self.view;
-        CGRect b = self.view.bounds;
+        UIView *srcView = host.view ?: self.view;
+        vc.popoverPresentationController.sourceView = srcView;
+        CGRect b = srcView.bounds;
         vc.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(b), CGRectGetMidY(b), 1, 1);
         vc.popoverPresentationController.permittedArrowDirections = (UIPopoverArrowDirection)0;
     }
-    [self presentViewController:vc animated:YES completion:nil];
+    [host presentViewController:vc animated:YES completion:nil];
 }
 
 -(void)viewDidLoad {

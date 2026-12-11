@@ -139,13 +139,15 @@ static sdv_comp_fn gSdvCompDecode = NULL;
 static int gSdvCompResolved = 0;
 
 static void sdvEnsureLibCompression(void) {
-    if (gSdvCompResolved) return;
-    gSdvCompResolved = 1;
-    void *h = dlopen("/usr/lib/libcompression.dylib", RTLD_LAZY);
-    if (h) {
-        gSdvCompEncode = (sdv_comp_fn)dlsym(h, "compression_encode_buffer");
-        gSdvCompDecode = (sdv_comp_fn)dlsym(h, "compression_decode_buffer");
-    }
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *h = dlopen("/usr/lib/libcompression.dylib", RTLD_LAZY);
+        if (h) {
+            gSdvCompEncode = (sdv_comp_fn)dlsym(h, "compression_encode_buffer");
+            gSdvCompDecode = (sdv_comp_fn)dlsym(h, "compression_decode_buffer");
+        }
+        gSdvCompResolved = 1;
+    });
 }
 
 __attribute__((visibility("default")))
@@ -403,7 +405,8 @@ static void sdvInitBootAndCrashLogging(NSString *docsPath) {
         gPrevUncaughtHandler = NSGetUncaughtExceptionHandler();
         NSSetUncaughtExceptionHandler(&sdvUncaughtExceptionHandler);
 
-        int sigs[] = { SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGTRAP, SIGFPE };
+        // Never intercept SIGTRAP: debuggers / StikDebug / LiveContainer use brk/SIGTRAP cleanly.
+        int sigs[] = { SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE };
         struct sigaction sa;
         memset(&sa, 0, sizeof(sa));
         sa.sa_sigaction = sdvSignalCrashHandler;
@@ -3177,7 +3180,14 @@ static inline BOOL sdvIsJitGuideMode(void) {
             if (!fallback) fallback = w;
         }
     }
-    return fallback ?: hostFallback;
+    if (fallback || hostFallback) return fallback ?: hostFallback;
+    // Fallback for early iOS 14–15 classic UIApplicationDelegate boot before scene windows attach
+    id<UIApplicationDelegate> appDel = UIApplication.sharedApplication.delegate;
+    if (appDel && [appDel respondsToSelector:@selector(window)]) {
+        UIWindow *dw = [appDel window];
+        if (dw && ![self isOwnWindow:dw] && !dw.hidden && dw.rootViewController) return dw;
+    }
+    return nil;
 }
 
 -(BOOL)isGardenOpen {
@@ -4580,6 +4590,8 @@ int sdv_kb_show(const char *titleUtf8, const char *initialUtf8) {
 }
 
 __attribute__((constructor)) static void startGardenControls(void) {
+    // Ignore SIGPIPE globally so Co-op LAN socket disconnects & LiveContainer stdout/stderr pipes never kill the process!
+    signal(SIGPIPE, SIG_IGN);
     // Prevent NSLog / Console.WriteLine / writev(stderr) from EVER deadlocking Thread 0 / MemWatchdog on a full LiveContainer/StikDebug pipe (0x8BADF00D)!
     for (int fd = STDOUT_FILENO; fd <= STDERR_FILENO; fd++) {
         struct stat st;

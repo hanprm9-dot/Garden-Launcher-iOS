@@ -1028,6 +1028,7 @@ namespace PatchHarmonyV3
             var pNativeUndetour = MakePInvoke("NativeUndetour", "sdv_harmony_undetour", tInt32, ("orig", tIntPtr));
             var pNativeIsEnabled = MakePInvoke("NativeIsEnabled", "sdv_harmony_is_enabled", tInt32);
             var pNativeAllowMethod = MakePInvoke("NativeAllowMethod", "sdv_harmony_allow_method", tVoid, ("m", tIntPtr));
+            var pNativeAllowField = MakePInvoke("NativeAllowField", "sdv_harmony_allow_field", tVoid, ("f", tIntPtr));
             var pNativeLastError = MakePInvoke("NativeLastError", "sdv_harmony_last_error", tIntPtr);
 
             var interopScope = (IMetadataScope)mod.AssemblyReferences.FirstOrDefault(a => a.Name == "System.Runtime.InteropServices") ?? coreScope;
@@ -2047,14 +2048,18 @@ namespace PatchHarmonyV3
                 Console.WriteLine("  - Patched HarmonyLib.Transpilers.MethodReplacer -> GardenHarmonyBridge.SafeMethodReplacer (fixes mismatched-arity empty no-op calls like JsonAssets HoeDirtPatcher).");
 
                 // 2f. Inject GardenHarmonyBridge.AllowFinalInstructions(Dictionary<int, CodeInstruction>) into UpdateWrapper:
-                //     On 0% JIT, mono_interp_transform_method checks mono_method_can_access_method with check_visibility=1.
-                //     Widening any protected (Family/FamANDAssem) MethodBase target referenced in the DMD (including generic/virtual/sealed)
-                //     before DetourMethodAndPersist guarantees 100% parity with ARM64 JIT's sdv_jit_can_access_method with 0% RX writes!
+                //     On 0% JIT, mono_interp_transform_method checks mono_method_can_access_method & mono_method_can_access_field.
+                //     Widening any protected (Family/FamANDAssem) MethodBase & FieldInfo target referenced in the DMD
+                //     before DetourMethodAndPersist guarantees 100% parity with ARM64 JIT's sdv_jit_can_access_* with 0% RX writes!
                 var vFinalDict = updWrap.Body.Variables.First(v => v.VariableType.Name.StartsWith("Dictionary`2"));
                 var tDictIntCi = vFinalDict.VariableType;
                 var sampleGetValues = mod.GetMemberReferences().OfType<MethodReference>()
                     .First(m => m.Name == "get_Values" && m.DeclaringType.Name == "Dictionary`2");
                 var mDictGetValues = new MethodReference("get_Values", sampleGetValues.ReturnType, tDictIntCi) { HasThis = true };
+                var tRuntimeFieldHandle = RefCore("System", "RuntimeFieldHandle", true);
+                var mFiGetFieldType = CoreMethod(tFieldInfo, "get_FieldType", tType, true);
+                var mFiGetHandle = CoreMethod(tFieldInfo, "get_FieldHandle", tRuntimeFieldHandle, true);
+                var mRfhGetValue = CoreMethod(tRuntimeFieldHandle, "get_Value", tIntPtr, true);
 
                 var mAllowFinal = new MethodDefinition(
                     "AllowFinalInstructions",
@@ -2064,9 +2069,12 @@ namespace PatchHarmonyV3
                 {
                     var vEnum = new VariableDefinition(tIEnumeratorCi);
                     var vCi = new VariableDefinition(ciType);
+                    var vOpObj = new VariableDefinition(tObject);
                     var vMb = new VariableDefinition(tMethodBase);
+                    var vFi = new VariableDefinition(tFieldInfo);
+                    var vRfh = new VariableDefinition(tRuntimeFieldHandle);
                     var vPtr = new VariableDefinition(tIntPtr);
-                    foreach (var v in new[] { vEnum, vCi, vMb, vPtr })
+                    foreach (var v in new[] { vEnum, vCi, vOpObj, vMb, vFi, vRfh, vPtr })
                         mAllowFinal.Body.Variables.Add(v);
                     mAllowFinal.Body.InitLocals = true;
 
@@ -2086,6 +2094,7 @@ namespace PatchHarmonyV3
 
                     var lblLoopCond = il.Create(OpCodes.Ldloc, vEnum);
                     var lblLoopBody = il.Create(OpCodes.Ldloc, vEnum);
+                    var lblCheckField = il.Create(OpCodes.Ldloc, vOpObj);
                     var finStart = il.Create(OpCodes.Ldloc, vEnum);
                     var lblAfterInner = il.Create(OpCodes.Leave, endRet);
 
@@ -2099,10 +2108,16 @@ namespace PatchHarmonyV3
                     il.Emit(OpCodes.Brfalse, lblLoopCond);
                     il.Emit(OpCodes.Ldloc, vCi);
                     il.Emit(OpCodes.Ldfld, fCiOperand);
+                    il.Emit(OpCodes.Stloc, vOpObj);
+                    il.Emit(OpCodes.Ldloc, vOpObj);
+                    il.Emit(OpCodes.Brfalse, lblLoopCond);
+
+                    // Case 1: MethodBase operand -> NativeAllowMethod
+                    il.Emit(OpCodes.Ldloc, vOpObj);
                     il.Emit(OpCodes.Isinst, tMethodBase);
                     il.Emit(OpCodes.Stloc, vMb);
                     il.Emit(OpCodes.Ldloc, vMb);
-                    il.Emit(OpCodes.Brfalse, lblLoopCond);
+                    il.Emit(OpCodes.Brfalse, lblCheckField);
                     il.Emit(OpCodes.Ldloc, vMb);
                     il.Emit(OpCodes.Call, mExtractPtr);
                     il.Emit(OpCodes.Stloc, vPtr);
@@ -2112,6 +2127,29 @@ namespace PatchHarmonyV3
                     il.Emit(OpCodes.Brtrue, lblLoopCond);
                     il.Emit(OpCodes.Ldloc, vPtr);
                     il.Emit(OpCodes.Call, pNativeAllowMethod);
+                    il.Emit(OpCodes.Br, lblLoopCond);
+
+                    // Case 2: FieldInfo operand -> touch fi.FieldType (ensures field->type != NULL) + NativeAllowField
+                    il.Append(lblCheckField);
+                    il.Emit(OpCodes.Isinst, tFieldInfo);
+                    il.Emit(OpCodes.Stloc, vFi);
+                    il.Emit(OpCodes.Ldloc, vFi);
+                    il.Emit(OpCodes.Brfalse, lblLoopCond);
+                    il.Emit(OpCodes.Ldloc, vFi);
+                    il.Emit(OpCodes.Callvirt, mFiGetFieldType);
+                    il.Emit(OpCodes.Pop);
+                    il.Emit(OpCodes.Ldloc, vFi);
+                    il.Emit(OpCodes.Callvirt, mFiGetHandle);
+                    il.Emit(OpCodes.Stloc, vRfh);
+                    il.Emit(OpCodes.Ldloca, vRfh);
+                    il.Emit(OpCodes.Call, mRfhGetValue);
+                    il.Emit(OpCodes.Stloc, vPtr);
+                    il.Emit(OpCodes.Ldloc, vPtr);
+                    il.Emit(OpCodes.Ldsfld, mIntPtrZero);
+                    il.Emit(OpCodes.Call, mIntPtrOpEq);
+                    il.Emit(OpCodes.Brtrue, lblLoopCond);
+                    il.Emit(OpCodes.Ldloc, vPtr);
+                    il.Emit(OpCodes.Call, pNativeAllowField);
 
                     il.Append(lblLoopCond);
                     il.Emit(OpCodes.Callvirt, mIEnumeratorMoveNext);
@@ -2156,14 +2194,14 @@ namespace PatchHarmonyV3
                 var uwIl = updWrap.Body.GetILProcessor();
                 uwIl.InsertBefore(anchorBeforeDetour, uwIl.Create(OpCodes.Ldloc, vFinalDict));
                 uwIl.InsertBefore(anchorBeforeDetour, uwIl.Create(OpCodes.Call, mAllowFinal));
-                Console.WriteLine("  - Wired GardenHarmonyBridge.AllowFinalInstructions into PatchFunctions.UpdateWrapper (0% JIT Family method parity).");
+                Console.WriteLine("  - Wired GardenHarmonyBridge.AllowFinalInstructions into PatchFunctions.UpdateWrapper (0% JIT Family method & field parity).");
             }
 
-            // 2g. Inject GardenHarmonyBridge.FixTranspilerCompat(MethodBase original, HarmonyMethod transpiler) into Harmony.Patch:
-            //     CRITICAL v3.0.4 FIX for SpaceCore.Patches.GameLocationPatcher TargetInvocationException (ArgumentNullException: source)!
+            // 2g. Inject GardenHarmonyBridge.FixTranspilerCompat(MethodBase original, HarmonyMethod transpiler) into Harmony.Patch & PatchProcessor.Patch:
+            //     CRITICAL v3.0.4/v3.0.5 FIX for SpaceCore.Patches.GameLocationPatcher TargetInvocationException (ArgumentNullException: source)!
             //     SDViOS RuntimeSmapiPatcher strips EmbeddedPortablePdb from Stardew Valley.dll and patches SpaceCore.GatherLocals()
             //     to immediately `ret`, leaving SpaceCore.locals empty so GetLocalIndexForMethod(original, "skill_responses") returns null.
-            //     When SpaceCore calls harmony.Patch(..., transpiler: Transpile_AnswerDialogueAction) and GetLocalIndexForMethod returns null,
+            //     When SpaceCore patches via Harmony.Patch OR PatchProcessor.Patch ([HarmonyTranspiler]) and GetLocalIndexForMethod returns null,
             //     transparently swap transpiler.method to SpaceCore's own PDB-free Transpile_AnswerDialogueActionMobile!
             {
                 var hmType = mod.GetType("HarmonyLib.HarmonyMethod") ?? throw new Exception("Missing HarmonyLib.HarmonyMethod");
@@ -2315,7 +2353,20 @@ namespace PatchHarmonyV3
                 hpIl.InsertBefore(hpFirst, hpIl.Create(OpCodes.Ldarg_1));
                 hpIl.InsertBefore(hpFirst, hpIl.Create(OpCodes.Ldarg_S, harmPatch.Parameters[3]));
                 hpIl.InsertBefore(hpFirst, hpIl.Create(OpCodes.Call, mFixTranspiler));
-                Console.WriteLine("  - Wired GardenHarmonyBridge.FixTranspilerCompat into Harmony.Patch (fixes SpaceCore GameLocationPatcher PDB-stripped iOS crash!).");
+
+                // Also hook PatchProcessor.Patch() so attribute-based [HarmonyTranspiler] / PatchAll() paths are covered too!
+                var ppType = mod.GetType("HarmonyLib.PatchProcessor") ?? throw new Exception("Missing HarmonyLib.PatchProcessor");
+                var fPpOrig = ppType.Fields.First(f => f.Name == "original");
+                var fPpTran = ppType.Fields.First(f => f.Name == "transpiler");
+                var ppPatch = ppType.Methods.First(m => m.Name == "Patch" && m.Parameters.Count == 0);
+                var ppIl = ppPatch.Body.GetILProcessor();
+                var ppFirst = ppPatch.Body.Instructions[0];
+                ppIl.InsertBefore(ppFirst, ppIl.Create(OpCodes.Ldarg_0));
+                ppIl.InsertBefore(ppFirst, ppIl.Create(OpCodes.Ldfld, fPpOrig));
+                ppIl.InsertBefore(ppFirst, ppIl.Create(OpCodes.Ldarg_0));
+                ppIl.InsertBefore(ppFirst, ppIl.Create(OpCodes.Ldfld, fPpTran));
+                ppIl.InsertBefore(ppFirst, ppIl.Create(OpCodes.Call, mFixTranspiler));
+                Console.WriteLine("  - Wired GardenHarmonyBridge.FixTranspilerCompat into Harmony.Patch & PatchProcessor.Patch (all manual + attribute transpiler paths covered!).");
             }
 
             asm.Write(outPath);
@@ -2582,7 +2633,7 @@ namespace PatchHarmonyV3
                 var bridge = h.MainModule.GetType("HarmonyLib.GardenHarmonyBridge")
                     ?? throw new Exception("FAIL: Missing HarmonyLib.GardenHarmonyBridge!");
                 var pinvokes = bridge.Methods.Where(m => m.IsPInvokeImpl).Select(m => m.PInvokeInfo.EntryPoint).ToHashSet();
-                foreach (var ep in new[] { "sdv_harmony_detour", "sdv_harmony_undetour", "sdv_harmony_is_enabled", "sdv_harmony_allow_method", "sdv_harmony_last_error" })
+                foreach (var ep in new[] { "sdv_harmony_detour", "sdv_harmony_undetour", "sdv_harmony_is_enabled", "sdv_harmony_allow_method", "sdv_harmony_allow_field", "sdv_harmony_last_error" })
                     if (!pinvokes.Contains(ep))
                         throw new Exception($"FAIL: Missing P/Invoke {ep}!");
                 if (bridge.Methods.All(m => m.Name != "SafeMethodReplacer"))
@@ -2594,6 +2645,9 @@ namespace PatchHarmonyV3
                 var hp = h.MainModule.GetType("HarmonyLib.Harmony").Methods.First(m => m.Name == "Patch" && m.Parameters.Count == 5);
                 if (!hp.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenHarmonyBridge::FixTranspilerCompat") == true))
                     throw new Exception("FAIL: Harmony.Patch missing FixTranspilerCompat call!");
+                var ppp = h.MainModule.GetType("HarmonyLib.PatchProcessor").Methods.First(m => m.Name == "Patch" && m.Parameters.Count == 0);
+                if (!ppp.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenHarmonyBridge::FixTranspilerCompat") == true))
+                    throw new Exception("FAIL: PatchProcessor.Patch missing FixTranspilerCompat call!");
                 var dm = h.MainModule.GetType("HarmonyLib.Memory").Methods.First(m => m.Name == "DetourMethod");
                 if (!dm.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenHarmonyBridge::DetourBridge") == true))
                     throw new Exception("FAIL: Memory.DetourMethod not wired to GardenHarmonyBridge!");

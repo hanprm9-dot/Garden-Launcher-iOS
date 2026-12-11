@@ -188,7 +188,7 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
         prepare_binary(fw/FRAMEWORK, sig_capacity=48*1024)
         (fw/"Info.plist").write_bytes(plistlib.dumps(dict(CFBundleExecutable=FRAMEWORK,
             CFBundleName=FRAMEWORK,CFBundleIdentifier="dev.stardewmobile.gardenkit",
-            CFBundlePackageType="FMWK",CFBundleVersion="30004",CFBundleShortVersionString="3.0.4",
+            CFBundlePackageType="FMWK",CFBundleVersion="30005",CFBundleShortVersionString="3.0.5",
             MinimumOSVersion=min_ios,CFBundleSupportedPlatforms=["iPhoneOS"])))
         # Remove stale debug get-task-allow archived-expanded-entitlements.xcent (can conflict with Enterprise/TXM signers on iOS 26/27)
         stale_xcent = app / "archived-expanded-entitlements.xcent"
@@ -254,8 +254,8 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
         ls_env["MONO_GC_PARAMS"] = "nursery-size=4m,evacuation-threshold=66"
         info.update(
             MinimumOSVersion=min_ios,
-            CFBundleShortVersionString="3.0.4",
-            CFBundleVersion="30004",
+            CFBundleShortVersionString="3.0.5",
+            CFBundleVersion="30005",
             UIFileSharingEnabled=True,
             LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
@@ -368,7 +368,7 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
                 validate_macho(result.read(APP + "SDViOS"), "SDViOS", is_dylib=False, require_chained=True)
                 fw_data = result.read(APP + f"Frameworks/{FRAMEWORK}.framework/{FRAMEWORK}")
                 validate_macho(fw_data, FRAMEWORK, is_dylib=True, require_chained=True)
-                for fw_proof in (b"sdv_harmony_detour", b"sdv_harmony_allow_method", b"sdv_harmony_last_error"):
+                for fw_proof in (b"sdv_harmony_detour", b"sdv_harmony_allow_method", b"sdv_harmony_allow_field", b"sdv_harmony_last_error"):
                     assert fw_proof in fw_data, f"Missing {fw_proof!r} in SDVModGarden!"
                 if host_dll:
                     assert hashlib.sha256(result.read(APP+"SDViOS.dll")).digest()==hashlib.sha256(Path(host_dll).read_bytes()).digest()

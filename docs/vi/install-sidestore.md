@@ -20,8 +20,8 @@
 - Ứng dụng **[LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044)** tải từ App Store trên iPhone/iPad
 - Tài khoản Apple ID và mật mã khóa màn hình đã bật *(iOS yêu cầu có mật mã để tạo pairing file)*
 - Tải file IPA Garden Launcher tại [Releases mới nhất](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/latest):
-  - **0% JIT:** `Garden-Launcher-3.0.4-iOS14-15.ipa` (iOS 14–15) hoặc `Garden-Launcher-3.0.4-iOS16-27.ipa` (iOS 16–27+)
-  - **⚡ ARM64 JIT (iOS 16+):** `Garden-Launcher-3.0.4-JIT-iOS16-27.ipa`
+  - **0% JIT:** `Garden-Launcher-3.0.5-iOS14-15.ipa` (iOS 14–15) hoặc `Garden-Launcher-3.0.5-iOS16-27.ipa` (iOS 16–27+)
+  - **⚡ ARM64 JIT (iOS 16+):** `Garden-Launcher-3.0.5-JIT-iOS16-27.ipa`
 
 ---
 
@@ -43,7 +43,7 @@
 
 1. Mở **LocalDevVPN** và nhấn **Connect** (luôn bật VPN này mỗi khi mở SideStore).
 2. Mở **SideStore** và chuyển sang tab **My Apps**.
-3. Nhấn dấu **`+`** ở góc trên bên trái và chọn file `Garden-Launcher-3.0.4-*.ipa` vừa tải.
+3. Nhấn dấu **`+`** ở góc trên bên trái và chọn file `Garden-Launcher-3.0.5-*.ipa` vừa tải.
 4. Chờ cài xong — biểu tượng **Garden Launcher** (hoặc **Garden JIT**) sẽ xuất hiện trên Màn hình chính.
 
 > [!TIP]
@@ -53,7 +53,7 @@
 
 ## 3. Kích Hoạt ⚡ ARM64 JIT Bằng StikDebug *(Tùy chọn — Chỉ Dành Cho Bản JIT)*
 
-Chỉ làm mục này nếu bạn cài **`Garden-Launcher-3.0.4-JIT-iOS16-27.ipa`** (iOS 16.0 – 27+).
+Chỉ làm mục này nếu bạn cài **`Garden-Launcher-3.0.5-JIT-iOS16-27.ipa`** (iOS 16.0 – 27+).
 
 ### Thiết lập StikDebug (1 lần duy nhất)
 1. Tải file IPA **StikDebug** mới nhất từ [StephenDev0/StikDebug Releases](https://github.com/StephenDev0/StikDebug/releases) và cài qua SideStore.

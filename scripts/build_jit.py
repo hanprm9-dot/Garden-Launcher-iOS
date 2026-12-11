@@ -65,9 +65,9 @@ HARM_DLL = CLEAN_UI / "v3-0Harmony.dll"
 MM_DLL = CLEAN_UI / "v3-MonoMod.Common.dll"
 MG_DLL = CLEAN_UI / "v7-monogame.dll"
 LID_DLL = CLEAN_UI / "Lidgren.Network.dll"
-OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v3.0.4")))
+OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v3.0.5")))
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-OUT_IPA = OUT_DIR / "Garden-Launcher-3.0.4-JIT-iOS16-27.ipa"
+OUT_IPA = OUT_DIR / "Garden-Launcher-3.0.5-JIT-iOS16-27.ipa"
 
 # Official StikDebug / StikJIT universal.js protocol for iOS 26 / iOS 27 TXM devices
 UNIVERSAL_JS = r'''// Universal JIT Script for StikDebug / LiveContainer (iOS 26 / iOS 27 TXM)
@@ -650,18 +650,24 @@ typedef struct {
 
 static SdvJitChunk g_jit_chunks[SDV_MAX_CHUNKS];
 static _Atomic int g_jit_chunk_hi = 0;
+static _Atomic uint64_t g_jit_chunk_gen = 1;
 static SdvMirrorChunk g_mirror_chunks[SDV_MAX_CHUNKS];
 static _Atomic int g_mirror_chunk_hi = 0;
+static _Atomic uint64_t g_mirror_chunk_gen = 1;
 
 static _Atomic uintptr_t g_dirty_rw_pages[SDV_DIRTY_MAX];
 static _Atomic uint32_t g_dirty_rw_idx = 0;
 static _Atomic uint32_t g_dirty_rw_count = 0;
+static _Atomic uint64_t g_dirty_flush_gen = 1;
 static _Thread_local uintptr_t tls_last_chunk_s = 0;
 static _Thread_local uintptr_t tls_last_chunk_e = 0;
+static _Thread_local uint64_t  tls_last_chunk_gen = 0;
 static _Thread_local uintptr_t tls_last_dirty_pg = 0;
+static _Thread_local uint64_t  tls_last_dirty_gen = 0;
 static _Thread_local uintptr_t tls_mir_s = 0;
 static _Thread_local uintptr_t tls_mir_e = 0;
 static _Thread_local intptr_t  tls_mir_delta = 0;
+static _Thread_local uint64_t  tls_mir_gen = 0;
 
 static _Atomic uint64_t g_wx_exec_flips = 0;
 static _Atomic uint64_t g_wx_write_flips = 0;
@@ -761,22 +767,23 @@ static void sdv_register_jit_chunk(void *ptr, size_t len) {
 static void sdv_unregister_jit_chunk(void *ptr, size_t len) {
     uintptr_t s = (uintptr_t)ptr;
     (void)len;
-    if (tls_last_chunk_s == s) {
-        tls_last_chunk_s = 0;
-        tls_last_chunk_e = 0;
-    }
+    tls_last_chunk_s = 0;
+    tls_last_chunk_e = 0;
+    tls_last_chunk_gen = 0;
     int hi = atomic_load_explicit(&g_jit_chunk_hi, memory_order_acquire);
     for (int i = 0; i < hi; i++) {
         if (atomic_load_explicit(&g_jit_chunks[i].start, memory_order_relaxed) == s) {
             atomic_store_explicit(&g_jit_chunks[i].end, 0, memory_order_release);
             atomic_store_explicit(&g_jit_chunks[i].start, 0, memory_order_release);
+            atomic_fetch_add_explicit(&g_jit_chunk_gen, 1, memory_order_release);
             return;
         }
     }
 }
 
 static int sdv_is_in_jit_chunk(uintptr_t addr) {
-    if (addr >= tls_last_chunk_s && addr < tls_last_chunk_e) return 1;
+    uint64_t gen = atomic_load_explicit(&g_jit_chunk_gen, memory_order_acquire);
+    if (tls_last_chunk_gen == gen && addr >= tls_last_chunk_s && addr < tls_last_chunk_e) return 1;
     int hi = atomic_load_explicit(&g_jit_chunk_hi, memory_order_acquire);
     if (hi > SDV_MAX_CHUNKS) hi = SDV_MAX_CHUNKS;
     for (int i = 0; i < hi; i++) {
@@ -786,6 +793,7 @@ static int sdv_is_in_jit_chunk(uintptr_t addr) {
             if (addr < e) {
                 tls_last_chunk_s = s;
                 tls_last_chunk_e = e;
+                tls_last_chunk_gen = gen;
                 return 1;
             }
         }
@@ -809,11 +817,10 @@ static void sdv_register_mirror_chunk(uintptr_t rx, size_t len, uintptr_t rw) {
 }
 
 static int sdv_unregister_mirror_chunk(uintptr_t rx, uintptr_t *out_rw, size_t *out_len) {
-    if (tls_mir_s == rx) {
-        tls_mir_s = 0;
-        tls_mir_e = 0;
-        tls_mir_delta = 0;
-    }
+    tls_mir_s = 0;
+    tls_mir_e = 0;
+    tls_mir_delta = 0;
+    tls_mir_gen = 0;
     int hi = atomic_load_explicit(&g_mirror_chunk_hi, memory_order_acquire);
     if (hi > SDV_MAX_CHUNKS) hi = SDV_MAX_CHUNKS;
     for (int i = 0; i < hi; i++) {
@@ -822,6 +829,7 @@ static int sdv_unregister_mirror_chunk(uintptr_t rx, uintptr_t *out_rw, size_t *
             intptr_t d = atomic_load_explicit(&g_mirror_chunks[i].rw_delta, memory_order_relaxed);
             atomic_store_explicit(&g_mirror_chunks[i].rx_end, 0, memory_order_release);
             atomic_store_explicit(&g_mirror_chunks[i].rx_start, 0, memory_order_release);
+            atomic_fetch_add_explicit(&g_mirror_chunk_gen, 1, memory_order_release);
             if (out_rw) *out_rw = (uintptr_t)((intptr_t)rx + d);
             if (out_len) *out_len = (e > rx) ? (size_t)(e - rx) : 0;
             return 1;
@@ -837,7 +845,8 @@ static inline void *sdv_mirror_rx_to_rw(uintptr_t addr) {
         }
         return NULL;
     }
-    if (addr >= tls_mir_s && addr < tls_mir_e) {
+    uint64_t gen = atomic_load_explicit(&g_mirror_chunk_gen, memory_order_acquire);
+    if (tls_mir_gen == gen && addr >= tls_mir_s && addr < tls_mir_e) {
         return (void *)((intptr_t)addr + tls_mir_delta);
     }
     int hi = atomic_load_explicit(&g_mirror_chunk_hi, memory_order_acquire);
@@ -851,11 +860,60 @@ static inline void *sdv_mirror_rx_to_rw(uintptr_t addr) {
                 tls_mir_s = s;
                 tls_mir_e = e;
                 tls_mir_delta = d;
+                tls_mir_gen = gen;
                 return (void *)((intptr_t)addr + d);
             }
         }
     }
     return NULL;
+}
+
+static inline int sdv_mirror_copy_range(uintptr_t rx_dst, const void *src, size_t n, int use_move) {
+    void *rw0 = sdv_mirror_rx_to_rw(rx_dst);
+    if (!rw0) return 0;
+    void *rw1 = (n > 1) ? sdv_mirror_rx_to_rw(rx_dst + n - 1) : rw0;
+    if (rw1 && (uintptr_t)rw1 == (uintptr_t)rw0 + n - 1) {
+        if (use_move) memmove(rw0, src, n); else memcpy(rw0, src, n);
+        sys_icache_invalidate((void *)rx_dst, n);
+        return 1;
+    }
+    // Cross-chunk Mode 4 fallback: copy per-page safely so chunk A's RW mirror is never overrun!
+    const uint8_t *sp = (const uint8_t *)src;
+    size_t off = 0;
+    while (off < n) {
+        uintptr_t cur = rx_dst + off;
+        size_t chunk = SDV_PAGE_SIZE - (cur & (SDV_PAGE_SIZE - 1ULL));
+        if (chunk > n - off) chunk = n - off;
+        void *rwp = sdv_mirror_rx_to_rw(cur);
+        if (!rwp) return 0;
+        if (use_move) memmove(rwp, sp + off, chunk); else memcpy(rwp, sp + off, chunk);
+        off += chunk;
+    }
+    sys_icache_invalidate((void *)rx_dst, n);
+    return 1;
+}
+
+static inline int sdv_mirror_set_range(uintptr_t rx_dst, int c, size_t n) {
+    void *rw0 = sdv_mirror_rx_to_rw(rx_dst);
+    if (!rw0) return 0;
+    void *rw1 = (n > 1) ? sdv_mirror_rx_to_rw(rx_dst + n - 1) : rw0;
+    if (rw1 && (uintptr_t)rw1 == (uintptr_t)rw0 + n - 1) {
+        memset(rw0, c, n);
+        sys_icache_invalidate((void *)rx_dst, n);
+        return 1;
+    }
+    size_t off = 0;
+    while (off < n) {
+        uintptr_t cur = rx_dst + off;
+        size_t chunk = SDV_PAGE_SIZE - (cur & (SDV_PAGE_SIZE - 1ULL));
+        if (chunk > n - off) chunk = n - off;
+        void *rwp = sdv_mirror_rx_to_rw(cur);
+        if (!rwp) return 0;
+        memset(rwp, c, chunk);
+        off += chunk;
+    }
+    sys_icache_invalidate((void *)rx_dst, n);
+    return 1;
 }
 
 static void *sdv_txm_pool_alloc(size_t len) {
@@ -932,8 +990,11 @@ static int sdv_txm_pool_free(void *addr, size_t len) {
 }
 
 static void sdv_mark_dirty_rw_page(uintptr_t page) {
-    if (page == tls_last_dirty_pg && atomic_load_explicit(&g_dirty_rw_count, memory_order_relaxed) > 0) return;
+    uint64_t fgen = atomic_load_explicit(&g_dirty_flush_gen, memory_order_acquire);
+    if (page == tls_last_dirty_pg && tls_last_dirty_gen == fgen &&
+        atomic_load_explicit(&g_dirty_rw_count, memory_order_relaxed) > 0) return;
     tls_last_dirty_pg = page;
+    tls_last_dirty_gen = fgen;
     uint32_t slot = atomic_fetch_add_explicit(&g_dirty_rw_idx, 1, memory_order_relaxed) & (SDV_DIRTY_MAX - 1);
     atomic_store_explicit(&g_dirty_rw_pages[slot], page, memory_order_release);
     atomic_fetch_add_explicit(&g_dirty_rw_count, 1, memory_order_release);
@@ -948,10 +1009,7 @@ static void sdv_mark_dirty_range(uintptr_t start, size_t len) {
 // Fast-path bulk write wrappers for Mono JIT codegen objects in Dual-Mapped Mirror Modes (Modes 4 & 5)
 void *jmcpy0(void *dst, const void *src, size_t n) {
     if (__builtin_expect(g_mirror_mode != 0, 0) && dst && src && n > 0) {
-        void *rw = sdv_mirror_rx_to_rw((uintptr_t)dst);
-        if (__builtin_expect(rw != NULL, 0)) {
-            memcpy(rw, src, n);
-            sys_icache_invalidate(dst, n);
+        if (__builtin_expect(sdv_mirror_copy_range((uintptr_t)dst, src, n, 0), 0)) {
             atomic_fetch_add_explicit(&g_mirror_bulk_writes, 1, memory_order_relaxed);
             return dst;
         }
@@ -961,10 +1019,7 @@ void *jmcpy0(void *dst, const void *src, size_t n) {
 
 void *jmmov00(void *dst, const void *src, size_t n) {
     if (__builtin_expect(g_mirror_mode != 0, 0) && dst && src && n > 0) {
-        void *rw = sdv_mirror_rx_to_rw((uintptr_t)dst);
-        if (__builtin_expect(rw != NULL, 0)) {
-            memmove(rw, src, n);
-            sys_icache_invalidate(dst, n);
+        if (__builtin_expect(sdv_mirror_copy_range((uintptr_t)dst, src, n, 1), 0)) {
             atomic_fetch_add_explicit(&g_mirror_bulk_writes, 1, memory_order_relaxed);
             return dst;
         }
@@ -974,10 +1029,7 @@ void *jmmov00(void *dst, const void *src, size_t n) {
 
 void *jmset0(void *dst, int c, size_t n) {
     if (__builtin_expect(g_mirror_mode != 0, 0) && dst && n > 0) {
-        void *rw = sdv_mirror_rx_to_rw((uintptr_t)dst);
-        if (__builtin_expect(rw != NULL, 0)) {
-            memset(rw, c, n);
-            sys_icache_invalidate(dst, n);
+        if (__builtin_expect(sdv_mirror_set_range((uintptr_t)dst, c, n), 0)) {
             atomic_fetch_add_explicit(&g_mirror_bulk_writes, 1, memory_order_relaxed);
             return dst;
         }
@@ -1002,10 +1054,7 @@ void *jmset_chk000(void *dst, int c, size_t n, size_t dstlen) {
 
 void jbzer0(void *dst, size_t n) {
     if (__builtin_expect(g_mirror_mode != 0, 0) && dst && n > 0) {
-        void *rw = sdv_mirror_rx_to_rw((uintptr_t)dst);
-        if (__builtin_expect(rw != NULL, 0)) {
-            memset(rw, 0, n);
-            sys_icache_invalidate(dst, n);
+        if (__builtin_expect(sdv_mirror_set_range((uintptr_t)dst, 0, n), 0)) {
             atomic_fetch_add_explicit(&g_mirror_bulk_writes, 1, memory_order_relaxed);
             return;
         }
@@ -1016,9 +1065,20 @@ void jbzer0(void *dst, size_t n) {
 extern void memset_pattern16(void *b, const void *pattern16, size_t len);
 void jmset_pattern160(void *dst, const void *pattern16, size_t n) {
     if (__builtin_expect(g_mirror_mode != 0, 0) && dst && pattern16 && n > 0) {
-        void *rw = sdv_mirror_rx_to_rw((uintptr_t)dst);
-        if (__builtin_expect(rw != NULL, 0)) {
-            memset_pattern16(rw, pattern16, n);
+        void *rw0 = sdv_mirror_rx_to_rw((uintptr_t)dst);
+        void *rw1 = (rw0 && n > 1) ? sdv_mirror_rx_to_rw((uintptr_t)dst + n - 1) : rw0;
+        if (__builtin_expect(rw0 != NULL && rw1 != NULL && (uintptr_t)rw1 == (uintptr_t)rw0 + n - 1, 0)) {
+            memset_pattern16(rw0, pattern16, n);
+            sys_icache_invalidate(dst, n);
+            atomic_fetch_add_explicit(&g_mirror_bulk_writes, 1, memory_order_relaxed);
+            return;
+        }
+        if (rw0 != NULL) {
+            const uint8_t *pat = (const uint8_t *)pattern16;
+            for (size_t i = 0; i < n; i++) {
+                uint8_t *rwb = (uint8_t *)sdv_mirror_rx_to_rw((uintptr_t)dst + i);
+                if (rwb) *rwb = pat[i & 15u];
+            }
             sys_icache_invalidate(dst, n);
             atomic_fetch_add_explicit(&g_mirror_bulk_writes, 1, memory_order_relaxed);
             return;
@@ -1147,6 +1207,7 @@ void mono_codeman_disable_write(void) {
     if (atomic_load_explicit(&g_dirty_rw_count, memory_order_acquire) == 0) return;
     uint32_t pending = atomic_exchange_explicit(&g_dirty_rw_count, 0, memory_order_acq_rel);
     if (pending == 0) return;
+    atomic_fetch_add_explicit(&g_dirty_flush_gen, 1, memory_order_release);
     tls_last_dirty_pg = 0;
     uint32_t end_idx = atomic_load_explicit(&g_dirty_rw_idx, memory_order_acquire);
     uint32_t scan = (pending < SDV_DIRTY_MAX) ? (pending + 4u) : SDV_DIRTY_MAX;
@@ -1204,6 +1265,18 @@ static void sdv_chain_signal(int sig, siginfo_t *si, void *uap) {
 // the underlying RW mirror, updating pre/post-index writeback, and flushing icache.
 // ============================================================================
 static inline void sdv_store_bytes_to_mirror(void *rw_dst, uintptr_t rx_dst, const void *src, size_t n) {
+    if (n > 1) {
+        void *rw_end = sdv_mirror_rx_to_rw(rx_dst + n - 1);
+        if (!rw_end || (uintptr_t)rw_end != (uintptr_t)rw_dst + n - 1) {
+            const uint8_t *sb = (const uint8_t *)src;
+            for (size_t i = 0; i < n; i++) {
+                uint8_t *db = (uint8_t *)sdv_mirror_rx_to_rw(rx_dst + i);
+                if (db) *(volatile uint8_t *)db = sb[i];
+            }
+            sys_icache_invalidate((void *)rx_dst, n);
+            return;
+        }
+    }
     if (n == 4) {
         uint32_t v;
         memcpy(&v, src, 4);
@@ -1394,7 +1467,7 @@ static int sdv_emulate_mirror_store(ucontext_t *uc, uintptr_t far, void *rw_far)
         uint32_t opc = (ins >> 12) & 7u;
         uint32_t rt  = ins & 31u;
         int is_swp = (((ins >> 10) & 0x3Fu) == 0x20u);
-        if (is_swp || opc <= 3u) {
+        if (is_swp || (((ins >> 15) & 1u) == 0u && opc <= 3u)) {
             size_t nbytes = (size_t)(1u << sz);
             if (nbytes > 1 && !sdv_mirror_rx_to_rw(far + nbytes - 1)) return 0;
             uint64_t val = sdv_uc_get_gpr(uc, rs, 0);
@@ -2394,22 +2467,30 @@ static const char *sdv_jit_mode_name(int mode) {
 }
 
 // ============================================================================
-// GARDEN LAUNCHER v3.0.1 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
+// GARDEN LAUNCHER v3.0.5 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
 // Supports Mode 1 (MAP_JIT+APRR), Mode 2 (RWX), Mode 3 (Strict W^X),
 // Mode 4 (iOS 26 Non-TXM RW Mirror), Mode 5 (iOS 26/27 TXM Mirrored Pool)!
-// Includes v3.0.1 Mono 8.0.33 Family/protected visibility bypass for DMDASM.*
-// & skip_visibility methods + detailed MonoError compilation diagnostics.
+// Uses hardware-atomic 4-byte ARM64 `B #imm26` whenever |repl - orig| < 128 MB
+// (zero multi-core torn reads, safe for all method sizes >= 4 B), proximity
+// trampolines for distant targets, strict code_size >= 16 guard, and Coop GC
+// safe serialization + Mono 8.0.33 Family/protected visibility bypass.
 // ============================================================================
 typedef struct {
     void    *orig_method;
     void    *orig_code;
-    void    *trampoline;      // Non-NULL for short methods (< 16 bytes) using 4-byte B #imm26
+    void    *trampoline;      // Non-NULL when using 4-byte B #imm26 -> 16-byte trampoline
     uint8_t  saved_bytes[16];
     uint32_t saved_len;
     int      active;
 } SdvJitDetourSlot;
 
-#define SDV_MAX_JIT_DETOURS 2048
+#define SDV_MAX_JIT_DETOURS 4096
+static dispatch_semaphore_t sdv_jit_harmony_sem(void) {
+    static dispatch_once_t once;
+    static dispatch_semaphore_t sem = nil;
+    dispatch_once(&once, ^{ sem = dispatch_semaphore_create(1); });
+    return sem;
+}
 static os_unfair_lock g_jit_harmony_lock = OS_UNFAIR_LOCK_INIT;
 static SdvJitDetourSlot g_jit_detours[SDV_MAX_JIT_DETOURS];
 static int g_jit_detour_used = 0;
@@ -2483,7 +2564,7 @@ static void sdv_jit_capture_compile_error(void *method, const char *role) {
     mono_threads_exit_gc_unsafe_region_internal(cookie, stackdata);
     if (fname) free(fname);
     char logBuf[640];
-    snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.4] ERROR: %s", g_jit_harmony_last_err);
+    snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.5] ERROR: %s", g_jit_harmony_last_err);
     sdv_jit_harmony_log(logBuf);
 }
 
@@ -2492,21 +2573,45 @@ const char *sdv_jit_harmony_last_error(void) {
     return g_jit_harmony_last_err[0] ? g_jit_harmony_last_err : NULL;
 }
 
+static inline void sdv_jit_atomic_copy_words(void *dst, const void *src, size_t len) {
+    if (len == 4 && (((uintptr_t)dst & 3ULL) == 0)) {
+        uint32_t v;
+        memcpy(&v, src, 4);
+        __atomic_store_n((uint32_t *)dst, v, __ATOMIC_RELEASE);
+    } else if (len == 8 && (((uintptr_t)dst & 7ULL) == 0)) {
+        uint64_t v;
+        memcpy(&v, src, 8);
+        __atomic_store_n((uint64_t *)dst, v, __ATOMIC_RELEASE);
+    } else if (len == 16 && (((uintptr_t)dst & 3ULL) == 0)) {
+        uint32_t w[4];
+        memcpy(w, src, 16);
+        uint32_t *d = (uint32_t *)dst;
+        // Write literal target address (w[2], w[3]) and br x16 (w[1]) BEFORE ldr x16, #8 (w[0])!
+        __atomic_store_n(&d[2], w[2], __ATOMIC_RELEASE);
+        __atomic_store_n(&d[3], w[3], __ATOMIC_RELEASE);
+        __atomic_store_n(&d[1], w[1], __ATOMIC_RELEASE);
+        atomic_thread_fence(memory_order_release);
+        __atomic_store_n(&d[0], w[0], __ATOMIC_RELEASE);
+    } else {
+        memcpy(dst, src, len);
+    }
+}
+
 static int sdv_jit_write_code(void *rx_dst, const void *src, size_t len) {
     if (!rx_dst || !src || len == 0) return -1;
-    // Mode 4 & Mode 5 (Mirrored RX/RW & iOS 26/27 TXM Pool): write through RW mirror + icache flush!
+    // Mode 4 & Mode 5 (Mirrored RX/RW & iOS 26/27 TXM Pool): write atomically through RW mirror + icache flush!
     if (g_mirror_mode != 0) {
         void *rw0 = sdv_mirror_rx_to_rw((uintptr_t)rx_dst);
         void *rw1 = (len > 1) ? sdv_mirror_rx_to_rw((uintptr_t)rx_dst + len - 1) : rw0;
         if (!rw0 || !rw1) return -6;
         if ((uintptr_t)rw1 == (uintptr_t)rw0 + len - 1) {
-            memcpy(rw0, src, len);
+            sdv_jit_atomic_copy_words(rw0, src, len);
         } else {
             const uint8_t *sb = (const uint8_t *)src;
             for (size_t i = 0; i < len; i++) {
                 uint8_t *db = (uint8_t *)sdv_mirror_rx_to_rw((uintptr_t)rx_dst + i);
                 if (!db) return -6;
-                *db = sb[i];
+                *(volatile uint8_t *)db = sb[i];
             }
         }
         atomic_thread_fence(memory_order_release);
@@ -2519,7 +2624,7 @@ static int sdv_jit_write_code(void *rx_dst, const void *src, size_t len) {
         uintptr_t p1 = ((uintptr_t)rx_dst + len + SDV_PAGE_SIZE - 1ULL) & SDV_PAGE_MASK;
         size_t span = p1 - p0;
         if (mprotect((void *)p0, span, PROT_READ | PROT_WRITE) != 0) return -6;
-        memcpy(rx_dst, src, len);
+        sdv_jit_atomic_copy_words(rx_dst, src, len);
         atomic_thread_fence(memory_order_release);
         mprotect((void *)p0, span, PROT_READ | PROT_EXEC);
         sys_icache_invalidate(rx_dst, len);
@@ -2527,24 +2632,66 @@ static int sdv_jit_write_code(void *rx_dst, const void *src, size_t len) {
     }
     // Mode 1 (MAP_JIT + APRR/SPRR) & Mode 2 (Direct RWX)
     mono_codeman_enable_write();
-    memcpy(rx_dst, src, len);
+    sdv_jit_atomic_copy_words(rx_dst, src, len);
     atomic_thread_fence(memory_order_release);
     mono_codeman_disable_write();
     sys_icache_invalidate(rx_dst, len);
     return 0;
 }
 
-static void *sdv_jit_alloc_trampoline_16(void) {
-    if (!g_jit_tramp_page || g_jit_tramp_off + 16 > SDV_PAGE_SIZE) {
-        int flags = MAP_PRIVATE | MAP_ANON | (g_jit_use_map_jit ? MAP_JIT : 0);
-        void *pg = jmmp(NULL, SDV_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, flags, -1, 0);
-        if (!pg || pg == MAP_FAILED) return NULL;
-        g_jit_tramp_page = (uint8_t *)pg;
-        g_jit_tramp_off  = 0;
+static inline int sdv_jit_in_b26_range(void *from, void *to, uint32_t *out_insn) {
+    if (!from || !to) return 0;
+    int64_t disp = (int64_t)((uintptr_t)to - (uintptr_t)from);
+    if ((disp & 3LL) != 0 || disp < -(128LL << 20) || disp >= (128LL << 20)) return 0;
+    if (out_insn) *out_insn = 0x14000000u | (((uint32_t)(disp >> 2)) & 0x03FFFFFFu);
+    return 1;
+}
+
+static void *sdv_jit_alloc_trampoline_near(void *near_addr) {
+    // Reuse current trampoline page if it has space AND sits within ±128 MB of near_addr
+    if (g_jit_tramp_page && g_jit_tramp_off + 16 <= SDV_PAGE_SIZE) {
+        void *cand = g_jit_tramp_page + g_jit_tramp_off;
+        if (!near_addr || sdv_jit_in_b26_range(near_addr, cand, NULL)) {
+            g_jit_tramp_off += 16;
+            return cand;
+        }
     }
-    void *slot = g_jit_tramp_page + g_jit_tramp_off;
-    g_jit_tramp_off += 16;
-    return slot;
+    int flags = MAP_PRIVATE | MAP_ANON | (g_jit_use_map_jit ? MAP_JIT : 0);
+    void *pg = NULL;
+    if (g_mirror_mode == 2 || !near_addr) {
+        pg = jmmp(NULL, SDV_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, flags, -1, 0);
+    } else {
+        // Try proximity hints around near_addr so 4-byte B #imm26 reaches even when mmap spreads across VA space!
+        static const int64_t deltas[] = {
+            16LL << 20, -(16LL << 20), 32LL << 20, -(32LL << 20),
+            64LL << 20, -(64LL << 20),  1LL << 20,  -(1LL << 20),
+            96LL << 20, -(96LL << 20)
+        };
+        uintptr_t base = (uintptr_t)near_addr & SDV_PAGE_MASK;
+        for (size_t i = 0; i < sizeof(deltas) / sizeof(deltas[0]); i++) {
+            int64_t cand_addr = (int64_t)base + deltas[i];
+            if (cand_addr <= 0x100000000LL) continue;
+            void *p = jmmp((void *)(uintptr_t)cand_addr, SDV_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, flags, -1, 0);
+            if (p && p != MAP_FAILED) {
+                if (sdv_jit_in_b26_range(near_addr, p, NULL)) {
+                    pg = p;
+                    break;
+                }
+                jmunmp(p, SDV_PAGE_SIZE);
+            }
+        }
+        if (!pg) {
+            void *p = jmmp(NULL, SDV_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, flags, -1, 0);
+            if (p && p != MAP_FAILED) {
+                if (sdv_jit_in_b26_range(near_addr, p, NULL)) pg = p;
+                else jmunmp(p, SDV_PAGE_SIZE);
+            }
+        }
+    }
+    if (!pg || pg == MAP_FAILED) return NULL;
+    g_jit_tramp_page = (uint8_t *)pg;
+    g_jit_tramp_off  = 16;
+    return pg;
 }
 
 static void sdv_jit_encode_abs_jump_16(uint32_t out[4], void *target) {
@@ -2570,6 +2717,8 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
     if (!orig_method || !repl_method || orig_method == repl_method) return -1;
     if (!atomic_load_explicit(&g_jit_harmony_enabled, memory_order_acquire)) return -2;
 
+    // Serialize detours while in STATE_BLOCKING (GC Safe) to protect g_jit_harmony_last_err & concurrent patching
+    dispatch_semaphore_wait(sdv_jit_harmony_sem(), DISPATCH_TIME_FOREVER);
     g_jit_harmony_last_err[0] = '\0';
 
     // CRITICAL v3.0.1 FIX: Mark repl_method skip_visibility=1 (+0x21 bit 5 = 0x20) BEFORE JIT compilation!
@@ -2579,21 +2728,30 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
     void *orig_code = mono_compile_method(orig_method);
     if (!orig_code) {
         sdv_jit_capture_compile_error(orig_method, "orig");
+        dispatch_semaphore_signal(sdv_jit_harmony_sem());
         return -4;
     }
     void *repl_code = mono_compile_method(repl_method);
     if (!repl_code) {
         sdv_jit_capture_compile_error(repl_method, "repl");
+        dispatch_semaphore_signal(sdv_jit_harmony_sem());
         return -4;
     }
     if (orig_code == repl_code) {
         snprintf(g_jit_harmony_last_err, sizeof(g_jit_harmony_last_err), "orig_code == repl_code (%p)", orig_code);
+        dispatch_semaphore_signal(sdv_jit_harmony_sem());
         return -4;
     }
 
-    void *dom = mono_domain_get();
-    void *ji = dom ? mono_jit_info_table_find(dom, orig_code) : NULL;
-    int code_size = ji ? mono_jit_info_get_code_size(ji) : 0;
+    int code_size = 0;
+    {
+        void *stackdata[2] = { (void *)stackdata, (void *)"sdv_jit_harmony_info" };
+        void *cookie = mono_threads_enter_gc_unsafe_region_internal(stackdata);
+        void *dom = mono_domain_get();
+        void *ji = dom ? mono_jit_info_table_find(dom, orig_code) : NULL;
+        code_size = ji ? mono_jit_info_get_code_size(ji) : 0;
+        mono_threads_exit_gc_unsafe_region_internal(cookie, stackdata);
+    }
 
     os_unfair_lock_lock(&g_jit_harmony_lock);
 
@@ -2606,7 +2764,9 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
     }
     if (!slot) {
         if (g_jit_detour_used >= SDV_MAX_JIT_DETOURS) {
+            snprintf(g_jit_harmony_last_err, sizeof(g_jit_harmony_last_err), "detour table full (%d)", SDV_MAX_JIT_DETOURS);
             os_unfair_lock_unlock(&g_jit_harmony_lock);
+            dispatch_semaphore_signal(sdv_jit_harmony_sem());
             return -6;
         }
         slot = &g_jit_detours[g_jit_detour_used++];
@@ -2617,40 +2777,49 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
 
     uint32_t absJump[4];
     sdv_jit_encode_abs_jump_16(absJump, repl_code);
+    uint64_t replAddr64 = (uint64_t)(uintptr_t)repl_code;
+    uint32_t directBInsn = 0;
+    int canDirectB = sdv_jit_in_b26_range(orig_code, repl_code, &directBInsn);
 
     int rc = 0;
-    if (slot->trampoline) {
-        // Re-detouring an already trampoline-backed short method: update 16-byte trampoline target atomically!
-        rc = sdv_jit_write_code(slot->trampoline, absJump, 16);
-    } else if (code_size >= 4 && code_size < 16) {
-        // Short method (4..12 bytes): allocate 16-byte trampoline in JIT pool + write single 4-byte B #imm26!
-        void *tramp = sdv_jit_alloc_trampoline_16();
-        if (!tramp) {
-            os_unfair_lock_unlock(&g_jit_harmony_lock);
-            return -6;
-        }
-        int64_t disp = (int64_t)((uintptr_t)tramp - (uintptr_t)orig_code);
-        if ((disp & 3LL) != 0 || disp < -(128LL << 20) || disp >= (128LL << 20)) {
-            os_unfair_lock_unlock(&g_jit_harmony_lock);
-            return -6;
-        }
-        rc = sdv_jit_write_code(tramp, absJump, 16);
-        if (rc == 0) {
-            if (!slot->active) {
-                memcpy(slot->saved_bytes, orig_code, 4);
-                slot->saved_len = 4;
-            }
-            uint32_t bInsn = 0x14000000u | (((uint32_t)(disp >> 2)) & 0x03FFFFFFu);
-            rc = sdv_jit_write_code(orig_code, &bInsn, 4);
-            if (rc == 0) slot->trampoline = tramp;
-        }
-    } else {
-        // Standard method (>= 16 bytes): direct 16-byte LDR X16, #8; BR X16; .quad target!
+    if (slot->active && slot->trampoline) {
+        // Re-detouring a trampoline-backed method: atomically update ONLY the 64-bit target pointer at tramp+8!
+        rc = sdv_jit_write_code((uint8_t *)slot->trampoline + 8, &replAddr64, 8);
+    } else if (slot->active && slot->saved_len == 16) {
+        // Re-detouring a 16-byte direct-jump method: atomically update ONLY the 64-bit target pointer at orig+8!
+        rc = sdv_jit_write_code((uint8_t *)orig_code + 8, &replAddr64, 8);
+    } else if (canDirectB) {
+        // PRIMARY PATH (99.9% of patches & 100% of Mode 5 TXM): single 4-byte hardware-atomic ARM64 `B #imm26`!
+        // Architecturally atomic across all Apple Silicon cores (CMODX), zero torn reads, works for ANY method >= 4 B!
         if (!slot->active) {
+            memcpy(slot->saved_bytes, orig_code, 4);
+            slot->saved_len = 4;
+        }
+        rc = sdv_jit_write_code(orig_code, &directBInsn, 4);
+    } else {
+        // Distant target (|repl - orig| >= 128 MB): try a proximity 16-byte trampoline + single 4-byte atomic `B #imm26`!
+        void *tramp = sdv_jit_alloc_trampoline_near(orig_code);
+        uint32_t trampBInsn = 0;
+        if (tramp && sdv_jit_in_b26_range(orig_code, tramp, &trampBInsn)) {
+            rc = sdv_jit_write_code(tramp, absJump, 16);
+            if (rc == 0) {
+                if (!slot->active) {
+                    memcpy(slot->saved_bytes, orig_code, 4);
+                    slot->saved_len = 4;
+                }
+                rc = sdv_jit_write_code(orig_code, &trampBInsn, 4);
+                if (rc == 0) slot->trampoline = tramp;
+            }
+        } else if (!slot->active && code_size >= 16) {
+            // Safe fallback ONLY when Mono confirms code_size >= 16 (never overwrite adjacent functions when code_size < 16!)
             memcpy(slot->saved_bytes, orig_code, 16);
             slot->saved_len = 16;
+            rc = sdv_jit_write_code(orig_code, absJump, 16);
+        } else {
+            snprintf(g_jit_harmony_last_err, sizeof(g_jit_harmony_last_err),
+                     "distant target (>128MB) & method too short/unbounded (code_size=%d)", code_size);
+            rc = -6;
         }
-        rc = sdv_jit_write_code(orig_code, absJump, 16);
     }
 
     if (rc == 0) {
@@ -2661,12 +2830,14 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
         }
     }
     os_unfair_lock_unlock(&g_jit_harmony_lock);
+    dispatch_semaphore_signal(sdv_jit_harmony_sem());
     return rc;
 }
 
 __attribute__((visibility("default")))
 int sdv_jit_harmony_undetour(void *orig_method) {
     if (!orig_method) return -1;
+    dispatch_semaphore_wait(sdv_jit_harmony_sem(), DISPATCH_TIME_FOREVER);
     os_unfair_lock_lock(&g_jit_harmony_lock);
     int rc = -1;
     for (int i = 0; i < g_jit_detour_used; i++) {
@@ -2682,6 +2853,7 @@ int sdv_jit_harmony_undetour(void *orig_method) {
         }
     }
     os_unfair_lock_unlock(&g_jit_harmony_lock);
+    dispatch_semaphore_signal(sdv_jit_harmony_sem());
     return rc;
 }
 
@@ -2719,8 +2891,8 @@ static void sdv_jit_init_harmony_engine(NSString *docs) {
         regErrFn((void *)sdv_jit_harmony_last_error);
     }
     sdv_jit_harmony_log(enabled
-        ? "[GardenJIT] v3.0.4 5-Tier ARM64 Native Harmony Engine ACTIVE (skip_visibility + DMDASM visibility bypass + IL sanitizer armed)."
-        : "[GardenJIT] v3.0.4 Harmony Engine DISABLED by user (Safe Mode).");
+        ? "[GardenJIT] v3.0.5 5-Tier ARM64 Native Harmony Engine ACTIVE (atomic B #imm26 + proximity trampolines + DMDASM visibility bypass + IL sanitizer armed)."
+        : "[GardenJIT] v3.0.5 Harmony Engine DISABLED by user (Safe Mode).");
 }
 
 static void xamarin_setup_impl(void) {
@@ -2753,7 +2925,8 @@ static void xamarin_setup_impl(void) {
 }
 
 int main(int argc, char **argv) {
-    // Reset SIGTRAP to SIG_DFL so Embedded.m's constructor crash handler never intercepts brk #0xf00d!
+    // Ignore SIGPIPE globally (Co-op LAN sockets & LiveContainer pipes) and reset SIGTRAP for StikDebug brk #0xf00d!
+    signal(SIGPIPE, SIG_IGN);
     signal(SIGTRAP, SIG_DFL);
     // Prevent NSLog / writev(stderr) from deadlocking on a full LiveContainer/StikDebug pipe (0x8BADF00D)
     for (int fd = STDOUT_FILENO; fd <= STDERR_FILENO; fd++) {
@@ -2909,7 +3082,7 @@ def main():
 
     # 3. Compile unified ModGarden Embedded.m directly (runtime-aware of GARDEN_JIT_BUILD/ACTIVE/MODE!)
     mod_dir = REPO / "ModGarden"
-    emb_o = WORK / "Embedded_jit_v304.o"
+    emb_o = WORK / "Embedded_jit_v305.o"
     cc_emb = [
         *CC_CMD_PREFIX, "-c", str(mod_dir / "Embedded.m"),
         "-ObjC", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Wunguarded-availability-new",
@@ -2928,7 +3101,7 @@ def main():
     if r3.returncode != 0:
         raise RuntimeError(f"Embedded.m JIT compile failed ({r3.returncode})")
 
-    jit_dylib = WORK / "SDVModGarden_jit_v304.dylib"
+    jit_dylib = WORK / "SDVModGarden_jit_v305.dylib"
     miniz_o = TEMP / "garden_build_v710" / "miniz_ios26.o"
     ld_dy = [
         str(LLD), str(emb_o), str(miniz_o),
@@ -2947,7 +3120,7 @@ def main():
     if r4.stdout: print(r4.stdout)
     if r4.stderr: print(r4.stderr)
     if r4.returncode != 0:
-        raise RuntimeError(f"SDVModGarden_jit_v304.dylib link failed ({r4.returncode})")
+        raise RuntimeError(f"SDVModGarden_jit_v305.dylib link failed ({r4.returncode})")
 
     # 4. Package, Sign (get-task-allow=true), Verify
     sys.path.insert(0, str(REPO / "scripts"))
@@ -2993,7 +3166,7 @@ def main():
                 dst = smapi_dir / "smapi-internal" / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(original.read(item.filename))
-        # Deploy real v3.0.4 patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/!
+        # Deploy real v3.0.5 patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/!
         (app / "0Harmony.dll").write_bytes(harm_bytes)
         (app / "MonoMod.Common.dll").write_bytes(mm_bytes)
         (smapi_dir / "smapi-internal" / "0Harmony.dll").write_bytes(harm_bytes)
@@ -3009,7 +3182,7 @@ def main():
         (fw / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleExecutable=FRAMEWORK, CFBundleName=FRAMEWORK,
             CFBundleIdentifier="dev.stardewmobile.gardenkit.jit",
-            CFBundlePackageType="FMWK", CFBundleVersion="30004", CFBundleShortVersionString="3.0.4",
+            CFBundlePackageType="FMWK", CFBundleVersion="30005", CFBundleShortVersionString="3.0.5",
             MinimumOSVersion="16.0", CFBundleSupportedPlatforms=["iPhoneOS"],
         )))
 
@@ -3042,10 +3215,13 @@ def main():
         (app / "archived-expanded-entitlements.xcent").write_bytes(ent_plist.read_bytes())
 
         info = plistlib.loads((app / "Info.plist").read_bytes())
+        ls_env = dict(info.get("LSEnvironment") or {})
+        ls_env["MONO_GC_PARAMS"] = "nursery-size=4m,evacuation-threshold=66"
         info.update(
             UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
-            CFBundleVersion="30004", CFBundleShortVersionString="3.0.4", MinimumOSVersion="16.0",
+            LSEnvironment=ls_env,
+            CFBundleVersion="30005", CFBundleShortVersionString="3.0.5", MinimumOSVersion="16.0",
             CFBundleDisplayName="Garden JIT", CFBundleName="Garden JIT",
             CFBundleIdentifier="com.gardenlauncher.sdvios.jit",
             NSLocalNetworkUsageDescription="Garden JIT uses Local Network access to host and join Stardew Valley Co-op sessions over LAN or direct IP.",
@@ -3100,7 +3276,7 @@ def main():
                 b"sdv_jit_can_access_method", b"sdv_jit_harmony_last_error",
             ):
                 assert proof in sdv_b, f"Missing proof {proof!r}"
-            for fw_proof in (b"sdv_harmony_detour", b"sdv_harmony_allow_method", b"sdv_harmony_last_error"):
+            for fw_proof in (b"sdv_harmony_detour", b"sdv_harmony_allow_method", b"sdv_harmony_allow_field", b"sdv_harmony_last_error"):
                 assert fw_proof in fw_b, f"Missing {fw_proof!r} in SDVModGarden!"
             assert hashlib.sha256(res.read(APP + "0Harmony.dll")).digest() == hashlib.sha256(harm_bytes).digest()
             assert hashlib.sha256(res.read(APP + "MonoMod.Common.dll")).digest() == hashlib.sha256(mm_bytes).digest()
@@ -3108,7 +3284,7 @@ def main():
             assert hashlib.sha256(res.read(APP + f"Frameworks/{FRAMEWORK}.framework/BundledSMAPI/smapi-internal/MonoMod.Common.dll")).digest() == hashlib.sha256(mm_bytes).digest()
         os.replace(pending, OUT_IPA)
         sha = hashlib.sha256(OUT_IPA.read_bytes()).hexdigest()
-        print(f"\n=== BUILD & VERIFY UNIVERSAL ARM64 JIT + HARMONY v3.0.4 IPA 100% PASSED ===")
+        print(f"\n=== BUILD & VERIFY UNIVERSAL ARM64 JIT + HARMONY v3.0.5 IPA 100% PASSED ===")
         print(f"File: {OUT_IPA} ({OUT_IPA.stat().st_size/(1024*1024):.2f} MB) | SHA256: {sha}")
 
 

@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.5] — 2026-12-11
+
+- **ARM64 JIT Multi-Core & Memory Hardening (A10–A19 / M1–M4, iOS 16–27+)**:
+  - Switched primary JIT Harmony detours to hardware-atomic 4-byte ARM64 `B #imm26` (plus proximity trampoline allocator & `code_size >= 16` guard), eliminating multi-core torn-read crashes and short-method overwrites.
+  - Serialized JIT Harmony detours with semaphore locking + Coop GC-unsafe `mono_jit_info_table_find` lookup and doubled detour capacity to `4096`.
+  - Added cross-thread TLS chunk generation invalidation (`g_jit_chunk_gen`/`g_mirror_chunk_gen`/`g_dirty_flush_gen`), cross-chunk Mode 4 mirror range writes, stricter ARMv8.1-LSE opcode guard (`bit15 == 0`), and `LSEnvironment` GC tuning parity.
+- **0% JIT Harmony & Transpiler Parity (iOS 14–27+)**:
+  - Added native `sdv_harmony_allow_field` (`MonoClassField` visibility widening, 0% RX writes) and pre-tiered `InterpMethod` redirection/restoration, plus `4096` detour slots.
+  - Extended `FixTranspilerCompat` to `PatchProcessor.Patch()` so `[HarmonyTranspiler]` / `PatchAll()` mods receive the same PDB-stripped iOS fallback as manual `Harmony.Patch`.
+- **Universal Anti-Crash Fixes (All 3 Editions · iPhone & iPad · iOS 14–27+)**:
+  - Fixed Co-op LAN LZ4 initialization race (`dispatch_once`), ignored `SIGPIPE`, removed `SIGTRAP` interception (prevents LiveContainer/StikDebug traps), guarded `presentSafely:` on iPhone/iPad popovers, bounds-checked SHA prefixes, and added iOS 14–15 `delegate.window` fallback.
+
+---
+
 ## [3.0.4] — 2026-12-11
 
 - **Fixed `0% JIT` `SIGSEGV` on Virtual/Interface Harmony Calls (`MINT_CALLVIRT_FAST`)**: Marked detoured `orig_im`, `repl_im`, and stacked `prev_im` `InterpMethod` flags (`+0xc8` bit 2 = `optimized`) under Mono's `tiering_mutex` before publishing `optimized_imethod`, bypassing upstream `.NET 8.0.33` `tiering.c:145/152`'s inverted-tag bug (`pair->value = repl_im | 1` causing `+1` misaligned dereference faults) and preserving full virtual polymorphism & valuetype unboxing.
