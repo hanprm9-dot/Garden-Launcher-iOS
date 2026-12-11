@@ -17,8 +17,8 @@ LiveContainer lets you install Garden Launcher **without using up Apple's 3-app 
 - **[LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044)** from the App Store
 - **[StikDebug](https://github.com/StephenDev0/StikDebug/releases)** *(required for ⚡ ARM64 JIT on iOS 17.4 – 27+)*
 - Garden Launcher IPA from [Latest Releases](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/latest):
-  - **Recommended:** `Garden-Launcher-3.0.3-JIT-iOS16-27.ipa` *(iOS 16–27+)*
-  - **Or 0% JIT:** `Garden-Launcher-3.0.3-iOS16-27.ipa`
+  - **Recommended:** `Garden-Launcher-3.0.4-JIT-iOS16-27.ipa` *(iOS 16–27+)*
+  - **Or 0% JIT:** `Garden-Launcher-3.0.4-iOS16-27.ipa`
 
 ---
 
@@ -37,19 +37,19 @@ LiveContainer lets you install Garden Launcher **without using up Apple's 3-app 
 ## 2. Install Garden Launcher inside LiveContainer
 
 1. Open **LiveContainer → Apps** tab.
-2. Tap **`+`** in the top-right corner and pick your downloaded `Garden-Launcher-3.0.3-*.ipa`.
+2. Tap **`+`** in the top-right corner and pick your downloaded `Garden-Launcher-3.0.4-*.ipa`.
 3. Choose **Private App** *(recommended so each container has clean isolated Documents/Mods/Saves)*.
 
 ---
 
 ## 3. Configure LiveContainer Settings
 
-### For **0% JIT** (`Garden-Launcher-3.0.3-iOS16-27.ipa`)
+### For **0% JIT** (`Garden-Launcher-3.0.4-iOS16-27.ipa`)
 1. Long-press **Garden Launcher** in LiveContainer → tap **Settings**.
 2. Enable **Fix File Picker** (if needed on older LiveContainer builds).
 3. Launch directly — **no StikDebug or JIT needed!**
 
-### For **⚡ ARM64 JIT** (`Garden-Launcher-3.0.3-JIT-iOS16-27.ipa`)
+### For **⚡ ARM64 JIT** (`Garden-Launcher-3.0.4-JIT-iOS16-27.ipa`)
 1. Install **StikDebug** via SideStore (inside or alongside LiveContainer) and place its pairing file using **iloader → Manage Pairing File → Place**.
 2. Long-press **Garden JIT** inside LiveContainer → tap **Settings**:
    - Turn **ON** **`Launch with JIT`**.

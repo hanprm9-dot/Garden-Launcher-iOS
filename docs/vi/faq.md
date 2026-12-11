@@ -5,10 +5,10 @@
 ---
 
 ### Garden Launcher hỗ trợ những phiên bản iOS / iPadOS nào?
-Garden Launcher `v3.0.3` phát hành **3 bản IPA chính thức** cho **iOS & iPadOS 14.0 – 27+**:
-- **`Garden-Launcher-3.0.3-iOS14-15.ipa`** — **0% JIT + Nhân Harmony thực**, Classic `UIApplicationDelegate` (`iOS 14.0 – 15.x`).
-- **`Garden-Launcher-3.0.3-iOS16-27.ipa`** — **0% JIT + Nhân Harmony thực**, Modern `UIScene` (`iOS 16.0 – 27+`).
-- **`Garden-Launcher-3.0.3-JIT-iOS16-27.ipa`** — **⚡ ARM64 Mono JIT + Harmony 5 tầng** (`iOS 16.0 – 27+`, chip A10–A19 / M1–M4 qua LiveContainer + StikDebug hoặc TrollStore).
+Garden Launcher `v3.0.4` phát hành **3 bản IPA chính thức** cho **iOS & iPadOS 14.0 – 27+**:
+- **`Garden-Launcher-3.0.4-iOS14-15.ipa`** — **0% JIT + Nhân Harmony thực**, Classic `UIApplicationDelegate` (`iOS 14.0 – 15.x`).
+- **`Garden-Launcher-3.0.4-iOS16-27.ipa`** — **0% JIT + Nhân Harmony thực**, Modern `UIScene` (`iOS 16.0 – 27+`).
+- **`Garden-Launcher-3.0.4-JIT-iOS16-27.ipa`** — **⚡ ARM64 Mono JIT + Harmony 5 tầng** (`iOS 16.0 – 27+`, chip A10–A19 / M1–M4 qua LiveContainer + StikDebug hoặc TrollStore).
 
 ---
 

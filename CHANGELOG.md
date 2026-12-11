@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.4] — 2026-12-11
+
+- **Fixed `0% JIT` `SIGSEGV` on Virtual/Interface Harmony Calls (`MINT_CALLVIRT_FAST`)**: Marked detoured `orig_im`, `repl_im`, and stacked `prev_im` `InterpMethod` flags (`+0xc8` bit 2 = `optimized`) under Mono's `tiering_mutex` before publishing `optimized_imethod`, bypassing upstream `.NET 8.0.33` `tiering.c:145/152`'s inverted-tag bug (`pair->value = repl_im | 1` causing `+1` misaligned dereference faults) and preserving full virtual polymorphism & valuetype unboxing.
+- **Fixed `SpaceCore.Patches.GameLocationPatcher` `TargetInvocationException` (`0% JIT` & `ARM64 JIT`)**: Added `GardenHarmonyBridge.FixTranspilerCompat` in `0Harmony.dll` to transparently redirect `GameLocationPatcher.Transpile_AnswerDialogueAction` to SpaceCore's built-in PDB-free `Transpile_AnswerDialogueActionMobile` whenever `SpaceCore.GetLocalIndexForMethod` returns `null` (when `Stardew Valley.dll`'s embedded PDB was stripped on iOS).
+
+---
+
 ## [3.0.3] — 2026-12-11
 
 - **Fixed `0% JIT` Launch Crash (Static Registrar Metadata Token Parity)**: Moved the Harmony GC pin store out of `SafeDetourRuntimePlatform` (`Type 0x02000003`) into an appended helper type (`SDViOS.GardenSafePinStore`) at the end of `SDViOS.dll`, preserving 100% bit-exact `TypeDef`, `FieldDef`, and `MethodDef` metadata tokens across all 47 original types (notably `SDViOS.AppDelegate..ctor` `0x06000040`) required by the `0% JIT` Static Objective-C Registrar.

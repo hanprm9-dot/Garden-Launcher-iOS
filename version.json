@@ -1,32 +1,29 @@
 {
-  "version": "3.0.3",
-  "build": 30003,
-  "min_ipa_build": 30003,
+  "version": "3.0.4",
+  "build": 30004,
+  "min_ipa_build": 30004,
   "date": "2026-12-11",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.3",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.3/Garden-Launcher-3.0.3-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.3/Garden-Launcher-3.0.3-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.3/Garden-Launcher-3.0.3-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.3/Garden-Launcher-3.0.3-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.3/Garden-Launcher-3.0.3-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.4",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.4/Garden-Launcher-3.0.4-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.4/Garden-Launcher-3.0.4-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.4/Garden-Launcher-3.0.4-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.4/Garden-Launcher-3.0.4-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.4/Garden-Launcher-3.0.4-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "Fixed 0% JIT immediate launch crash caused by AppDelegate Static Registrar metadata token shift in SDViOS.dll (preserved 100% original tokens).",
-    "Fixed 0% JIT SIGABRT crash during Harmony mod loading (Custom Bush, SpaceCore, etc.) by entering Mono Coop GC Unsafe mode before interpreter method transform.",
-    "Added full 0% JIT protected (Family) method access parity (including generic/virtual/sealed calls) and kept all v3.0.2 SpaceCore & Json Assets IL fixes."
+    "Fixed 0% JIT SIGSEGV crash on virtual calls (MINT_CALLVIRT_FAST) caused by Mono 8.0.33 tiering.c inverted-tag bug when patching virtual/interface methods.",
+    "Fixed SpaceCore GameLocationPatcher TargetInvocationException (PDB-stripped iOS fallback to SpaceCore's Transpile_AnswerDialogueActionMobile) on both 0% JIT & ARM64 JIT."
   ],
   "summary_en": [
-    "Fixed 0% JIT immediate launch crash caused by AppDelegate Static Registrar metadata token shift in SDViOS.dll (preserved 100% original tokens).",
-    "Fixed 0% JIT SIGABRT crash during Harmony mod loading (Custom Bush, SpaceCore, etc.) by entering Mono Coop GC Unsafe mode before interpreter method transform.",
-    "Added full 0% JIT protected (Family) method access parity (including generic/virtual/sealed calls) and kept all v3.0.2 SpaceCore & Json Assets IL fixes."
+    "Fixed 0% JIT SIGSEGV crash on virtual calls (MINT_CALLVIRT_FAST) caused by Mono 8.0.33 tiering.c inverted-tag bug when patching virtual/interface methods.",
+    "Fixed SpaceCore GameLocationPatcher TargetInvocationException (PDB-stripped iOS fallback to SpaceCore's Transpile_AnswerDialogueActionMobile) on both 0% JIT & ARM64 JIT."
   ],
   "summary_vi": [
-    "Sửa lỗi văng game ngay khi mở trên bản 0% JIT do lệch Metadata Token của AppDelegate trong SDViOS.dll (bảo toàn 100% token gốc).",
-    "Sửa lỗi crash SIGABRT trên bản 0% JIT khi nạp mod Harmony (Custom Bush, SpaceCore...) bằng chuyển đổi trạng thái luồng Mono Coop GC Unsafe chuẩn.",
-    "Đồng bộ quyền gọi hàm protected (kể cả generic/virtual/sealed) trên 0% JIT tương đương bản JIT và giữ trọn bản vá SpaceCore & Json Assets."
+    "Sửa lỗi văng game SIGSEGV trên bản 0% JIT khi gọi hàm ảo (lỗi đảo bit tag trong Mono 8.0.33 tiering.c khi cài nhiều mod Harmony).",
+    "Sửa sạch lỗi đỏ SpaceCore.Patches.GameLocationPatcher (TargetInvocationException) trên cả bản 0% JIT và ARM64 JIT."
   ]
 }

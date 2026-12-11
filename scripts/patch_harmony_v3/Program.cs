@@ -2159,6 +2159,165 @@ namespace PatchHarmonyV3
                 Console.WriteLine("  - Wired GardenHarmonyBridge.AllowFinalInstructions into PatchFunctions.UpdateWrapper (0% JIT Family method parity).");
             }
 
+            // 2g. Inject GardenHarmonyBridge.FixTranspilerCompat(MethodBase original, HarmonyMethod transpiler) into Harmony.Patch:
+            //     CRITICAL v3.0.4 FIX for SpaceCore.Patches.GameLocationPatcher TargetInvocationException (ArgumentNullException: source)!
+            //     SDViOS RuntimeSmapiPatcher strips EmbeddedPortablePdb from Stardew Valley.dll and patches SpaceCore.GatherLocals()
+            //     to immediately `ret`, leaving SpaceCore.locals empty so GetLocalIndexForMethod(original, "skill_responses") returns null.
+            //     When SpaceCore calls harmony.Patch(..., transpiler: Transpile_AnswerDialogueAction) and GetLocalIndexForMethod returns null,
+            //     transparently swap transpiler.method to SpaceCore's own PDB-free Transpile_AnswerDialogueActionMobile!
+            {
+                var hmType = mod.GetType("HarmonyLib.HarmonyMethod") ?? throw new Exception("Missing HarmonyLib.HarmonyMethod");
+                var fHmMethod = hmType.Fields.First(f => f.Name == "method");
+                var fHmMethodName = hmType.Fields.First(f => f.Name == "methodName");
+                var tMemberInfo = RefCore("System.Reflection", "MemberInfo");
+                var tAssembly = RefCore("System.Reflection", "Assembly");
+                var mMiGetName = CoreMethod(tMemberInfo, "get_Name", tString, true);
+                var mMiGetDeclType = CoreMethod(tMemberInfo, "get_DeclaringType", tType, true);
+                var mTypeGetFullName = CoreMethod(tType, "get_FullName", tString, true);
+                var mTypeGetAssembly = CoreMethod(tType, "get_Assembly", tAssembly, true);
+                var mAsmGetType = CoreMethod(tAssembly, "GetType", tType, true, tString);
+                var mStrEq = CoreMethod(tString, "op_Equality", tBool, false, tString, tString);
+
+                var mFixTranspiler = new MethodDefinition(
+                    "FixTranspilerCompat",
+                    MethodAttributes.Assembly | MethodAttributes.Static | MethodAttributes.HideBySig,
+                    tVoid);
+                mFixTranspiler.Parameters.Add(new ParameterDefinition("original", ParameterAttributes.None, tMethodBase));
+                mFixTranspiler.Parameters.Add(new ParameterDefinition("transpiler", ParameterAttributes.None, hmType));
+                {
+                    var vM = new VariableDefinition(tMethodInfo);
+                    var vDt = new VariableDefinition(tType);
+                    var vAsm = new VariableDefinition(tAssembly);
+                    var vScType = new VariableDefinition(tType);
+                    var vGetLocal = new VariableDefinition(tMethodInfo);
+                    var vArgs = new VariableDefinition(tObjectArr);
+                    var vMob = new VariableDefinition(tMethodInfo);
+                    foreach (var v in new[] { vM, vDt, vAsm, vScType, vGetLocal, vArgs, vMob })
+                        mFixTranspiler.Body.Variables.Add(v);
+                    mFixTranspiler.Body.InitLocals = true;
+
+                    var il = mFixTranspiler.Body.GetILProcessor();
+                    var endRet = il.Create(OpCodes.Ret);
+                    var catchStart = il.Create(OpCodes.Pop);
+                    var lblLeaveEnd = il.Create(OpCodes.Leave, endRet);
+
+                    var tryStart = il.Create(OpCodes.Ldarg_0);
+                    il.Append(tryStart);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+
+                    // m = transpiler.method; if (m == null) return;
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldfld, fHmMethod);
+                    il.Emit(OpCodes.Stloc, vM);
+                    il.Emit(OpCodes.Ldloc, vM);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+
+                    // if (m.Name != "Transpile_AnswerDialogueAction") return;
+                    il.Emit(OpCodes.Ldloc, vM);
+                    il.Emit(OpCodes.Callvirt, mMiGetName);
+                    il.Emit(OpCodes.Ldstr, "Transpile_AnswerDialogueAction");
+                    il.Emit(OpCodes.Call, mStrEq);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+
+                    // dt = m.DeclaringType; if (dt == null || dt.FullName != "SpaceCore.Patches.GameLocationPatcher") return;
+                    il.Emit(OpCodes.Ldloc, vM);
+                    il.Emit(OpCodes.Callvirt, mMiGetDeclType);
+                    il.Emit(OpCodes.Stloc, vDt);
+                    il.Emit(OpCodes.Ldloc, vDt);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+                    il.Emit(OpCodes.Ldloc, vDt);
+                    il.Emit(OpCodes.Callvirt, mTypeGetFullName);
+                    il.Emit(OpCodes.Ldstr, "SpaceCore.Patches.GameLocationPatcher");
+                    il.Emit(OpCodes.Call, mStrEq);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+
+                    // Check if SpaceCore.SpaceCore.GetLocalIndexForMethod(original, "skill_responses") != null
+                    var lblLookupMob = il.Create(OpCodes.Ldloc, vDt);
+                    il.Emit(OpCodes.Ldloc, vDt);
+                    il.Emit(OpCodes.Callvirt, mTypeGetAssembly);
+                    il.Emit(OpCodes.Stloc, vAsm);
+                    il.Emit(OpCodes.Ldloc, vAsm);
+                    il.Emit(OpCodes.Brfalse, lblLookupMob);
+                    il.Emit(OpCodes.Ldloc, vAsm);
+                    il.Emit(OpCodes.Ldstr, "SpaceCore.SpaceCore");
+                    il.Emit(OpCodes.Callvirt, mAsmGetType);
+                    il.Emit(OpCodes.Stloc, vScType);
+                    il.Emit(OpCodes.Ldloc, vScType);
+                    il.Emit(OpCodes.Brfalse, lblLookupMob);
+                    il.Emit(OpCodes.Ldloc, vScType);
+                    il.Emit(OpCodes.Ldstr, "GetLocalIndexForMethod");
+                    il.Emit(OpCodes.Ldc_I4, 56); // Public | NonPublic | Static
+                    il.Emit(OpCodes.Callvirt, mTypeGetMethod);
+                    il.Emit(OpCodes.Stloc, vGetLocal);
+                    il.Emit(OpCodes.Ldloc, vGetLocal);
+                    il.Emit(OpCodes.Brfalse, lblLookupMob);
+
+                    il.Emit(OpCodes.Ldc_I4_2);
+                    il.Emit(OpCodes.Newarr, tObject);
+                    il.Emit(OpCodes.Stloc, vArgs);
+                    il.Emit(OpCodes.Ldloc, vArgs);
+                    il.Emit(OpCodes.Ldc_I4_0);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Stelem_Ref);
+                    il.Emit(OpCodes.Ldloc, vArgs);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Ldstr, "skill_responses");
+                    il.Emit(OpCodes.Stelem_Ref);
+                    il.Emit(OpCodes.Ldloc, vGetLocal);
+                    il.Emit(OpCodes.Ldnull);
+                    il.Emit(OpCodes.Ldloc, vArgs);
+                    il.Emit(OpCodes.Callvirt, mMethodBaseInvoke);
+                    il.Emit(OpCodes.Brtrue, lblLeaveEnd); // PDB locals available -> keep original transpiler!
+
+                    // mob = dt.GetMethod("Transpile_AnswerDialogueActionMobile", Public | NonPublic | Static);
+                    il.Append(lblLookupMob);
+                    il.Emit(OpCodes.Ldstr, "Transpile_AnswerDialogueActionMobile");
+                    il.Emit(OpCodes.Ldc_I4, 56);
+                    il.Emit(OpCodes.Callvirt, mTypeGetMethod);
+                    il.Emit(OpCodes.Stloc, vMob);
+                    il.Emit(OpCodes.Ldloc, vMob);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+
+                    // transpiler.method = mob; if (transpiler.methodName != null) transpiler.methodName = mob.Name;
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldloc, vMob);
+                    il.Emit(OpCodes.Stfld, fHmMethod);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldfld, fHmMethodName);
+                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldloc, vMob);
+                    il.Emit(OpCodes.Callvirt, mMiGetName);
+                    il.Emit(OpCodes.Stfld, fHmMethodName);
+
+                    il.Append(lblLeaveEnd);
+                    il.Append(catchStart);
+                    il.Emit(OpCodes.Leave, endRet);
+                    il.Append(endRet);
+
+                    mFixTranspiler.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+                    {
+                        CatchType = tException,
+                        TryStart = tryStart,
+                        TryEnd = catchStart,
+                        HandlerStart = catchStart,
+                        HandlerEnd = endRet,
+                    });
+                }
+                bridgeType.Methods.Add(mFixTranspiler);
+
+                var harmType = mod.GetType("HarmonyLib.Harmony") ?? throw new Exception("Missing HarmonyLib.Harmony");
+                var harmPatch = harmType.Methods.First(m => m.Name == "Patch" && m.Parameters.Count == 5);
+                var hpIl = harmPatch.Body.GetILProcessor();
+                var hpFirst = harmPatch.Body.Instructions[0];
+                hpIl.InsertBefore(hpFirst, hpIl.Create(OpCodes.Ldarg_1));
+                hpIl.InsertBefore(hpFirst, hpIl.Create(OpCodes.Ldarg_S, harmPatch.Parameters[3]));
+                hpIl.InsertBefore(hpFirst, hpIl.Create(OpCodes.Call, mFixTranspiler));
+                Console.WriteLine("  - Wired GardenHarmonyBridge.FixTranspilerCompat into Harmony.Patch (fixes SpaceCore GameLocationPatcher PDB-stripped iOS crash!).");
+            }
+
             asm.Write(outPath);
             Console.WriteLine($"  [OK] Wrote {outPath} ({new FileInfo(outPath).Length} B)");
         }
@@ -2430,6 +2589,11 @@ namespace PatchHarmonyV3
                     throw new Exception("FAIL: Missing HarmonyLib.GardenHarmonyBridge.SafeMethodReplacer!");
                 if (bridge.Methods.All(m => m.Name != "AllowFinalInstructions"))
                     throw new Exception("FAIL: Missing HarmonyLib.GardenHarmonyBridge.AllowFinalInstructions!");
+                if (bridge.Methods.All(m => m.Name != "FixTranspilerCompat"))
+                    throw new Exception("FAIL: Missing HarmonyLib.GardenHarmonyBridge.FixTranspilerCompat!");
+                var hp = h.MainModule.GetType("HarmonyLib.Harmony").Methods.First(m => m.Name == "Patch" && m.Parameters.Count == 5);
+                if (!hp.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenHarmonyBridge::FixTranspilerCompat") == true))
+                    throw new Exception("FAIL: Harmony.Patch missing FixTranspilerCompat call!");
                 var dm = h.MainModule.GetType("HarmonyLib.Memory").Methods.First(m => m.Name == "DetourMethod");
                 if (!dm.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenHarmonyBridge::DetourBridge") == true))
                     throw new Exception("FAIL: Memory.DetourMethod not wired to GardenHarmonyBridge!");
