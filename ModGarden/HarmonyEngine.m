@@ -1,9 +1,10 @@
 // ============================================================================
-// Garden Launcher iOS v3.0.6 — Universal Dual Harmony Engine
+// Garden Launcher iOS v3.0.7 — Universal Dual Harmony Engine
 //   Mode 1 (0% JIT):     Mono 8.0.33 Interpreter Detour via MINT_TIER_ENTER_METHOD
 //                        + Coop GC Unsafe P/Invoke transition
+//                        + Boot-time INTERP_OPT_TIERING disable (0x1005fb248: 0x3f -> 0x2f)
+//                          eliminating MINT_TIER_PATCHPOINT NULL SIGSEGV & tiering.c:102 SIGABRT!
 //                        + optimized-flag vtable guard + pre-tiered imethod redirect
-//                          (fixes .NET 8.0.33 tiering.c:145 inverted-tag SIGSEGV!)
 //                        + selective hot_reload no_inline + skip_visibility
 //                        + Family method & field access fix (0% RX memory writes,
 //                          works on stock iOS 14–27+ & LiveContainer without JIT!)
@@ -109,6 +110,8 @@ void sdv_harmony_register_jit_last_error(sdv_jit_str_fn last_err_fn) {
 #define SDV_ORIG_VA_HR_STUB_ENABLED   0x1001aab10ULL
 #define SDV_ORIG_VA_HR_STUB_NOINLINE  0x1001aab20ULL
 #define SDV_ORIG_VA_HR_DISABLED_CACHE 0x10062dfd0ULL
+#define SDV_ORIG_VA_INTERP_OPT        0x1005fb248ULL // mono_interp_opt (__DATA, initial 0x3f; bit 4 = INTERP_OPT_TIERING)
+#define SDV_INTERP_OPT_TIERING_BIT    0x10u
 #define SDV_ORIG_VA_TIERING_ENABLED   0x10062e000ULL
 #define SDV_ORIG_VA_TIERING_MUTEX     0x10062e010ULL
 
@@ -363,8 +366,8 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         setenv("GARDEN_HARMONY_ENABLED", cfgOn ? "1" : "0", 1);
         setenv("GARDEN_HARMONY_MODE", cfgOn ? "jit" : "off", 1);
         sdvHarmonyLogLine(cfgOn
-            ? "[GardenHarmony v3.0.6] Detected SDViOS_JIT -> ARM64 Native 5-Tier JIT Harmony Engine ACTIVE (atomic B + Family bypass)."
-            : "[GardenHarmony v3.0.6] Detected SDViOS_JIT -> Harmony Engine DISABLED (Safe Mode).");
+            ? "[GardenHarmony v3.0.7] Detected SDViOS_JIT -> ARM64 Native 5-Tier JIT Harmony Engine ACTIVE (atomic B + Family bypass)."
+            : "[GardenHarmony v3.0.7] Detected SDViOS_JIT -> Harmony Engine DISABLED (Safe Mode).");
         return;
     }
 
@@ -372,6 +375,7 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
     uint32_t imgCount = _dyld_image_count();
     intptr_t foundSlide = 0;
     int foundOrig = 0;
+    int interpOptCovered = 0;
     for (uint32_t pass = 0; pass < 2 && !foundOrig; pass++) {
         for (uint32_t i = 0; i < imgCount; i++) {
             const char *iname = _dyld_get_image_name(i);
@@ -412,6 +416,7 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
             if ((uintptr_t)hrTable[3] != (uintptr_t)(SDV_ORIG_VA_HR_STUB_ENABLED + slide)) continue;
             if ((uintptr_t)hrTable[4] != (uintptr_t)(SDV_ORIG_VA_HR_STUB_NOINLINE + slide)) continue;
 
+            interpOptCovered = sdvMachoCoversRange(mh, SDV_ORIG_VA_INTERP_OPT, 4);
             foundSlide = slide;
             foundOrig = 1;
             break;
@@ -423,7 +428,7 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         __atomic_store_n(&gHarmonyMode, 0, __ATOMIC_RELEASE);
         setenv("GARDEN_HARMONY_ENABLED", "0", 1);
         setenv("GARDEN_HARMONY_MODE", "unsupported", 1);
-        sdvHarmonyLogLine("[GardenHarmony v3.0.6] Binary fingerprint did not match orig 0% JIT SDViOS (waiting for JIT registration or staying safe-disabled).");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.7] Binary fingerprint did not match orig 0% JIT SDViOS (waiting for JIT registration or staying safe-disabled).");
         return;
     }
 
@@ -445,8 +450,27 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         __atomic_store_n(&gHarmonyMode, 0, __ATOMIC_RELEASE);
         setenv("GARDEN_HARMONY_ENABLED", "0", 1);
         setenv("GARDEN_HARMONY_MODE", "off", 1);
-        sdvHarmonyLogLine("[GardenHarmony v3.0.6] 0% JIT Harmony Engine DISABLED by user (Safe Mode).");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.7] 0% JIT Harmony Engine DISABLED by user (Safe Mode).");
         return;
+    }
+
+    // CRITICAL v3.0.7 FIX: Clear INTERP_OPT_TIERING (bit 4 = 0x10) in writable __DATA mono_interp_opt (0x1005fb248)
+    // BEFORE main()/mono_interp_init() runs! Disassembly-proven in SDViOS:
+    //   - 0x1002dc40c tests bit 4 before calling mono_interp_tiering_init (0x1003080f0), leaving tiering_enabled=0.
+    //   - Eliminates MINT_TIER_PATCHPOINT (0x1003086b4) NULL patchpoints SIGSEGV and tiering.c:102 g_assert SIGABRT!
+    //   - MINT_TIER_ENTER_METHOD (0x1002e18a4 -> 0x1003083d0) still jumps straight to repl_im->code without checking tiering_enabled!
+    //   - Keeps all 5 other interp opts (0x2f: super, simd, peephole, bblocks, cprop) 100% enabled and saves 30-80 MB RAM!
+    uint32_t interpOptAfter = 0;
+    if (interpOptCovered) {
+        uint32_t *interpOptPtr = (uint32_t *)(uintptr_t)(SDV_ORIG_VA_INTERP_OPT + foundSlide);
+        uint32_t curOpt = __atomic_load_n(interpOptPtr, __ATOMIC_ACQUIRE);
+        if (curOpt == 0x3fu) {
+            uint32_t nextOpt = curOpt & ~SDV_INTERP_OPT_TIERING_BIT;
+            __atomic_store_n(interpOptPtr, nextOpt, __ATOMIC_RELEASE);
+            interpOptAfter = nextOpt;
+        } else {
+            interpOptAfter = curOpt;
+        }
     }
 
     // Arm selective no_inline in writable __DATA,__data BEFORE main()/mono_jit_init()!
@@ -462,10 +486,12 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
     setenv("GARDEN_HARMONY_ENABLED", "1", 1);
     setenv("GARDEN_HARMONY_MODE", "interp", 1);
 
-    char buf[320];
+    char buf[384];
     snprintf(buf, sizeof(buf),
-             "[GardenHarmony v3.0.6] 0%% JIT Mono Interpreter Detour Engine ACTIVE (slide=0x%llx, Coop GC Unsafe + optimized-flag vtable guard + pre-tier redirect + Family method/field parity, 0%% RX writes).",
-             (unsigned long long)(uintptr_t)foundSlide);
+             "[GardenHarmony v3.0.7] 0%% JIT Mono Interpreter Detour Engine ACTIVE (slide=0x%llx, interp_opt=0x%x tiering=%s, Coop GC Unsafe + Family method/field parity, 0%% RX writes).",
+             (unsigned long long)(uintptr_t)foundSlide,
+             (unsigned)interpOptAfter,
+             (interpOptAfter && !(interpOptAfter & SDV_INTERP_OPT_TIERING_BIT)) ? "OFF" : "ON");
     sdvHarmonyLogLine(buf);
 }
 
@@ -533,6 +559,8 @@ static void sdvWidenSingleMonoMethodFlags(void *m) {
 // so DMD wrappers pass mono_method_can_access_method on 0% JIT even for sealed/generic/struct/unrelated targets!
 __attribute__((visibility("default")))
 void sdv_harmony_allow_method(void *mono_method) {
+    // ARM64 JIT already handles DMDASM. visibility natively via sdv_jit_can_access_method — no struct mutation needed!
+    if (sdvTryResolveJitBackend()) return;
     void *cur = mono_method;
     for (int depth = 0; cur && depth < 8; depth++) {
         sdvWidenSingleMonoMethodFlags(cur);
@@ -549,6 +577,8 @@ void sdv_harmony_allow_method(void *mono_method) {
 // with 100% parity with ARM64 JIT's sdv_jit_can_access_field and 0% RX writes!
 __attribute__((visibility("default")))
 void sdv_harmony_allow_field(void *mono_field) {
+    // ARM64 JIT already handles DMDASM. visibility natively via sdv_jit_can_access_field — no struct mutation needed!
+    if (sdvTryResolveJitBackend()) return;
     if (!mono_field) return;
     void *ftype = sdvImReadPtr(mono_field, SDV_MONO_FIELD_TYPE_OFF);
     if (!ftype) return;
@@ -617,7 +647,7 @@ static int sdvEnsureImethodTransformed(void *im, const char *role) {
         snprintf(gHarmonyLastErr, sizeof(gHarmonyLastErr), "%s transform MonoError(%u): %s",
                  role ? role : "imethod", (unsigned)errCode, (msg && msg[0]) ? msg : "unknown");
         char logBuf[640];
-        snprintf(logBuf, sizeof(logBuf), "[GardenHarmony v3.0.6] ERROR: %s", gHarmonyLastErr);
+        snprintf(logBuf, sizeof(logBuf), "[GardenHarmony v3.0.7] ERROR: %s", gHarmonyLastErr);
         sdvHarmonyLogLine(logBuf);
         if (gFnErrorCleanup) gFnErrorCleanup(errBuf);
         return -4;
@@ -683,7 +713,7 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
     } else if (sdvImReadPtr(orig_im, SDV_IM_OFF_METHOD) != orig_method ||
                sdvImReadPtr(repl_im, SDV_IM_OFF_METHOD) != repl_method) {
         snprintf(gHarmonyLastErr, sizeof(gHarmonyLastErr), "InterpMethod ABI self-check failed");
-        sdvHarmonyLogLine("[GardenHarmony v3.0.6] ERROR: InterpMethod ABI self-check failed!");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.7] ERROR: InterpMethod ABI self-check failed!");
         preErr = -5;
     } else if (sdvImReadI32(orig_im, SDV_IM_OFF_CODE_TYPE) == SDV_IM_CODE_COMPILED) {
         // Reject AOT-compiled methods (System.Private.CoreLib.aotdata.arm64) safely

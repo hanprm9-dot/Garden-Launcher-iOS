@@ -2,7 +2,7 @@
 
 **English** · [Tiếng Việt](INSTALL.vi.md) · [← Back to README](README.md)
 
-This page helps you pick the best way to install **Garden Launcher iOS (`v3.0.6`)** and import your legal **Stardew Valley PC 1.6.15** files on your iPhone or iPad.
+This page helps you pick the best way to install **Garden Launcher iOS (`v3.0.7`)** and import your legal **Stardew Valley PC 1.6.15** files on your iPhone or iPad.
 
 > [!WARNING]
 > Garden Launcher **only works on iOS / iPadOS 14.0 and above**. It will not run on iOS 13 or older.
@@ -27,9 +27,9 @@ Click any method name in the table below to open its full step-by-step guide:
 > [!NOTE]
 > **0% JIT vs ⚡ ARM64 JIT — Which IPA do I need?**
 > - **Standard (`0% JIT` + Real Harmony Engine):** Works on **every** method above with zero debugger setup. Starting in **`v3.0.0`**, runs **real C# Harmony mods** (Portraiture, SpaceCore, UI Info Suite 2, CJB, GMCM, Stardew Valley Expanded, Ridgeside Village, custom shaders, etc.) on stock iOS 14–27+ without JIT!
->   - Use **`Garden-Launcher-3.0.6-iOS14-15.ipa`** on **iOS 14.0 – 15.x**.
->   - Use **`Garden-Launcher-3.0.6-iOS16-27.ipa`** on **iOS 16.0 – 27+**.
-> - **⚡ ARM64 JIT (`Garden-Launcher-3.0.6-JIT-iOS16-27.ipa`, iOS 16.0+):** Enables real native ARM64 Mono JIT + 5-tier native ARM64 Harmony patching for the fastest heavy-modpack load times and native machine-code performance on **A10–A19 & M1–M4** via **LiveContainer + StikDebug**, **SideStore + StikDebug**, or **TrollStore**.
+>   - Use **`Garden-Launcher-3.0.7-iOS14-15.ipa`** on **iOS 14.0 – 15.x**.
+>   - Use **`Garden-Launcher-3.0.7-iOS16-27.ipa`** on **iOS 16.0 – 27+**.
+> - **⚡ ARM64 JIT (`Garden-Launcher-3.0.7-JIT-iOS16-27.ipa`, iOS 16.0+):** Enables real native ARM64 Mono JIT + 5-tier native ARM64 Harmony patching for the fastest heavy-modpack load times and native machine-code performance on **A10–A19 & M1–M4** via **LiveContainer + StikDebug**, **SideStore + StikDebug**, or **TrollStore**.
 
 ---
 
@@ -89,12 +89,12 @@ StardewValley/
 
 ---
 
-## Upgrading Safely (`v1.x / v2.0.x` → `v3.0.6`)
+## Upgrading Safely (`v1.x / v2.0.x` → `v3.0.7`)
 
 > [!CAUTION]
 > **Do NOT delete or uninstall your existing Garden Launcher app before upgrading!** Uninstalling deletes all local Saves, Mods, QuickSave slots, and Settings inside the app container.
 
-1. Download the matching `v3.0.6` `.ipa` with the **same Bundle ID** (`com.gardenlauncher.sdvios` for 0% JIT, or `com.gardenlauncher.sdvios.jit` for JIT).
+1. Download the matching `v3.0.7` `.ipa` with the **same Bundle ID** (`com.gardenlauncher.sdvios` for 0% JIT, or `com.gardenlauncher.sdvios.jit` for JIT).
 2. Install it directly **over** your existing app in TrollStore / SideStore / LiveContainer / Sideloadly / your signer.
 3. Open the app — 100% of your Saves, Mods, Profiles, and Settings remain intact (bundled `0Harmony.dll` & `MonoMod.Common.dll` refresh automatically).
 

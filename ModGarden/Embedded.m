@@ -4572,20 +4572,12 @@ int sdv_kb_poll(char *outUtf8, int outCap) {
 }
 
 // =========================================================================
-// Native Ogg Vorbis Decoder Bridge (stb_vorbis.c) for Modded .ogg Audio (Bug #9)
+// Native Ogg Vorbis Decoder Bridge (stb_vorbis.c) for Modded .ogg Audio (Bug #9 / v3.0.7)
 // =========================================================================
 extern int stb_vorbis_decode_filename(const char *filename, int *channels, int *sample_rate, short **output);
+extern int stb_vorbis_decode_memory(const unsigned char *mem, int len, int *channels, int *sample_rate, short **output);
 
-__attribute__((visibility("default")))
-void *sdv_decode_ogg_file(const char *path, int *outRate, int *outChannels, int *outByteLen) {
-    if (!path || !path[0] || !outRate || !outChannels || !outByteLen) return NULL;
-    *outRate = 22050;
-    *outChannels = 1;
-    *outByteLen = 0;
-
-    int ch = 0, sr = 0;
-    short *pcm = NULL;
-    int frames = stb_vorbis_decode_filename(path, &ch, &sr, &pcm);
+static void *sdvNormalizeDecodedOggPcm(short *pcm, int frames, int ch, int sr, int *outRate, int *outChannels, int *outByteLen) {
     if (frames <= 0 || !pcm || ch < 1 || sr < 8000) {
         if (pcm) free(pcm);
         return NULL;
@@ -4651,6 +4643,32 @@ void *sdv_decode_ogg_file(const char *path, int *outRate, int *outChannels, int 
     *outChannels = ch;
     *outByteLen = (int)totalBytes;
     return pcm;
+}
+
+__attribute__((visibility("default")))
+void *sdv_decode_ogg_file(const char *path, int *outRate, int *outChannels, int *outByteLen) {
+    if (!path || !path[0] || !outRate || !outChannels || !outByteLen) return NULL;
+    *outRate = 22050;
+    *outChannels = 1;
+    *outByteLen = 0;
+
+    int ch = 0, sr = 0;
+    short *pcm = NULL;
+    int frames = stb_vorbis_decode_filename(path, &ch, &sr, &pcm);
+    return sdvNormalizeDecodedOggPcm(pcm, frames, ch, sr, outRate, outChannels, outByteLen);
+}
+
+__attribute__((visibility("default")))
+void *sdv_decode_ogg_memory(const uint8_t *data, int dataLen, int *outRate, int *outChannels, int *outByteLen) {
+    if (!data || dataLen < 4 || dataLen > (64 * 1024 * 1024) || !outRate || !outChannels || !outByteLen) return NULL;
+    *outRate = 22050;
+    *outChannels = 1;
+    *outByteLen = 0;
+
+    int ch = 0, sr = 0;
+    short *pcm = NULL;
+    int frames = stb_vorbis_decode_memory((const unsigned char *)data, dataLen, &ch, &sr, &pcm);
+    return sdvNormalizeDecodedOggPcm(pcm, frames, ch, sr, outRate, outChannels, outByteLen);
 }
 
 __attribute__((visibility("default")))

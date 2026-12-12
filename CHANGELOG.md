@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.7] — 2026-12-12
+
+- **0% JIT Load Crash Fix**: Disabled Mono 8.0.33 `INTERP_OPT_TIERING` (`0x1005fb248`: `0x3f -> 0x2f`) before `mono_interp_init()`, eliminating `MINT_TIER_PATCHPOINT` NULL `SIGSEGV` and `tiering.c:102` `SIGABRT` during mod load while keeping all other interpreter opts active and saving 30–80 MB RAM.
+- **Lazy `.ogg` Music LRU & `.ogg` SFX Stream Support**: Switched `OggStreamSoundEffect` to lazy loading with a 4-track LRU cache (0 MB / 0 ms at boot for SVE/RSV/East Scarp) and wired `SoundEffect.FromStream(Stream, bool isOgg)` + `"OggS"` sniffing to native `sdv_decode_ogg_memory`.
+- **Mod Conflict & ARM64 JIT Hardening**: Neutralized unsafe `Texture2D` disposal on ReturnToTitle/QuickLoad (`PurgeNonCoreAssets`), neutralized raw `mprotect`/`MonoMethod*` writes (`SafeDetourNativePlatform` & `HarmonyLib.Memory.WriteJump`), fixed `const`-field `AllowFinalInstructions` abort + skipped JIT struct widening, extended mixed `int*float` IL sanitization, preserved custom mod `HUDMessage` subclasses + added `FinalizerMineFloorDraw`, and added Mode 1/2 JIT chunk bounds checks + APRR-safe 16-byte CMODX icache flush.
+
+---
+
 ## [3.0.6] — 2026-12-12
 
 - **Harmony, Mod Audio & ARM64 JIT (`#1, #3, #6, #9, #11, #33–#35, #37`)**:

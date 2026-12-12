@@ -577,7 +577,7 @@ namespace SDVMobileControls
                 int hMode = _fnHarmonyGetMode != null ? _fnHarmonyGetMode() : 0;
                 int hCnt = _fnHarmonyGetCount != null ? _fnHarmonyGetCount() : 0;
                 string hDesc = hMode == 2 ? "ARM64 Native JIT Detour" : (hMode == 1 ? "0% JIT Mono Interpreter Detour" : "Safe Mode (Disabled)");
-                _monitor?.Log($"[GardenHarmony v3.0.6] Active Engine: {hDesc} ({hCnt} active detours).", LogLevel.Info);
+                _monitor?.Log($"[GardenHarmony v3.0.7] Active Engine: {hDesc} ({hCnt} active detours).", LogLevel.Info);
             }
             catch { }
             try { RamOptimizer?.OnGameLaunched(); } catch { }
@@ -1896,12 +1896,13 @@ namespace SDVMobileControls
                 const BindingFlags instAny = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
                 const BindingFlags statNonPub = BindingFlags.Static | BindingFlags.NonPublic;
 
-                void ApplyPatch(MethodBase original, string prefixName, string postfixName)
+                void ApplyPatch(MethodBase original, string prefixName, string postfixName, string finalizerName = null)
                 {
                     if (original == null)
                         return;
                     object hmPref = null;
                     object hmPost = null;
+                    object hmFin = null;
                     if (prefixName != null)
                     {
                         MethodInfo pm = typeof(ModEntry).GetMethod(prefixName, statNonPub);
@@ -1912,23 +1913,30 @@ namespace SDVMobileControls
                         MethodInfo pm = typeof(ModEntry).GetMethod(postfixName, statNonPub);
                         if (pm != null) hmPost = Activator.CreateInstance(harmonyMethodType, new object[] { pm });
                     }
-                    if (hmPref == null && hmPost == null)
+                    if (finalizerName != null && paramCount >= 5)
+                    {
+                        MethodInfo pm = typeof(ModEntry).GetMethod(finalizerName, statNonPub);
+                        if (pm != null) hmFin = Activator.CreateInstance(harmonyMethodType, new object[] { pm });
+                    }
+                    if (hmPref == null && hmPost == null && hmFin == null)
                         return;
                     object[] invokeArgs = new object[paramCount];
                     invokeArgs[0] = original;
                     invokeArgs[1] = hmPref;
                     invokeArgs[2] = hmPost;
+                    if (paramCount >= 5)
+                        invokeArgs[4] = hmFin;
                     patchMethod.Invoke(harmony, invokeArgs);
                 }
 
                 int applied = 0;
-                void TryApply(string label, MethodBase original, string prefixName, string postfixName)
+                void TryApply(string label, MethodBase original, string prefixName, string postfixName, string finalizerName = null)
                 {
                     if (original == null)
                         return;
                     try
                     {
-                        ApplyPatch(original, prefixName, postfixName);
+                        ApplyPatch(original, prefixName, postfixName, finalizerName);
                         applied++;
                     }
                     catch (Exception pex)
@@ -1984,7 +1992,7 @@ namespace SDVMobileControls
                         null,
                         new[] { typeof(SpriteBatch) },
                         null);
-                    TryApply("MineShaft.drawAboveAlwaysFrontLayer", mMineDraw, nameof(PrefixMineFloorDraw), nameof(PostfixMineFloorDraw));
+                    TryApply("MineShaft.drawAboveAlwaysFrontLayer", mMineDraw, nameof(PrefixMineFloorDraw), nameof(PostfixMineFloorDraw), nameof(FinalizerMineFloorDraw));
 
                     MethodInfo mVolcDraw = typeof(VolcanoDungeon).GetMethod(
                         "drawAboveAlwaysFrontLayer",
@@ -1992,7 +2000,7 @@ namespace SDVMobileControls
                         null,
                         new[] { typeof(SpriteBatch) },
                         null);
-                    TryApply("VolcanoDungeon.drawAboveAlwaysFrontLayer", mVolcDraw, nameof(PrefixMineFloorDraw), nameof(PostfixMineFloorDraw));
+                    TryApply("VolcanoDungeon.drawAboveAlwaysFrontLayer", mVolcDraw, nameof(PrefixMineFloorDraw), nameof(PostfixMineFloorDraw), nameof(FinalizerMineFloorDraw));
 
                     // 9-11. Bug #8: Hide vanilla Toolbar in-place without removing it from Game1.onScreenMenus
                     // (Preserves Toolbar Icons, UI Info Suite 2, Bigger Backpack, Experience Bars!)
@@ -2729,6 +2737,12 @@ namespace SDVMobileControls
             RestoreMineFloorRelocateIfNeeded();
         }
 
+        private static Exception FinalizerMineFloorDraw(Exception __exception)
+        {
+            RestoreMineFloorRelocateIfNeeded();
+            return __exception;
+        }
+
         private static bool PrefixToolbarHide()
         {
             // Bug #8: Hide vanilla Toolbar without removing it from Game1.onScreenMenus
@@ -2745,6 +2759,9 @@ namespace SDVMobileControls
         private static bool PrefixHudMessageDraw(HUDMessage __instance, SpriteBatch b, int i, ref int heightUsed)
         {
             if (__instance == null || b == null || Engine == null || (Game1.game1 != null && Game1.game1.takingMapScreenshot))
+                return true;
+            // Preserve custom mod HUDMessage subclasses with overridden draw() and guard unloaded fonts/sprites
+            if (__instance.GetType() != typeof(HUDMessage) || Game1.dialogueFont == null || Game1.smallFont == null || Game1.mouseCursors == null)
                 return true;
 
             try
