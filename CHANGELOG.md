@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.8] — 2026-12-12
+
+- **Fixed 100% Audio Loss & `UI Info Suite 2` Crash**: Promoted `SoundEffect._duration` and `SoundEffect..ctor(Stream)` from `private` to `internal` in `MonoGame.Framework.dll` (0 token shifts), eliminating Mono `FieldAccessException` / `MethodAccessException`, OpenAL `32/32` source leaks, `InstancePlayLimitException` log storms, and thermal spikes across all 3 editions.
+- **OpenAL & iOS Audio Session Hardening**: Moved `GardenOggDecoder.EnsureLoaded` to `IL_0000` (before `ReserveSource()`), added `SoundEffectInstancePool.StopPooledInstances` before 6-track LRU eviction, added `OggS`/`RIFF` header sniffing, and debounced duplicate `UISceneDidActivate` + `UIApplicationDidBecomeActive` `AVAudioSession` calls in `Embedded.m`.
+- **Cleaner Logs, Faster Save Load & Build Gate**: Switched `SaveGame.*Serializer` Safe-Mode access to reflection (eliminates SMAPI's false-positive `Changed save serializer` warning), short-circuited `*.XmlSerializers.dll` `WARN` flushes in `GameHost`, and added a strict ECMA-335/Mono cross-type visibility verifier across all 5 patched assemblies in `patch_harmony_v3`.
+
+---
+
 ## [3.0.7] — 2026-12-12
 
 - **0% JIT Load Crash Fix**: Disabled Mono 8.0.33 `INTERP_OPT_TIERING` (`0x1005fb248`: `0x3f -> 0x2f`) before `mono_interp_init()`, eliminating `MINT_TIER_PATCHPOINT` NULL `SIGSEGV` and `tiering.c:102` `SIGABRT` during mod load while keeping all other interpreter opts active and saving 30–80 MB RAM.

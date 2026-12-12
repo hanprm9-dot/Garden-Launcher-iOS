@@ -17,8 +17,8 @@ LiveContainer giúp bạn cài Garden Launcher **không tốn giới hạn 3 ứ
 - **[LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044)** tải từ App Store
 - **[StikDebug](https://github.com/StephenDev0/StikDebug/releases)** *(bắt buộc cho ⚡ ARM64 JIT trên iOS 17.4 – 27+)*
 - File IPA Garden Launcher tại [Releases mới nhất](https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/latest):
-  - **Khuyên dùng:** `Garden-Launcher-3.0.7-JIT-iOS16-27.ipa` *(iOS 16–27+)*
-  - **Hoặc 0% JIT:** `Garden-Launcher-3.0.7-iOS16-27.ipa`
+  - **Khuyên dùng:** `Garden-Launcher-3.0.8-JIT-iOS16-27.ipa` *(iOS 16–27+)*
+  - **Hoặc 0% JIT:** `Garden-Launcher-3.0.8-iOS16-27.ipa`
 
 ---
 
@@ -37,19 +37,19 @@ LiveContainer giúp bạn cài Garden Launcher **không tốn giới hạn 3 ứ
 ## 2. Cài Garden Launcher Bên Trong LiveContainer
 
 1. Mở **LiveContainer → tab Apps**.
-2. Nhấn **`+`** ở góc trên bên phải và chọn file `Garden-Launcher-3.0.7-*.ipa` vừa tải.
+2. Nhấn **`+`** ở góc trên bên phải và chọn file `Garden-Launcher-3.0.8-*.ipa` vừa tải.
 3. Chọn **Private App** *(khuyên dùng để mỗi container có thư mục Documents/Mods/Saves độc lập, sạch sẽ)*.
 
 ---
 
 ## 3. Cấu Hình LiveContainer
 
-### Cho Bản **0% JIT** (`Garden-Launcher-3.0.7-iOS16-27.ipa`)
+### Cho Bản **0% JIT** (`Garden-Launcher-3.0.8-iOS16-27.ipa`)
 1. Nhấn giữ vào **Garden Launcher** trong LiveContainer → chọn **Settings**.
 2. Bật **Fix File Picker** (nếu dùng bản LiveContainer cũ).
 3. Chạy trực tiếp — **không cần StikDebug hay kích JIT!**
 
-### Cho Bản **⚡ ARM64 JIT** (`Garden-Launcher-3.0.7-JIT-iOS16-27.ipa`)
+### Cho Bản **⚡ ARM64 JIT** (`Garden-Launcher-3.0.8-JIT-iOS16-27.ipa`)
 1. Cài **StikDebug** qua SideStore (cài ngoài hoặc cùng LiveContainer) và đặt pairing file bằng **iloader → Manage Pairing File → Place**.
 2. Nhấn giữ **Garden JIT** trong LiveContainer → chọn **Settings**:
    - Bật **ON** mục **`Launch with JIT`**.

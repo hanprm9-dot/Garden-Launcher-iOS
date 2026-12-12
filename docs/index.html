@@ -539,7 +539,7 @@
         <div>
           <span class="pill-badge">
             <span class="pill-dot"></span>
-            <span id="live-ver-badge">v3.0.7 · Global Edition · iOS / iPadOS 14–27+</span>
+            <span id="live-ver-badge">v3.0.8 · Global Edition · iOS / iPadOS 14–27+</span>
           </span>
         </div>
         <h1>Garden Launcher</h1>
@@ -548,13 +548,13 @@
         </p>
 
         <div class="cta-row">
-          <a id="dl-ipa14-btn" class="btn btn-primary" href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.7/Garden-Launcher-3.0.7-iOS14-15.ipa">
+          <a id="dl-ipa14-btn" class="btn btn-primary" href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.8/Garden-Launcher-3.0.8-iOS14-15.ipa">
             <span data-i18n="cta_dl14">⬇ Download IPA (iOS 14–15)</span>
           </a>
-          <a id="dl-ipa26-btn" class="btn btn-primary" style="background: linear-gradient(135deg, #0ea5e9, #0284c7); color: #ffffff; box-shadow: 0 10px 28px rgba(14, 165, 233, 0.28);" href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.7/Garden-Launcher-3.0.7-iOS16-27.ipa">
+          <a id="dl-ipa26-btn" class="btn btn-primary" style="background: linear-gradient(135deg, #0ea5e9, #0284c7); color: #ffffff; box-shadow: 0 10px 28px rgba(14, 165, 233, 0.28);" href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.8/Garden-Launcher-3.0.8-iOS16-27.ipa">
             <span data-i18n="cta_dl26">⬇ Download IPA (iOS 16–27+)</span>
           </a>
-          <a id="dl-ipajit-btn" class="btn btn-primary" style="background: linear-gradient(135deg, #f59e0b, #d97706); color: #ffffff; box-shadow: 0 10px 28px rgba(245, 158, 11, 0.28);" href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.7/Garden-Launcher-3.0.7-JIT-iOS16-27.ipa">
+          <a id="dl-ipajit-btn" class="btn btn-primary" style="background: linear-gradient(135deg, #f59e0b, #d97706); color: #ffffff; box-shadow: 0 10px 28px rgba(245, 158, 11, 0.28);" href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.8/Garden-Launcher-3.0.8-JIT-iOS16-27.ipa">
             <span data-i18n="cta_dljit">⚡ Download JIT (iOS 16–27+)</span>
           </a>
           <a class="btn btn-secondary" href="https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/latest" target="_blank" rel="noopener">
@@ -567,15 +567,15 @@
 
         <p class="hero-meta">
           <span data-i18n="hero_meta">3 Official Builds:</span>
-          <code id="ipa14-filename">Garden-Launcher-3.0.7-iOS14-15.ipa</code>
-          · <code id="ipa26-filename">Garden-Launcher-3.0.7-iOS16-27.ipa</code>
-          · <code id="ipajit-filename">Garden-Launcher-3.0.7-JIT-iOS16-27.ipa</code>
+          <code id="ipa14-filename">Garden-Launcher-3.0.8-iOS14-15.ipa</code>
+          · <code id="ipa26-filename">Garden-Launcher-3.0.8-iOS16-27.ipa</code>
+          · <code id="ipajit-filename">Garden-Launcher-3.0.8-JIT-iOS16-27.ipa</code>
           · <span id="ipa-size">iOS / iPadOS 14–15, 16–27+ &amp; ⚡ JIT</span>
         </p>
 
         <div class="stats-strip">
           <div class="stat-card">
-            <div class="stat-val" id="stat-version">v3.0.7</div>
+            <div class="stat-val" id="stat-version">v3.0.8</div>
             <div class="stat-lbl" data-i18n="stat_ver">Latest Release</div>
           </div>
           <div class="stat-card">
@@ -928,7 +928,7 @@
         ]);
         if (relRes.ok) {
           const rel = await relRes.json();
-          const tag = rel.tag_name || "v3.0.7";
+          const tag = rel.tag_name || "v3.0.8";
           document.getElementById("stat-version").textContent = tag;
           document.getElementById("live-ver-badge").textContent = `${tag} · Global Edition · iOS / iPadOS 14–27+`;
           const assets = rel.assets || [];

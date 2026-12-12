@@ -434,11 +434,22 @@ static void sdvEnsureAudioSession(const char *reason) {
         NSError *actErr = nil;
         BOOL respectMute = [NSUserDefaults.standardUserDefaults boolForKey:@"sdv_respect_mute_v1"];
         AVAudioSessionCategory targetCat = respectMute ? AVAudioSessionCategoryAmbient : AVAudioSessionCategoryPlayback;
-        [s setCategory:targetCat
-                  mode:AVAudioSessionModeDefault
-               options:AVAudioSessionCategoryOptionMixWithOthers
-                 error:&catErr];
-        [s setActive:YES error:&actErr];
+        AVAudioSessionCategoryOptions targetOpts = AVAudioSessionCategoryOptionMixWithOthers;
+        BOOL forceReset = (!reason ||
+                           strcmp(reason, "constructor") == 0 ||
+                           strcmp(reason, "interruption-ended") == 0 ||
+                           strcmp(reason, "mute-switch-pref-changed") == 0);
+        BOOL catMatches = (s.category && [s.category isEqualToString:targetCat] &&
+                           ((s.categoryOptions & targetOpts) == targetOpts));
+        if (forceReset || !catMatches) {
+            [s setCategory:targetCat
+                      mode:AVAudioSessionModeDefault
+                   options:targetOpts
+                     error:&catErr];
+            [s setActive:YES error:&actErr];
+        } else if (strcmp(reason, "route-change") == 0 || strcmp(reason, "did-become-active") == 0) {
+            [s setActive:YES error:&actErr];
+        }
         NSString *outPort = s.currentRoute.outputs.firstObject.portType ?: @"none";
         sdvBootLogFmt([NSString stringWithFormat:
             @"[AUDIO] %s | cat=%@ | out=%@ | vol=%.2f | catErr=%@ | actErr=%@",
@@ -2761,6 +2772,8 @@ static UIImage *sdvLoadBootFrameworkImage(NSString *filename) {
 @property(nonatomic, assign) BOOL gameDataReadyCached;
 @property(nonatomic, strong) NSTimer *hapticTimer;
 @property(nonatomic, assign) UIBackgroundTaskIdentifier bgSaveTaskId;
+@property(nonatomic, assign) CFTimeInterval lastActiveTs;
+@property(nonatomic, assign) uint64_t activeSettleSeq;
 -(BOOL)isGardenOpen;
 -(void)attachToGameWindows;
 -(void)showBootLoadingOverlayIfNeeded;
@@ -3114,6 +3127,15 @@ static inline BOOL sdvIsJitGuideMode(void) {
 
 -(void)onSceneOrAppNotification {
     dispatch_async(dispatch_get_main_queue(), ^{
+        // v3.0.8: iOS 16+ fires BOTH UISceneDidActivateNotification and UIApplicationDidBecomeActiveNotification
+        // back-to-back (~1ms apart). Coalesce within 150ms so AVAudioSession and attachToGameWindows run strictly once!
+        CFTimeInterval now = CACurrentMediaTime();
+        if (self.lastActiveTs > 0.0 && (now - self.lastActiveTs) < 0.15) {
+            return;
+        }
+        self.lastActiveTs = now;
+        uint64_t settleSeq = ++self.activeSettleSeq;
+
         [self endBackgroundSaveGuardIfNeeded];
         BOOL gardenOpen = [self isGardenOpen];
         if (self.ramHudWindow && !self.ramHudWindow.hidden && [self.ramHudWindow.rootViewController isKindOfClass:SDVRamHudController.class]) {
@@ -3127,9 +3149,12 @@ static inline BOOL sdvIsJitGuideMode(void) {
         [self attachToGameWindows];
         // Re-apply shortly after activation so SDViOS AppDelegate.OnActivated never overrides respectMuteSwitch
         // or unpauses the game CADisplayLink while Mod Garden is open (including iOS 14-18 without UIWindowScene!)
+        __weak typeof(self) weakSelf = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(250 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            SDVGardenGestureHost *strongSelf = weakSelf;
+            if (!strongSelf || strongSelf.activeSettleSeq != settleSeq) return;
             sdvEnsureAudioSession("did-become-active-settled");
-            if ([self isGardenOpen]) {
+            if ([strongSelf isGardenOpen]) {
                 sdvApplyGameDisplayLinkPauseForGarden(YES);
             }
         });

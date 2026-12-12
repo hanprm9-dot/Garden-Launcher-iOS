@@ -577,7 +577,7 @@ namespace SDVMobileControls
                 int hMode = _fnHarmonyGetMode != null ? _fnHarmonyGetMode() : 0;
                 int hCnt = _fnHarmonyGetCount != null ? _fnHarmonyGetCount() : 0;
                 string hDesc = hMode == 2 ? "ARM64 Native JIT Detour" : (hMode == 1 ? "0% JIT Mono Interpreter Detour" : "Safe Mode (Disabled)");
-                _monitor?.Log($"[GardenHarmony v3.0.7] Active Engine: {hDesc} ({hCnt} active detours).", LogLevel.Info);
+                _monitor?.Log($"[GardenHarmony v3.0.8] Active Engine: {hDesc} ({hCnt} active detours).", LogLevel.Info);
             }
             catch { }
             try { RamOptimizer?.OnGameLaunched(); } catch { }
@@ -648,7 +648,15 @@ namespace SDVMobileControls
                 if (modTypes.Count == 0)
                     return false;
 
-                if (modTypes.Count == _spaceCoreSyncedTypeCount && ReferenceEquals(SaveGame.serializer, _spaceCoreSyncedMainRef))
+                Type sgType = typeof(SaveGame);
+                FieldInfo fSerMain = sgType.GetField("serializer", staticFlags);
+                FieldInfo fSerFarmer = sgType.GetField("farmerSerializer", staticFlags);
+                FieldInfo fSerLoc = sgType.GetField("locationSerializer", staticFlags);
+                FieldInfo fSerDesc = sgType.GetField("descriptionElementSerializer", staticFlags);
+                FieldInfo fSerLegacyDesc = sgType.GetField("legacyDescriptionElementSerializer", staticFlags);
+                object currentMainSer = fSerMain?.GetValue(null);
+
+                if (modTypes.Count == _spaceCoreSyncedTypeCount && ReferenceEquals(currentMainSer, _spaceCoreSyncedMainRef))
                     return true;
 
                 XmlSerializer serSave = null;
@@ -706,11 +714,11 @@ namespace SDVMobileControls
                     new[] { typeof(DescriptionElement), typeof(Character), typeof(Item) }
                         .Concat(modTypes).Distinct().ToArray());
 
-                SaveGame.serializer = serSave;
-                SaveGame.farmerSerializer = serFarmer;
-                SaveGame.locationSerializer = serLoc;
-                SaveGame.descriptionElementSerializer = serDesc;
-                SaveGame.legacyDescriptionElementSerializer = serLegacyDesc;
+                fSerMain?.SetValue(null, serSave);
+                fSerFarmer?.SetValue(null, serFarmer);
+                fSerLoc?.SetValue(null, serLoc);
+                fSerDesc?.SetValue(null, serDesc);
+                fSerLegacyDesc?.SetValue(null, serLegacyDesc);
 
                 try
                 {
@@ -735,7 +743,7 @@ namespace SDVMobileControls
                 catch { }
 
                 _spaceCoreSyncedTypeCount = modTypes.Count;
-                _spaceCoreSyncedMainRef = SaveGame.serializer;
+                _spaceCoreSyncedMainRef = fSerMain?.GetValue(null) as XmlSerializer ?? serSave;
                 _monitor?.Log($"[SDVMobileControls] Safe-Mode SpaceCore Serializer Bridge synced {modTypes.Count} custom type(s) ({reason}).", LogLevel.Info);
                 return true;
             }

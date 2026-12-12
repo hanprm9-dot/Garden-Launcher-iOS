@@ -89,8 +89,8 @@ namespace PatchHarmonyV3
                 string srcMonoGame = Path.Combine(cleanUiDir, "v7-monogame.dll");
                 PatchMonoGame(srcMonoGame, outMonoGame, tmpResolverDir, cleanUiDir);
 
-                // 6. Strict post-patch verification of all 5 assemblies (including 100% Static Registrar token preservation!)
-                VerifyAll(outMonoMod, outHarmony, outTouch, outHost, srcHost, outMonoGame, srcMonoGame);
+                // 6. Strict post-patch verification of all 5 assemblies (including 100% Static Registrar token preservation + Mono visibility parity!)
+                VerifyAll(outMonoMod, outHarmony, outTouch, outHost, srcHost, outMonoGame, srcMonoGame, tmpResolverDir, cleanUiDir);
             }
             finally
             {
@@ -3361,6 +3361,40 @@ namespace PatchHarmonyV3
                 Console.WriteLine($"  - Neutralized SafeDetourNativePlatform.{neutralized}/3 unsafe raw-mprotect/write methods in-place (0 token shifts).");
             }
 
+            // 4a-5. v3.0.8 [PERF]: Short-circuit *.XmlSerializers.dll probes in GameHost.<SetupAssemblyResolver>b__0 IN-PLACE (0 token shifts!):
+            //       .NET XmlSerializer always probes for optional *.XmlSerializers.dll; logging them as WARN triggered 22 sync disk flushes per session!
+            var asmResLambda = mod.GetTypes()
+                .SelectMany(t => t.Methods)
+                .FirstOrDefault(m => m.HasBody && m.Name.Contains("SetupAssemblyResolver") &&
+                    m.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == "System.Private.CoreLib.dll"));
+            if (asmResLambda != null)
+            {
+                var eqIns = asmResLambda.Body.Instructions.FirstOrDefault(i =>
+                    i.OpCode == OpCodes.Callvirt && i.Operand is MethodReference mr &&
+                    mr.DeclaringType.FullName == "System.String" && mr.Name == "Equals" && mr.Parameters.Count == 2);
+                var coreLibLdstr = asmResLambda.Body.Instructions.FirstOrDefault(i =>
+                    i.OpCode == OpCodes.Ldstr && (string)i.Operand == "System.Private.CoreLib.dll");
+                var retNullBr = asmResLambda.Body.Instructions.FirstOrDefault(i =>
+                    (i.OpCode == OpCodes.Brtrue_S || i.OpCode == OpCodes.Brtrue) &&
+                    i.Operand is Instruction tgt && tgt.OpCode == OpCodes.Ldnull && tgt.Next?.OpCode == OpCodes.Ret);
+                if (eqIns != null && coreLibLdstr?.Previous != null && retNullBr?.Operand is Instruction retNullTarget)
+                {
+                    var eqMr = (MethodReference)eqIns.Operand;
+                    var mEndsWith = new MethodReference("EndsWith", mod.TypeSystem.Boolean, eqMr.DeclaringType) { HasThis = true };
+                    mEndsWith.Parameters.Add(new ParameterDefinition(eqMr.Parameters[0].ParameterType));
+                    mEndsWith.Parameters.Add(new ParameterDefinition(eqMr.Parameters[1].ParameterType));
+
+                    var anchor = coreLibLdstr.Previous; // ldloc.0 before "System.Private.CoreLib.dll"
+                    var ail = asmResLambda.Body.GetILProcessor();
+                    ail.InsertBefore(anchor, ail.Create(OpCodes.Ldloc_0));
+                    ail.InsertBefore(anchor, ail.Create(OpCodes.Ldstr, ".XmlSerializers.dll"));
+                    ail.InsertBefore(anchor, ail.Create(OpCodes.Ldc_I4_5)); // StringComparison.OrdinalIgnoreCase
+                    ail.InsertBefore(anchor, ail.Create(OpCodes.Callvirt, mEndsWith));
+                    ail.InsertBefore(anchor, ail.Create(OpCodes.Brtrue, retNullTarget));
+                    Console.WriteLine("  - Patched GameHost.<SetupAssemblyResolver> to short-circuit *.XmlSerializers.dll probes (0 WARN flushes, 0 token shifts).");
+                }
+            }
+
             // 4b. Replace embedded 0Harmony.dll + SDViOSTouchControls.dll resources
             bool repHarmony = false, repTouch = false;
             for (int i = 0; i < res.Count; i++)
@@ -3386,7 +3420,7 @@ namespace PatchHarmonyV3
 
         private static void PatchMonoGame(string srcMg, string outMg, params string[] searchDirs)
         {
-            Console.WriteLine("[5/5] Patching MonoGame Lazy OggStreamSoundEffect (4-track LRU) + FromStream(Stream, isOgg) -> native stb_vorbis (v7-monogame.dll -> v3-monogame.dll)...");
+            Console.WriteLine("[5/5] Patching MonoGame Lazy OggStreamSoundEffect (6-track LRU) + FromStream(Stream, isOgg) -> native stb_vorbis (v7-monogame.dll -> v3-monogame.dll)...");
             var rp = new ReaderParameters { AssemblyResolver = MakeResolver(searchDirs) };
             using var asm = AssemblyDefinition.ReadAssembly(srcMg, rp);
             var mod = asm.MainModule;
@@ -3399,6 +3433,8 @@ namespace PatchHarmonyV3
                 ?? throw new Exception("Missing SoundEffectInstance in MonoGame.Framework.dll");
             var tOalBuf = mod.GetType("Microsoft.Xna.Framework.Audio.OALSoundBuffer")
                 ?? throw new Exception("Missing OALSoundBuffer in MonoGame.Framework.dll");
+            var tSePool = mod.GetType("Microsoft.Xna.Framework.Audio.SoundEffectInstancePool")
+                ?? throw new Exception("Missing SoundEffectInstancePool in MonoGame.Framework.dll");
 
             var mSeCtor3 = tSe.Methods.First(m =>
                 m.Name == ".ctor" && m.Parameters.Count == 3 &&
@@ -3415,6 +3451,15 @@ namespace PatchHarmonyV3
             var fSeSoundBuffer = tSe.Fields.First(f => f.Name == "SoundBuffer");
             var fSeDuration = tSe.Fields.First(f => f.Name == "_duration");
 
+            // v3.0.8 [CRITICAL AUDIO FIX]: Mono 8.0.33 (both 0% JIT & ARM64 JIT) enforces ECMA-335 member visibility
+            // upfront when transforming/compiling GardenOggDecoder. SoundEffect._duration and SoundEffect..ctor(Stream)
+            // are Private in MonoGame.Framework.dll, causing FieldAccessException (100% audio loss + 32/32 OpenAL leak)
+            // and MethodAccessException (UI Info Suite 2 crash). Flip access bits Private -> Assembly (internal) in-place (0 token shifts!).
+            fSeDuration.IsPrivate = false;
+            fSeDuration.IsAssembly = true;
+            mSeCtorStream.IsPrivate = false;
+            mSeCtorStream.IsAssembly = true;
+
             var mOggCtor = tOgg.Methods.First(m => m.Name == ".ctor" && m.Parameters.Count == 1 && m.HasBody);
             var mSeiPlatformPlay = tSei.Methods.First(m => m.Name == "PlatformPlay" && m.HasBody);
             var fSeiEffect = tSei.Fields.First(f => f.Name == "_effect");
@@ -3422,6 +3467,7 @@ namespace PatchHarmonyV3
             var mOalCtor = tOalBuf.Methods.First(m => m.Name == ".ctor" && m.Parameters.Count == 0);
             var mOalBind = tOalBuf.Methods.First(m => m.Name == "BindDataBuffer" && m.Parameters.Count == 5);
             var mOalDispose = tOalBuf.Methods.First(m => m.Name == "Dispose" && m.Parameters.Count == 0);
+            var mPoolStop = tSePool.Methods.First(m => m.Name == "StopPooledInstances" && m.Parameters.Count == 1);
 
             var coreScope = mod.TypeSystem.CoreLibrary;
             var interopScope = (IMetadataScope)mod.AssemblyReferences.FirstOrDefault(a => a.Name == "System.Runtime.InteropServices") ?? coreScope;
@@ -3970,6 +4016,10 @@ namespace PatchHarmonyV3
                 il.Emit(OpCodes.Ldarg_0);
                 il.Emit(OpCodes.Beq, lblEvictCond);
 
+                // v3.0.8: Stop any pooled OpenAL instances still bound to vEv before deleting its native AL buffer!
+                il.Emit(OpCodes.Ldloc, vEv);
+                il.Emit(OpCodes.Call, mPoolStop);
+
                 il.Emit(OpCodes.Ldloc, vEv);
                 il.Emit(OpCodes.Ldfld, fSeSoundBuffer);
                 il.Emit(OpCodes.Stloc, vOldBuf);
@@ -3991,7 +4041,7 @@ namespace PatchHarmonyV3
 
                 il.Append(lblEvictCond);
                 il.Emit(OpCodes.Callvirt, mListGetCount);
-                il.Emit(OpCodes.Ldc_I4_4);
+                il.Emit(OpCodes.Ldc_I4_6);
                 il.Emit(OpCodes.Bgt, lblEvictBody);
                 il.Append(lblLeaveLock);
 
@@ -4056,35 +4106,65 @@ namespace PatchHarmonyV3
                 il.Emit(OpCodes.Callvirt, mMsToArray);
                 il.Emit(OpCodes.Stloc, vRaw);
 
-                var lblDoOgg = il.Create(OpCodes.Ldloc, vRaw);
+                // v3.0.8: Check container magic bytes FIRST: "OggS" -> OGG, "RIFF" -> WAV (even if isOgg=true), else fallback to isOgg.
+                var lblCheckRiff = il.Create(OpCodes.Ldloc, vRaw);
+                var lblFallbackFlag = il.Create(OpCodes.Ldarg_1);
                 var lblDoWav = il.Create(OpCodes.Ldloc, vRaw);
-                il.Emit(OpCodes.Ldarg_1);
-                il.Emit(OpCodes.Brtrue, lblDoOgg);
+                var lblDoOgg = il.Create(OpCodes.Ldloc, vRaw);
+
                 il.Emit(OpCodes.Ldloc, vRaw);
                 il.Emit(OpCodes.Ldlen);
                 il.Emit(OpCodes.Conv_I4);
                 il.Emit(OpCodes.Ldc_I4_4);
-                il.Emit(OpCodes.Blt, lblDoWav);
+                il.Emit(OpCodes.Blt, lblFallbackFlag);
+
+                // Check "OggS"
                 il.Emit(OpCodes.Ldloc, vRaw);
                 il.Emit(OpCodes.Ldc_I4_0);
                 il.Emit(OpCodes.Ldelem_U1);
                 il.Emit(OpCodes.Ldc_I4, (int)'O');
-                il.Emit(OpCodes.Bne_Un, lblDoWav);
+                il.Emit(OpCodes.Bne_Un, lblCheckRiff);
                 il.Emit(OpCodes.Ldloc, vRaw);
                 il.Emit(OpCodes.Ldc_I4_1);
                 il.Emit(OpCodes.Ldelem_U1);
                 il.Emit(OpCodes.Ldc_I4, (int)'g');
-                il.Emit(OpCodes.Bne_Un, lblDoWav);
+                il.Emit(OpCodes.Bne_Un, lblCheckRiff);
                 il.Emit(OpCodes.Ldloc, vRaw);
                 il.Emit(OpCodes.Ldc_I4_2);
                 il.Emit(OpCodes.Ldelem_U1);
                 il.Emit(OpCodes.Ldc_I4, (int)'g');
-                il.Emit(OpCodes.Bne_Un, lblDoWav);
+                il.Emit(OpCodes.Bne_Un, lblCheckRiff);
                 il.Emit(OpCodes.Ldloc, vRaw);
                 il.Emit(OpCodes.Ldc_I4_3);
                 il.Emit(OpCodes.Ldelem_U1);
                 il.Emit(OpCodes.Ldc_I4, (int)'S');
                 il.Emit(OpCodes.Beq, lblDoOgg);
+
+                // Check "RIFF"
+                il.Append(lblCheckRiff);
+                il.Emit(OpCodes.Ldc_I4_0);
+                il.Emit(OpCodes.Ldelem_U1);
+                il.Emit(OpCodes.Ldc_I4, (int)'R');
+                il.Emit(OpCodes.Bne_Un, lblFallbackFlag);
+                il.Emit(OpCodes.Ldloc, vRaw);
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Ldelem_U1);
+                il.Emit(OpCodes.Ldc_I4, (int)'I');
+                il.Emit(OpCodes.Bne_Un, lblFallbackFlag);
+                il.Emit(OpCodes.Ldloc, vRaw);
+                il.Emit(OpCodes.Ldc_I4_2);
+                il.Emit(OpCodes.Ldelem_U1);
+                il.Emit(OpCodes.Ldc_I4, (int)'F');
+                il.Emit(OpCodes.Bne_Un, lblFallbackFlag);
+                il.Emit(OpCodes.Ldloc, vRaw);
+                il.Emit(OpCodes.Ldc_I4_3);
+                il.Emit(OpCodes.Ldelem_U1);
+                il.Emit(OpCodes.Ldc_I4, (int)'F');
+                il.Emit(OpCodes.Beq, lblDoWav);
+
+                // Fallback to explicit isOgg flag
+                il.Append(lblFallbackFlag);
+                il.Emit(OpCodes.Brtrue, lblDoOgg);
 
                 il.Append(lblDoWav);
                 il.Emit(OpCodes.Newobj, mMsCtorBytes);
@@ -4126,15 +4206,13 @@ namespace PatchHarmonyV3
             }
 
             // 5b. Wire SoundEffectInstance.PlatformPlay() -> GardenOggDecoder.EnsureLoaded(this._effect)
+            //     CRITICAL v3.0.8: Insert at IL_0000 (BEFORE ReserveSource()!) so OpenAL sources can NEVER leak on error!
             {
-                var bufLoad = mSeiPlatformPlay.Body.Instructions.FirstOrDefault(i =>
-                    i.OpCode == OpCodes.Ldfld && i.Operand is FieldReference fr && fr.Name == "SoundBuffer")
-                    ?? throw new Exception("Missing SoundEffect::SoundBuffer load in SoundEffectInstance.PlatformPlay!");
-                var anchor = bufLoad.Previous.Previous;
+                var pFirst = mSeiPlatformPlay.Body.Instructions[0];
                 var pil = mSeiPlatformPlay.Body.GetILProcessor();
-                pil.InsertBefore(anchor, pil.Create(OpCodes.Ldarg_0));
-                pil.InsertBefore(anchor, pil.Create(OpCodes.Ldfld, fSeiEffect));
-                pil.InsertBefore(anchor, pil.Create(OpCodes.Call, mEnsureLoaded));
+                pil.InsertBefore(pFirst, pil.Create(OpCodes.Ldarg_0));
+                pil.InsertBefore(pFirst, pil.Create(OpCodes.Ldfld, fSeiEffect));
+                pil.InsertBefore(pFirst, pil.Create(OpCodes.Call, mEnsureLoaded));
             }
 
             // 5c. Wire SoundEffect.PlatformDispose(bool) -> GardenOggDecoder.Unregister(this)
@@ -4168,7 +4246,7 @@ namespace PatchHarmonyV3
             }
 
             asm.Write(outMg);
-            Console.WriteLine("  - Wired Lazy OggStreamSoundEffect (4-track LRU) + SoundEffectInstance.PlatformPlay + FromStream(Stream, bool isOgg) -> native stb_vorbis.");
+            Console.WriteLine("  - Wired Lazy OggStreamSoundEffect (6-track LRU + StopPooledInstances) + PlatformPlay@IL_0000 + FromStream(OggS/RIFF) -> native stb_vorbis.");
             Console.WriteLine($"  [OK] Wrote {outMg} ({new FileInfo(outMg).Length} B)");
         }
 
@@ -4180,10 +4258,95 @@ namespace PatchHarmonyV3
             m.Body.GetILProcessor().Emit(OpCodes.Ret);
         }
 
-        private static void VerifyAll(string mmPath, string hPath, string tPath, string hostPath, string srcHostPath, string mgPath, string srcMgPath)
+        private static bool IsSameOrNestedType(TypeDefinition caller, TypeDefinition target)
+        {
+            for (var cur = caller; cur != null; cur = cur.DeclaringType)
+                if (cur == target) return true;
+            return false;
+        }
+
+        private static bool IsSubclassOfDef(TypeDefinition sub, TypeDefinition sup)
+        {
+            var cur = sub;
+            int guard = 0;
+            while (cur != null && guard++ < 64)
+            {
+                if (cur == sup) return true;
+                if (cur.BaseType == null) return false;
+                try { cur = cur.BaseType.Resolve(); }
+                catch { return false; }
+            }
+            return false;
+        }
+
+        private static void VerifyAssemblyVisibility(AssemblyDefinition asm, string label)
+        {
+            var violations = new List<string>();
+            var mod = asm.MainModule;
+            string callerAsmName = asm.Name.Name;
+            foreach (var td in mod.GetTypes())
+            {
+                foreach (var m in td.Methods)
+                {
+                    if (!m.HasBody) continue;
+                    foreach (var ins in m.Body.Instructions)
+                    {
+                        if (ins.Operand is FieldReference fr)
+                        {
+                            FieldDefinition fd = null;
+                            try { fd = fr.Resolve(); } catch { }
+                            if (fd == null) continue;
+                            var decl = fd.DeclaringType;
+                            if (IsSameOrNestedType(td, decl)) continue;
+                            bool sameAsm = (fd.Module == mod);
+                            bool ivt = !sameAsm && fd.Module.Assembly.CustomAttributes.Any(ca =>
+                                ca.AttributeType.Name == "InternalsVisibleToAttribute" &&
+                                ca.ConstructorArguments.Count > 0 &&
+                                ca.ConstructorArguments[0].Value is string s &&
+                                s.StartsWith(callerAsmName, StringComparison.OrdinalIgnoreCase));
+                            bool ok = (sameAsm || ivt)
+                                ? (fd.IsPublic || fd.IsAssembly || fd.IsFamilyOrAssembly ||
+                                   ((fd.IsFamily || fd.IsFamilyAndAssembly) && IsSubclassOfDef(td, decl)))
+                                : (fd.IsPublic || ((fd.IsFamily || fd.IsFamilyOrAssembly) && IsSubclassOfDef(td, decl)));
+                            if (!ok)
+                                violations.Add($"FIELD {m.FullName} -> {fd.FullName} ({fd.Attributes & FieldAttributes.FieldAccessMask})");
+                        }
+                        else if (ins.Operand is MethodReference mr)
+                        {
+                            MethodDefinition md = null;
+                            try { md = mr.Resolve(); } catch { }
+                            if (md == null) continue;
+                            var decl = md.DeclaringType;
+                            if (IsSameOrNestedType(td, decl)) continue;
+                            bool sameAsm = (md.Module == mod);
+                            bool ivt = !sameAsm && md.Module.Assembly.CustomAttributes.Any(ca =>
+                                ca.AttributeType.Name == "InternalsVisibleToAttribute" &&
+                                ca.ConstructorArguments.Count > 0 &&
+                                ca.ConstructorArguments[0].Value is string s &&
+                                s.StartsWith(callerAsmName, StringComparison.OrdinalIgnoreCase));
+                            bool ok = (sameAsm || ivt)
+                                ? (md.IsPublic || md.IsAssembly || md.IsFamilyOrAssembly ||
+                                   ((md.IsFamily || md.IsFamilyAndAssembly) && IsSubclassOfDef(td, decl)))
+                                : (md.IsPublic || ((md.IsFamily || md.IsFamilyOrAssembly) && IsSubclassOfDef(td, decl)));
+                            if (!ok)
+                                violations.Add($"METHOD {m.FullName} -> {md.FullName} ({md.Attributes & MethodAttributes.MemberAccessMask})");
+                        }
+                    }
+                }
+            }
+            if (violations.Count > 0)
+            {
+                throw new Exception($"FAIL: Mono ECMA-335 visibility audit found {violations.Count} violation(s) in {label}:\n  - " +
+                    string.Join("\n  - ", violations.Take(10)));
+            }
+            Console.WriteLine($"  [OK] Mono visibility parity verified (0 violations) in {label}!");
+        }
+
+        private static void VerifyAll(string mmPath, string hPath, string tPath, string hostPath, string srcHostPath, string mgPath, string srcMgPath, params string[] searchDirs)
         {
             Console.WriteLine("[Verify] Auditing all 5 patched DLLs...");
-            using (var mm = AssemblyDefinition.ReadAssembly(mmPath))
+            ReaderParameters MakeRp() => new ReaderParameters { AssemblyResolver = MakeResolver(searchDirs) };
+            using (var mm = AssemblyDefinition.ReadAssembly(mmPath, MakeRp()))
             {
                 var ilPlat = mm.MainModule.GetType("MonoMod.RuntimeDetour.Platforms.DetourRuntimeILPlatform");
                 var ctor = ilPlat.Methods.First(m => m.Name == ".ctor");
@@ -4212,9 +4375,10 @@ namespace PatchHarmonyV3
                     throw new Exception("FAIL: DMDCecilGenerator._Generate does not call SanitizeMonoCompatIL!");
                 if (mm.MainModule.AssemblyReferences.Any(a => a.Name == "System.Private.CoreLib"))
                     throw new Exception("FAIL: Extraneous System.Private.CoreLib reference introduced in v3-MonoMod.Common.dll!");
+                VerifyAssemblyVisibility(mm, "v3-MonoMod.Common.dll");
             }
 
-            using (var h = AssemblyDefinition.ReadAssembly(hPath))
+            using (var h = AssemblyDefinition.ReadAssembly(hPath, MakeRp()))
             {
                 var bridge = h.MainModule.GetType("HarmonyLib.GardenHarmonyBridge")
                     ?? throw new Exception("FAIL: Missing HarmonyLib.GardenHarmonyBridge!");
@@ -4264,9 +4428,10 @@ namespace PatchHarmonyV3
                     throw new Exception("FAIL: Transpilers.MethodReplacer not wired to GardenHarmonyBridge.SafeMethodReplacer!");
                 if (h.MainModule.AssemblyReferences.Any(a => a.Name == "System.Private.CoreLib"))
                     throw new Exception("FAIL: Extraneous System.Private.CoreLib reference introduced in v3-0Harmony.dll!");
+                VerifyAssemblyVisibility(h, "v3-0Harmony.dll");
             }
 
-            using (var t = AssemblyDefinition.ReadAssembly(tPath))
+            using (var t = AssemblyDefinition.ReadAssembly(tPath, MakeRp()))
             {
                 var me = t.MainModule.GetType("SDViOSTouchControls.ModEntry");
                 if (me.Methods.First(m => m.Name == "ApplyHarmonyPatches").Body.Instructions.Count != 1)
@@ -4282,10 +4447,11 @@ namespace PatchHarmonyV3
                 var sm = qsm.Methods.First(m => m.Name == "SanitizeNonVanillaMonsters");
                 if (!sm.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("IsMonsterRegisteredForSave") == true))
                     throw new Exception("FAIL: v3-touch.dll QuickSaveManager.SanitizeNonVanillaMonsters missing SpaceCore check!");
+                VerifyAssemblyVisibility(t, "v3-touch.dll");
             }
 
-            using (var srcHost = AssemblyDefinition.ReadAssembly(srcHostPath))
-            using (var host = AssemblyDefinition.ReadAssembly(hostPath))
+            using (var srcHost = AssemblyDefinition.ReadAssembly(srcHostPath, MakeRp()))
+            using (var host = AssemblyDefinition.ReadAssembly(hostPath, MakeRp()))
             {
                 var safePlat = host.MainModule.Types.First(t => t.Name == "SafeDetourRuntimePlatform");
                 var gn = safePlat.Methods.First(m => m.Name == "GetNativeStart");
@@ -4303,6 +4469,12 @@ namespace PatchHarmonyV3
                 var vkmU = host.MainModule.Types.First(t => t.Name == "VirtualKeyboardManager").Methods.First(m => m.Name == "Update");
                 if (!vkmU.Body.Instructions.Take(3).Any(i => i.Operand?.ToString()?.Contains("get_DisableBuiltInTouchInput") == true))
                     throw new Exception("FAIL: VirtualKeyboardManager.Update missing DisableBuiltInTouchInput guard!");
+                var hasXmlSerGuard = host.MainModule.GetTypes()
+                    .SelectMany(t => t.Methods)
+                    .Any(m => m.HasBody && m.Name.Contains("SetupAssemblyResolver") &&
+                         m.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == ".XmlSerializers.dll"));
+                if (!hasXmlSerGuard)
+                    throw new Exception("FAIL: GameHost.<SetupAssemblyResolver> missing .XmlSerializers.dll short-circuit!");
 
                 // STRICT 0% JIT STATIC REGISTRAR METADATA TOKEN PARITY CHECK:
                 if (host.EntryPoint.MetadataToken.ToUInt32() != srcHost.EntryPoint.MetadataToken.ToUInt32())
@@ -4337,10 +4509,11 @@ namespace PatchHarmonyV3
                 if (!tRes.GetResourceData().SequenceEqual(File.ReadAllBytes(tPath)))
                     throw new Exception("FAIL: Embedded SDViOSTouchControls.dll mismatch in v3-host.dll!");
                 Console.WriteLine($"  [OK] Verified 100% metadata token parity across all {srcHost.MainModule.Types.Count} original types in v3-host.dll (AppDelegate..ctor == 0x06000040)!");
+                VerifyAssemblyVisibility(host, "v3-host.dll");
             }
 
-            using (var srcMg = AssemblyDefinition.ReadAssembly(srcMgPath))
-            using (var mg = AssemblyDefinition.ReadAssembly(mgPath))
+            using (var srcMg = AssemblyDefinition.ReadAssembly(srcMgPath, MakeRp()))
+            using (var mg = AssemblyDefinition.ReadAssembly(mgPath, MakeRp()))
             {
                 var ogg = mg.MainModule.GetType("Microsoft.Xna.Framework.Audio.OggStreamSoundEffect");
                 var oggCtor = ogg.Methods.First(m => m.Name == ".ctor");
@@ -4348,13 +4521,33 @@ namespace PatchHarmonyV3
                     throw new Exception("FAIL: v3-monogame.dll OggStreamSoundEffect..ctor not wired to GardenOggDecoder.RegisterLazy!");
                 var sei = mg.MainModule.GetType("Microsoft.Xna.Framework.Audio.SoundEffectInstance");
                 var playM = sei.Methods.First(m => m.Name == "PlatformPlay");
-                if (!playM.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenOggDecoder::EnsureLoaded") == true))
+                var pIns = playM.Body.Instructions;
+                int ensureIdx = -1, reserveIdx = -1;
+                for (int idx = 0; idx < pIns.Count; idx++)
+                {
+                    string op = pIns[idx].Operand?.ToString() ?? "";
+                    if (ensureIdx < 0 && op.Contains("GardenOggDecoder::EnsureLoaded")) ensureIdx = idx;
+                    if (reserveIdx < 0 && op.Contains("OpenALSoundController::ReserveSource")) reserveIdx = idx;
+                }
+                if (ensureIdx < 0)
                     throw new Exception("FAIL: v3-monogame.dll SoundEffectInstance.PlatformPlay not wired to GardenOggDecoder.EnsureLoaded!");
+                if (reserveIdx >= 0 && ensureIdx > reserveIdx)
+                    throw new Exception($"FAIL: EnsureLoaded (idx={ensureIdx}) must run BEFORE ReserveSource (idx={reserveIdx}) in PlatformPlay!");
+
                 var se = mg.MainModule.GetType("Microsoft.Xna.Framework.Audio.SoundEffect");
+                var fDur = se.Fields.First(f => f.Name == "_duration");
+                if (fDur.IsPrivate)
+                    throw new Exception("FAIL: v3-monogame.dll SoundEffect._duration is still Private (causes FieldAccessException on Mono)!");
+                var mSeCtorS = se.Methods.First(m => m.Name == ".ctor" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.IO.Stream");
+                if (mSeCtorS.IsPrivate)
+                    throw new Exception("FAIL: v3-monogame.dll SoundEffect..ctor(Stream) is still Private (causes MethodAccessException on Mono)!");
                 foreach (var fs in se.Methods.Where(m => m.Name == "FromStream"))
                     if (!fs.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenOggDecoder::DecodeFromStream") == true))
                         throw new Exception($"FAIL: v3-monogame.dll {fs.FullName} not wired to GardenOggDecoder.DecodeFromStream!");
                 var dec = mg.MainModule.GetType("Microsoft.Xna.Framework.Audio.GardenOggDecoder");
+                var mEnsure = dec.Methods.First(m => m.Name == "EnsureLoaded");
+                if (!mEnsure.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("SoundEffectInstancePool::StopPooledInstances") == true))
+                    throw new Exception("FAIL: v3-monogame.dll GardenOggDecoder.EnsureLoaded missing StopPooledInstances before LRU eviction!");
                 var decPinvokes = dec.Methods.Where(m => m.IsPInvokeImpl).Select(m => m.PInvokeInfo.EntryPoint).ToHashSet();
                 foreach (var ep in new[] { "sdv_decode_ogg_file", "sdv_decode_ogg_memory", "sdv_free_ogg_pcm" })
                     if (!decPinvokes.Contains(ep))
@@ -4372,8 +4565,9 @@ namespace PatchHarmonyV3
                             throw new Exception($"FAIL: MonoGame MethodDef token shifted on {st.FullName}::{st.Methods[mi].Name}!");
                 }
                 Console.WriteLine($"  [OK] Verified 100% metadata token parity across all {srcMg.MainModule.Types.Count} original types in v3-monogame.dll!");
+                VerifyAssemblyVisibility(mg, "v3-monogame.dll");
             }
-            Console.WriteLine("[Verify] ALL 5 ASSEMBLIES PASSED STRICT IL, TOKEN PARITY & RESOURCE INTEGRITY AUDIT!");
+            Console.WriteLine("[Verify] ALL 5 ASSEMBLIES PASSED STRICT IL, MONO VISIBILITY, TOKEN PARITY & RESOURCE INTEGRITY AUDIT!");
         }
     }
 }

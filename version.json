@@ -1,32 +1,32 @@
 {
-  "version": "3.0.7",
-  "build": 30007,
-  "min_ipa_build": 30007,
+  "version": "3.0.8",
+  "build": 30008,
+  "min_ipa_build": 30008,
   "date": "2026-12-12",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.7",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.7/Garden-Launcher-3.0.7-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.7/Garden-Launcher-3.0.7-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.7/Garden-Launcher-3.0.7-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.7/Garden-Launcher-3.0.7-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.7/Garden-Launcher-3.0.7-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.8",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.8/Garden-Launcher-3.0.8-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.8/Garden-Launcher-3.0.8-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.8/Garden-Launcher-3.0.8-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.8/Garden-Launcher-3.0.8-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.8/Garden-Launcher-3.0.8-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "0% JIT Load Crash Fix: Disabled Mono 8.0.33 INTERP_OPT_TIERING at boot (0x3f -> 0x2f), eliminating MINT_TIER_PATCHPOINT NULL SIGSEGV and tiering.c:102 SIGABRT while saving 30–80 MB RAM.",
-    "Mod .ogg Audio & Boot RAM Fix: Lazy-loaded OggStreamSoundEffect with a 4-track LRU cache (0 MB & 0 ms at boot for SVE/RSV) plus native sdv_decode_ogg_memory for SoundEffect.FromStream(Stream, bool isOgg) SFX.",
-    "Mod Conflict & ARM64 JIT Hardening: Neutralized unsafe Texture2D disposal on ReturnToTitle/QuickLoad (PurgeNonCoreAssets), blocked raw mprotect/MonoMethod* writes (SafeDetourNativePlatform & Memory.WriteJump), fixed const-field AllowFinalInstructions abort, extended mixed int/float IL sanitization, and added Mode 1/2 JIT bounds checks + APRR-safe CMODX."
+    "Full Audio & Mod SFX Fix: Fixed Mono FieldAccessException (SoundEffect._duration) & MethodAccessException (SoundEffect..ctor(Stream)), restoring 100% game audio, stopping OpenAL 32/32 source leaks / thermal spikes, and fixing UI Info Suite 2 on launch.",
+    "OpenAL & Audio Session Hardening: Moved Ogg EnsureLoaded before ReserveSource, stopped pooled OpenAL instances before 6-track LRU eviction, added OggS/RIFF magic detection, and debounced duplicate iOS AVAudioSession activation calls.",
+    "Cleaner Logs & Faster Save Load: Removed false-positive SMAPI 'Changed save serializer' warning on Garden Mobile Controls, short-circuited *.XmlSerializers.dll WARN flushes, and enforced a build-time Mono visibility verifier across all 5 patched DLLs."
   ],
   "summary_en": [
-    "0% JIT Load Crash Fix: Disabled Mono 8.0.33 INTERP_OPT_TIERING at boot (0x3f -> 0x2f), eliminating MINT_TIER_PATCHPOINT NULL SIGSEGV and tiering.c:102 SIGABRT while saving 30–80 MB RAM.",
-    "Mod .ogg Audio & Boot RAM Fix: Lazy-loaded OggStreamSoundEffect with a 4-track LRU cache (0 MB & 0 ms at boot for SVE/RSV) plus native sdv_decode_ogg_memory for SoundEffect.FromStream(Stream, bool isOgg) SFX.",
-    "Mod Conflict & ARM64 JIT Hardening: Neutralized unsafe Texture2D disposal on ReturnToTitle/QuickLoad (PurgeNonCoreAssets), blocked raw mprotect/MonoMethod* writes (SafeDetourNativePlatform & Memory.WriteJump), fixed const-field AllowFinalInstructions abort, extended mixed int/float IL sanitization, and added Mode 1/2 JIT bounds checks + APRR-safe CMODX."
+    "Full Audio & Mod SFX Fix: Fixed Mono FieldAccessException (SoundEffect._duration) & MethodAccessException (SoundEffect..ctor(Stream)), restoring 100% game audio, stopping OpenAL 32/32 source leaks / thermal spikes, and fixing UI Info Suite 2 on launch.",
+    "OpenAL & Audio Session Hardening: Moved Ogg EnsureLoaded before ReserveSource, stopped pooled OpenAL instances before 6-track LRU eviction, added OggS/RIFF magic detection, and debounced duplicate iOS AVAudioSession activation calls.",
+    "Cleaner Logs & Faster Save Load: Removed false-positive SMAPI 'Changed save serializer' warning on Garden Mobile Controls, short-circuited *.XmlSerializers.dll WARN flushes, and enforced a build-time Mono visibility verifier across all 5 patched DLLs."
   ],
   "summary_vi": [
-    "Sửa văng khi load 0% JIT: Tắt `INTERP_OPT_TIERING` lúc khởi động (`0x3f -> 0x2f`), chặn triệt để `SIGSEGV` (`MINT_TIER_PATCHPOINT`) & `SIGABRT` (`tiering.c:102`) và giảm 30–80 MB RAM.",
-    "Tối ưu nhạc `.ogg` & SFX mod: Tải lười `OggStreamSoundEffect` kèm bộ đệm LRU 4 bài (0 MB & 0 ms lúc load SVE/RSV) + hỗ trợ giải mã `SoundEffect.FromStream(Stream, bool isOgg)` bằng `stb_vorbis`.",
-    "Chống xung đột mod & cứng hóa ARM64 JIT: Tắt giải phóng `Texture2D` gây lỗi khi về Title/QuickLoad, vô hiệu hóa ghi raw `mprotect`/`MonoMethod*`, sửa vòng lặp `AllowFinalInstructions` khi gặp `const`, vá thêm IL `int*float`, thêm `FinalizerMineFloorDraw`, giữ nguyên subclass `HUDMessage` của mod và kiểm tra vùng nhớ JIT Mode 1/2."
+    "Sửa triệt để mất âm thanh & crash UI Info Suite 2: Sửa lỗi quyền truy cập Mono (SoundEffect._duration & SoundEffect..ctor(Stream)), khôi phục 100% âm thanh, chặn rò rỉ 32/32 nguồn OpenAL gây bão log & nóng máy.",
+    "Ổn định âm thanh & OpenAL: Đưa EnsureLoaded lên trước ReserveSource, dừng nguồn trước khi xả LRU (6 bài), nhận diện chuẩn header OggS/RIFF và gộp sự kiện kích hoạt AVAudioSession bị lặp trên iOS.",
+    "Log sạch & load save nhẹ hơn: Xóa cảnh báo giả 'Changed save serializer' trong SMAPI, bỏ qua ghi đĩa WARN *.XmlSerializers.dll và thêm kiểm tra visibility chuẩn Mono cho cả 5 DLL lúc build."
   ]
 }
