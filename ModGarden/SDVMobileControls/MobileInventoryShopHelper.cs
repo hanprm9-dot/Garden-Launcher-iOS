@@ -399,14 +399,9 @@ namespace SDVMobileControls
             ShopMenu shop = activeMenu as ShopMenu;
             ItemGrabMenu grab = activeMenu as ItemGrabMenu;
             InventoryPage invPage = (activeMenu as GameMenu)?.GetCurrentPage() as InventoryPage;
-            CraftingPage craftPage = (activeMenu as CraftingPage) ?? ((activeMenu as GameMenu)?.GetCurrentPage() as CraftingPage);
 
-            // Prevent stuck invisible heldItem on CraftingPage cursor in Mobile touch mode
-            if (craftPage != null && craftPage.heldItem != null && Game1.player != null)
-            {
-                RescueHeldItemToPlayer(craftPage.heldItem);
-                craftPage.heldItem = null;
-            }
+            // Bug #13: Do NOT strip craftPage.heldItem every frame (breaks Better Crafting & custom crafting pages!).
+            // Our own Craft popup already transfers crafted items directly into the Backpack after CraftClickRecipeMethod.
 
             if (shop == null && grab == null && invPage == null)
             {
@@ -830,6 +825,11 @@ namespace SDVMobileControls
             }
         }
 
+        private static bool IsKnownVanillaShopCurrency(int currency)
+        {
+            return currency == 0 || currency == 1 || currency == 2 || currency == 4;
+        }
+
         private void OpenShopBuyPopup(ShopMenu shop, ISalable sale, Point uiCenter)
         {
             if (sale == null) return;
@@ -847,7 +847,10 @@ namespace SDVMobileControls
                 tradeCount = info.TradeItemCount ?? 5;
             }
 
-            int maxByMoney = (price > 0)
+            // Bug #13: Custom mod currencies (SpaceCore/STF/SVE/RSV) return 0 from ShopMenu.getPlayerCurrencyAmount.
+            // Only compute vanilla money cap when shop.currency is a known vanilla currency (0/1/2/4); otherwise let ShopMenu decide!
+            bool knownVanillaCurrency = IsKnownVanillaShopCurrency(shop.currency);
+            int maxByMoney = (price > 0 && knownVanillaCurrency)
                 ? ShopMenu.getPlayerCurrencyAmount(Game1.player, shop.currency) / price
                 : 999;
 
@@ -950,46 +953,85 @@ namespace SDVMobileControls
                     }
                 }
 
-                // NOTE: ShopMenu.tryToPurchaseItem returns `bool soldOut` (true ONLY when stock reached 0!),
-                // NOT `bool purchased`! On normal infinite-stock purchases (e.g. seeds) it sets shop.heldItem
-                // and returns false!
-                bool soldOut = false;
-                try
-                {
-                    if (ShopTryPurchaseMethod != null)
-                    {
-                        soldOut = (bool)ShopTryPurchaseMethod.Invoke(shop, new object[] { _popupSaleItem, null, _popupQty, _popupUiClickPt.X, _popupUiClickPt.Y });
-                    }
-                }
-                catch { soldOut = false; }
+                // Bug #13: For 1x purchases OR custom mod shops/currencies, route through ShopMenu.receiveLeftClick
+                // so Harmony patches on ShopMenu.receiveLeftClick & custom currency handlers execute properly!
+                bool knownVanillaCurrency = IsKnownVanillaShopCurrency(shop.currency);
+                bool isVanillaShopType = shop.GetType().Assembly == typeof(Game1).Assembly;
+                bool useNativeReceiveClick = (_popupQty <= 1) || !knownVanillaCurrency || !isVanillaShopType;
 
-                if (soldOut)
+                if (useNativeReceiveClick)
                 {
-                    try
+                    int targetCount = Math.Clamp(_popupQty, 1, 999);
+                    for (int k = 0; k < targetCount; k++)
                     {
-                        shop.itemPriceAndStock?.Remove(_popupSaleItem);
-                        shop.forSale?.Remove(_popupSaleItem);
-                        int maxIdx = Math.Max(0, (shop.forSale?.Count ?? 0) - 4);
-                        if (shop.currentItemIndex > maxIdx)
-                            shop.currentItemIndex = maxIdx;
-                        ShopSetScrollBarMethod?.Invoke(shop, null);
-                    }
-                    catch { }
-                }
+                        if (shop.forSale == null || !shop.forSale.Contains(_popupSaleItem))
+                            break;
+                        int stockBefore = (shop.itemPriceAndStock != null && shop.itemPriceAndStock.TryGetValue(_popupSaleItem, out var stBefore))
+                            ? stBefore.Stock
+                            : -1;
+                        try { shop.receiveLeftClick(_popupUiClickPt.X, _popupUiClickPt.Y, k == 0); }
+                        catch { break; }
 
-                // ALWAYS move purchased item from shop.heldItem STRAIGHT into Backpack (NEVER leave stuck on cursor!)
-                if (shop.heldItem is Item bought)
-                {
-                    Item leftover = Game1.player.addItemToInventory(bought);
-                    if (leftover != null && Game1.player != null)
-                    {
-                        try { Game1.createItemDebris(leftover, Game1.player.getStandingPosition(), Game1.player.FacingDirection); } catch { }
+                        bool gotHeld = false;
+                        if (shop.heldItem is Item boughtStep)
+                        {
+                            gotHeld = true;
+                            RescueHeldItemToPlayer(boughtStep);
+                            shop.heldItem = null;
+                        }
+                        else
+                        {
+                            shop.heldItem = null;
+                        }
+
+                        if (!gotHeld)
+                        {
+                            int stockAfter = (shop.itemPriceAndStock != null && shop.itemPriceAndStock.TryGetValue(_popupSaleItem, out var stAfter))
+                                ? stAfter.Stock
+                                : -2;
+                            // If nothing was placed on cursor AND stock did not decrease (and item wasn't removed), stop spinning!
+                            if (stockAfter == stockBefore && shop.forSale.Contains(_popupSaleItem))
+                                break;
+                        }
                     }
-                    shop.heldItem = null;
                 }
                 else
                 {
-                    shop.heldItem = null;
+                    // Bulk (>1) vanilla purchase: 1-shot atomic ShopMenu.tryToPurchaseItem (returns `bool soldOut`!)
+                    bool soldOut = false;
+                    try
+                    {
+                        if (ShopTryPurchaseMethod != null)
+                        {
+                            soldOut = (bool)ShopTryPurchaseMethod.Invoke(shop, new object[] { _popupSaleItem, null, _popupQty, _popupUiClickPt.X, _popupUiClickPt.Y });
+                        }
+                    }
+                    catch { soldOut = false; }
+
+                    if (soldOut)
+                    {
+                        try
+                        {
+                            shop.itemPriceAndStock?.Remove(_popupSaleItem);
+                            shop.forSale?.Remove(_popupSaleItem);
+                            int maxIdx = Math.Max(0, (shop.forSale?.Count ?? 0) - 4);
+                            if (shop.currentItemIndex > maxIdx)
+                                shop.currentItemIndex = maxIdx;
+                            ShopSetScrollBarMethod?.Invoke(shop, null);
+                        }
+                        catch { }
+                    }
+
+                    // ALWAYS move purchased item from shop.heldItem STRAIGHT into Backpack (NEVER leave stuck on cursor!)
+                    if (shop.heldItem is Item bought)
+                    {
+                        RescueHeldItemToPlayer(bought);
+                        shop.heldItem = null;
+                    }
+                    else
+                    {
+                        shop.heldItem = null;
+                    }
                 }
             }
             else if (_popupKind == PopupKind.Craft && _popupCraftPage != null && _popupCraftBtn != null && _popupCraftRecipe != null)
@@ -1064,20 +1106,44 @@ namespace SDVMobileControls
                     }
                     else
                     {
-                        int remain = cur.Stack - sellQty;
+                        // Bug #13: Atomic partial-sell with guaranteed try/finally rollback so cur & its modData are NEVER lost!
+                        int origStack = cur.Stack;
                         Item partial = cur.getOne();
                         partial.Stack = sellQty;
-                        SetItemAt(_popupSrcInv, _popupSrcSlot, partial);
-                        try { sellShop.receiveLeftClick(_popupUiClickPt.X, _popupUiClickPt.Y, true); } catch { }
-                        Item after = GetItemAt(_popupSrcInv, _popupSrcSlot);
-                        if (after == null)
+                        bool restoreFull = true;
+                        int consumed = 0;
+                        try
                         {
-                            cur.Stack = remain;
-                            SetItemAt(_popupSrcInv, _popupSrcSlot, cur);
+                            SetItemAt(_popupSrcInv, _popupSrcSlot, partial);
+                            sellShop.receiveLeftClick(_popupUiClickPt.X, _popupUiClickPt.Y, true);
+                            Item after = GetItemAt(_popupSrcInv, _popupSrcSlot);
+                            if (after == null)
+                            {
+                                consumed = sellQty;
+                                restoreFull = false;
+                            }
+                            else if (ReferenceEquals(after, partial) && after.Stack < sellQty)
+                            {
+                                consumed = sellQty - Math.Max(0, after.Stack);
+                                restoreFull = false;
+                            }
                         }
-                        else
+                        catch
                         {
-                            SetItemAt(_popupSrcInv, _popupSrcSlot, cur);
+                            restoreFull = true;
+                        }
+                        finally
+                        {
+                            int newStack = restoreFull ? origStack : Math.Max(0, origStack - consumed);
+                            if (newStack > 0)
+                            {
+                                cur.Stack = newStack;
+                                SetItemAt(_popupSrcInv, _popupSrcSlot, cur);
+                            }
+                            else
+                            {
+                                SetItemAt(_popupSrcInv, _popupSrcSlot, null);
+                            }
                         }
                     }
                 }
@@ -1344,7 +1410,49 @@ namespace SDVMobileControls
                 {
                     if (trashCan != null && trashCan.containsPoint(uiPt.X, uiPt.Y) && item.canBeTrashed())
                     {
+                        // Bug #43: Guard dragging from chests to TrashCan (block read-only chests; route custom/BetterChests through native grab!)
+                        if (isChestMenu && ownerMenu is ItemGrabMenu grabTrash && srcInv == chestInv)
+                        {
+                            if (!CanDepositIntoGrabMenu(grabTrash))
+                            {
+                                try { Game1.playSound("cancel"); } catch { }
+                                return true;
+                            }
+                            if (ShouldRouteGrabThroughNative(grabTrash, fromPlayerToChest: false) &&
+                                srcInv.inventory != null && srcSlot >= 0 && srcSlot < srcInv.inventory.Count)
+                            {
+                                if (grabTrash.heldItem != null)
+                                {
+                                    RescueHeldItemToPlayer(grabTrash.heldItem);
+                                    grabTrash.heldItem = null;
+                                }
+                                Point sc = srcInv.inventory[srcSlot].bounds.Center;
+                                try { grabTrash.receiveLeftClick(sc.X, sc.Y, true); } catch { }
+                                if (grabTrash.heldItem != null && grabTrash.heldItem.canBeTrashed())
+                                {
+                                    Item toTrash = grabTrash.heldItem;
+                                    grabTrash.heldItem = null;
+                                    try { Utility.trashItem(toTrash); } catch { }
+                                }
+                                else if (grabTrash.heldItem != null)
+                                {
+                                    RescueHeldItemToPlayer(grabTrash.heldItem);
+                                    grabTrash.heldItem = null;
+                                }
+                                return true;
+                            }
+                            SetItemAt(srcInv, srcSlot, null);
+                            try { item.onDetachedFromParent(); } catch { }
+                            if (grabTrash.behaviorOnItemGrab != null &&
+                                grabTrash.behaviorOnItemGrab.Method?.DeclaringType != typeof(StardewValley.Objects.Chest))
+                            {
+                                try { grabTrash.behaviorOnItemGrab(item, Game1.player); } catch { }
+                            }
+                            try { Utility.trashItem(item); } catch { }
+                            return true;
+                        }
                         SetItemAt(srcInv, srcSlot, null);
+                        try { item.onDetachedFromParent(); } catch { }
                         try { Utility.trashItem(item); } catch { }
                         return true;
                     }
@@ -1624,6 +1732,59 @@ namespace SDVMobileControls
             try { Game1.playSound("smallSelect"); } catch { }
         }
 
+        private static bool _chestModChecked;
+        private static bool _hasBetterChestsOrStorageMod;
+
+        private static bool HasChestUiMod()
+        {
+            if (_chestModChecked)
+                return _hasBetterChestsOrStorageMod;
+            _chestModChecked = true;
+            try
+            {
+                foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    string n = a.GetName()?.Name;
+                    if (string.IsNullOrEmpty(n)) continue;
+                    if (n.IndexOf("BetterChests", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        n.IndexOf("ExpandedStorage", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        n.IndexOf("ConvenientInventory", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        _hasBetterChestsOrStorageMod = true;
+                        break;
+                    }
+                }
+            }
+            catch { }
+            return _hasBetterChestsOrStorageMod;
+        }
+
+        private static bool ShouldRouteGrabThroughNative(ItemGrabMenu grab, bool fromPlayerToChest)
+        {
+            if (grab == null) return false;
+            try
+            {
+                // 1. Modded ItemGrabMenu or modded ItemsToGrabMenu subclass
+                if (grab.GetType().Assembly != typeof(Game1).Assembly)
+                    return true;
+                if (grab.ItemsToGrabMenu != null && grab.ItemsToGrabMenu.GetType().Assembly != typeof(Game1).Assembly)
+                    return true;
+                // 2. Better Chests / Expanded Storage / Convenient Inventory Harmony patches
+                if (HasChestUiMod())
+                    return true;
+                // 3. Non-Chest behaviorFunction (Special Order DropBox with showReceivingMenu==true, Qi bin, Mill, Enricher, mod containers!)
+                if (fromPlayerToChest && grab.behaviorFunction != null &&
+                    grab.behaviorFunction.Method?.DeclaringType != typeof(StardewValley.Objects.Chest))
+                    return true;
+                // 4. Non-Chest behaviorOnItemGrab (Special Order / Quest / Reward / Mod container withdraw callbacks!)
+                if (!fromPlayerToChest && grab.behaviorOnItemGrab != null &&
+                    grab.behaviorOnItemGrab.Method?.DeclaringType != typeof(StardewValley.Objects.Chest))
+                    return true;
+            }
+            catch { }
+            return false;
+        }
+
         private static bool CanDepositIntoGrabMenu(ItemGrabMenu grab)
         {
             // Matches vanilla ItemGrabMenu.receiveLeftClick (IL_049a..IL_04a8):
@@ -1655,6 +1816,17 @@ namespace SDVMobileControls
                 return;
             }
 
+            // Bug #12: Cross-inventory moves on Better Chests / Special Order DropBox / modded ItemGrabMenu MUST route through native callbacks!
+            if (grab != null && srcInv != dstInv)
+            {
+                bool fromPlayer = (srcInv == grab.inventory);
+                if (ShouldRouteGrabThroughNative(grab, fromPlayer))
+                {
+                    TransferQuantityBetweenInventories(grab, srcInv, srcSlot, dstInv, Math.Max(1, srcItem.Stack));
+                    return;
+                }
+            }
+
             // Enforce source inventory filter when depositing from backpack into filtered containers (Enricher / Special Order)
             if (grab != null && srcInv == grab.inventory && dstInv == grab.ItemsToGrabMenu &&
                 srcInv.highlightMethod != null && !srcInv.highlightMethod(srcItem))
@@ -1680,18 +1852,18 @@ namespace SDVMobileControls
             }
             else if (dstItem is Tool dstTool && dstTool.AttachmentSlotsCount > 0 && srcItem is StardewValley.Object srcObj && dstTool.canThisBeAttached(srcObj))
             {
-                // Direct Mobile Attach: drag/tap Bait or Tackle onto FishingRod, or Ammo onto Slingshot!
+                // Bug #48: Detach NetField parent BEFORE Tool.attach() and NEVER write swapped bait/tackle back into a read-only chest!
+                bool srcIsReadOnlyChest = grab != null && srcInv == grab.ItemsToGrabMenu && !CanDepositIntoGrabMenu(grab);
+                SetItemAt(srcInv, srcSlot, null);
+                try { srcObj.onDetachedFromParent(); } catch { }
                 StardewValley.Object swapped = dstTool.attach(srcObj);
-                if (srcLockedStranded && swapped != null)
+                if (swapped != null)
                 {
-                    Item rem = Game1.player?.addItemToInventory(swapped);
-                    SetItemAt(srcInv, srcSlot, null);
-                    if (rem != null && Game1.player != null)
-                        try { Game1.createItemDebris(rem, Game1.player.getStandingPosition(), Game1.player.FacingDirection); } catch { }
-                }
-                else
-                {
-                    SetItemAt(srcInv, srcSlot, swapped);
+                    try { swapped.onDetachedFromParent(); } catch { }
+                    if (srcLockedStranded || srcIsReadOnlyChest)
+                        RescueHeldItemToPlayer(swapped);
+                    else
+                        SetItemAt(srcInv, srcSlot, swapped);
                 }
                 try { Game1.playSound("button1"); } catch { }
             }
@@ -1702,9 +1874,19 @@ namespace SDVMobileControls
                     try { Game1.playSound("cancel"); } catch { }
                     return;
                 }
-                // Reverse direction (drag/tap Rod onto Bait or Slingshot onto Ammo) also attaches cleanly!
+                // Bug #48: Detach NetField parent BEFORE Tool.attach() and NEVER write swapped bait/tackle back into a read-only chest!
+                bool dstIsReadOnlyChest = grab != null && dstInv == grab.ItemsToGrabMenu && !CanDepositIntoGrabMenu(grab);
+                SetItemAt(dstInv, dstSlot, null);
+                try { dstObj.onDetachedFromParent(); } catch { }
                 StardewValley.Object swapped = srcTool.attach(dstObj);
-                SetItemAt(dstInv, dstSlot, swapped);
+                if (swapped != null)
+                {
+                    try { swapped.onDetachedFromParent(); } catch { }
+                    if (dstIsReadOnlyChest)
+                        RescueHeldItemToPlayer(swapped);
+                    else
+                        SetItemAt(dstInv, dstSlot, swapped);
+                }
                 try { Game1.playSound("button1"); } catch { }
             }
             else if (dstItem.canStackWith(srcItem))
@@ -1716,8 +1898,9 @@ namespace SDVMobileControls
             }
             else
             {
-                // Never swap another item BACK into a locked backpack slot!
-                if (srcLockedStranded || (srcInv.highlightMethod != null && !srcInv.highlightMethod(dstItem)))
+                // Never swap another item BACK into a locked backpack slot or read-only chest!
+                bool srcIsReadOnlyChest = grab != null && srcInv == grab.ItemsToGrabMenu && !CanDepositIntoGrabMenu(grab);
+                if (srcLockedStranded || srcIsReadOnlyChest || (srcInv.highlightMethod != null && !srcInv.highlightMethod(dstItem)))
                 {
                     try { Game1.playSound("cancel"); } catch { }
                     return;
@@ -1794,6 +1977,85 @@ namespace SDVMobileControls
             catch { }
         }
 
+        private static bool TryNativeGrabSlotTransfer(ItemGrabMenu grab, InventoryMenu srcInv, int srcSlot, Item srcItem, int qty, bool fromPlayerToChest)
+        {
+            if (grab == null || srcInv?.inventory == null || srcSlot < 0 || srcSlot >= srcInv.inventory.Count || srcItem == null)
+                return false;
+
+            if (grab.heldItem != null)
+            {
+                RescueHeldItemToPlayer(grab.heldItem);
+                grab.heldItem = null;
+            }
+
+            Point slotCenter = srcInv.inventory[srcSlot].bounds.Center;
+            int curStack = Math.Max(1, srcItem.Stack);
+            int moveQty = Math.Min(Math.Max(1, qty), curStack);
+
+            if (moveQty >= curStack)
+            {
+                try { grab.receiveLeftClick(slotCenter.X, slotCenter.Y, true); } catch { }
+                if (grab.heldItem != null)
+                {
+                    Item leftover = grab.heldItem;
+                    grab.heldItem = null;
+                    try { leftover.onDetachedFromParent(); } catch { }
+                    if (fromPlayerToChest && GetItemAt(srcInv, srcSlot) == null)
+                        SetItemAt(srcInv, srcSlot, leftover);
+                    else
+                        RescueHeldItemToPlayer(leftover);
+                }
+                return true;
+            }
+
+            // Partial stack transfer via native receiveLeftClick with guaranteed try/finally rollback!
+            Item partial = srcItem.getOne();
+            partial.Stack = moveQty;
+            int consumed = 0;
+            bool restoreFull = true;
+            try
+            {
+                SetItemAt(srcInv, srcSlot, partial);
+                grab.receiveLeftClick(slotCenter.X, slotCenter.Y, true);
+                Item after = GetItemAt(srcInv, srcSlot);
+                Item heldLeft = grab.heldItem;
+                grab.heldItem = null;
+
+                int returnedCount = 0;
+                if (ReferenceEquals(after, partial))
+                    returnedCount += Math.Max(0, after.Stack);
+                if (heldLeft != null)
+                {
+                    try { heldLeft.onDetachedFromParent(); } catch { }
+                    if (fromPlayerToChest && heldLeft.canStackWith(srcItem))
+                        returnedCount += Math.Max(0, heldLeft.Stack);
+                    else
+                        RescueHeldItemToPlayer(heldLeft);
+                }
+
+                consumed = Math.Clamp(moveQty - returnedCount, 0, moveQty);
+                restoreFull = false;
+            }
+            catch
+            {
+                restoreFull = true;
+            }
+            finally
+            {
+                int newStack = restoreFull ? curStack : Math.Max(0, curStack - consumed);
+                if (newStack > 0)
+                {
+                    srcItem.Stack = newStack;
+                    SetItemAt(srcInv, srcSlot, srcItem);
+                }
+                else
+                {
+                    SetItemAt(srcInv, srcSlot, null);
+                }
+            }
+            return true;
+        }
+
         private void TransferQuantityBetweenInventories(ItemGrabMenu grab, InventoryMenu srcInv, int srcSlot, InventoryMenu dstInv, int qty)
         {
             Item srcItem = GetItemAt(srcInv, srcSlot);
@@ -1821,26 +2083,90 @@ namespace SDVMobileControls
                 try { grab.receiveLeftClick(c.X, c.Y, true); } catch { }
                 if (grab.heldItem != null && Game1.player != null)
                 {
-                    Item rem = Game1.player.addItemToInventory(grab.heldItem);
-                    grab.heldItem = rem;
+                    RescueHeldItemToPlayer(grab.heldItem);
+                    grab.heldItem = null;
                 }
                 return;
             }
 
             int curStack = Math.Max(1, srcItem.Stack);
 
+            // Bug #44: ShippingBin / !showReceivingMenu — detach NetField parent, rollback on exception, and return leftover grab.heldItem!
             if (fromPlayerToChest && grab != null && (grab.shippingBin || !grab.showReceivingMenu) && grab.behaviorFunction != null)
             {
                 int count = Math.Min(qty, curStack);
-                Item toSend = (count >= curStack) ? srcItem : srcItem.getOne();
+                bool tookAll = (count >= curStack);
+                Item toSend = tookAll ? srcItem : srcItem.getOne();
                 toSend.Stack = count;
-                if (count >= curStack) SetItemAt(srcInv, srcSlot, null);
+                if (tookAll) SetItemAt(srcInv, srcSlot, null);
                 else srcItem.Stack = curStack - count;
 
-                try { grab.behaviorFunction(toSend, Game1.player); } catch { }
+                try { toSend.onDetachedFromParent(); } catch { }
+
+                bool failed = false;
+                try
+                {
+                    grab.behaviorFunction(toSend, Game1.player);
+                }
+                catch
+                {
+                    failed = true;
+                }
+
+                if (failed)
+                {
+                    if (tookAll)
+                    {
+                        srcItem.Stack = curStack;
+                        if (GetItemAt(srcInv, srcSlot) == null) SetItemAt(srcInv, srcSlot, srcItem);
+                        else RescueHeldItemToPlayer(srcItem);
+                    }
+                    else
+                    {
+                        srcItem.Stack = curStack;
+                    }
+                    try { Game1.playSound("cancel"); } catch { }
+                    return;
+                }
+
+                // Return any unconsumed remainder left on grab.heldItem (e.g. Special Order DropBox needed 5/10 items)
+                if (grab.heldItem != null)
+                {
+                    Item returnedItem = grab.heldItem;
+                    grab.heldItem = null;
+                    try { returnedItem.onDetachedFromParent(); } catch { }
+                    Item slotNow = GetItemAt(srcInv, srcSlot);
+                    if (slotNow == null)
+                    {
+                        SetItemAt(srcInv, srcSlot, returnedItem);
+                    }
+                    else if (slotNow.canStackWith(returnedItem))
+                    {
+                        int rem = slotNow.addToStack(returnedItem);
+                        if (rem > 0)
+                        {
+                            returnedItem.Stack = rem;
+                            RescueHeldItemToPlayer(returnedItem);
+                        }
+                    }
+                    else
+                    {
+                        RescueHeldItemToPlayer(returnedItem);
+                    }
+                }
+
                 SpawnTransferVisual(grab, srcInv, srcSlot, null, -1, toSend);
                 try { Game1.playSound(grab.shippingBin ? "Ship" : "dwop"); } catch { }
                 return;
+            }
+
+            // Bug #12 [CRITICAL]: Better Chests, Expanded Storage, Convenient Inventory, Special Order DropBox (even when
+            // showReceivingMenu == true!), and custom mod ItemGrabMenus MUST go through native receiveLeftClick / callbacks
+            // instead of bypassing into raw actualInventory!
+            if (grab != null && ShouldRouteGrabThroughNative(grab, fromPlayerToChest))
+            {
+                if (TryNativeGrabSlotTransfer(grab, srcInv, srcSlot, srcItem, qty, fromPlayerToChest))
+                    return;
             }
 
             if (dstInv == null) return;

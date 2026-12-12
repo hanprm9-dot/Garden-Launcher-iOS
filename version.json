@@ -1,32 +1,32 @@
 {
-  "version": "3.0.5",
-  "build": 30005,
-  "min_ipa_build": 30005,
-  "date": "2026-12-11",
+  "version": "3.0.6",
+  "build": 30006,
+  "min_ipa_build": 30006,
+  "date": "2026-12-12",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.5",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.5/Garden-Launcher-3.0.5-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.5/Garden-Launcher-3.0.5-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.5/Garden-Launcher-3.0.5-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.5/Garden-Launcher-3.0.5-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.5/Garden-Launcher-3.0.5-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.6",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.6/Garden-Launcher-3.0.6-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.6/Garden-Launcher-3.0.6-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.6/Garden-Launcher-3.0.6-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.6/Garden-Launcher-3.0.6-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.6/Garden-Launcher-3.0.6-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "ARM64 JIT Stability (A10–A19 / M1–M4, iOS 16–27+): Hardware-atomic 4-byte B #imm26 Harmony detours, Coop GC-safe table lookup & lock serialization, cross-thread TLS generation invalidation, cross-chunk Mode 4 mirror writes, and LSE opcode guard.",
-    "0% JIT Harmony & Runtime Parity (iOS 14–27+): Native protected-field widening (sdv_harmony_allow_field), pre-tiered method redirection, attribute transpiler ([HarmonyTranspiler]) compat hook, and 4096 detour slots.",
-    "Universal Anti-Crash Hardening (iPhone & iPad, iOS 14–27+): Thread-safe dispatch_once LZ4 init, SIGPIPE ignore & SIGTRAP debugger fix, safe iPad popover/modal presentation, SHA string bounds guards, and iOS 14–15 window fallback."
+    "Harmony, Mod Audio & ARM64 JIT: Native stb_vorbis .ogg decoder for SVE/mod music, [HarmonyReversePatch] 0% JIT parity, SpaceCore monster QuickSave fix, 3-step ARM64 CMODX atomic patching, and 4,096-slot TXM coalescing pool.",
+    "Zero-Conflict Mod Compatibility: Full compatibility with Better Chests, Expanded Storage, Convenient Inventory, UI Info Suite 2, Toolbar Icons, Fishing mods, Content Patcher map reloads, and Mail Framework Mod.",
+    "Controls, Launcher & Co-op Fixes: Safe Area sync for DayTimeMoneyBox & Arcade Minigames, complete Edit Layout Cancel rollback, UTF-8 Vietnamese keyboard safety, recursive Save import/export, multi-submod Config Editor, and 32 MB LZ4 Co-op OOM guard (51 verified fixes)."
   ],
   "summary_en": [
-    "ARM64 JIT Stability (A10–A19 / M1–M4, iOS 16–27+): Hardware-atomic 4-byte B #imm26 Harmony detours, Coop GC-safe table lookup & lock serialization, cross-thread TLS generation invalidation, cross-chunk Mode 4 mirror writes, and LSE opcode guard.",
-    "0% JIT Harmony & Runtime Parity (iOS 14–27+): Native protected-field widening (sdv_harmony_allow_field), pre-tiered method redirection, attribute transpiler ([HarmonyTranspiler]) compat hook, and 4096 detour slots.",
-    "Universal Anti-Crash Hardening (iPhone & iPad, iOS 14–27+): Thread-safe dispatch_once LZ4 init, SIGPIPE ignore & SIGTRAP debugger fix, safe iPad popover/modal presentation, SHA string bounds guards, and iOS 14–15 window fallback."
+    "Harmony, Mod Audio & ARM64 JIT: Native stb_vorbis .ogg decoder for SVE/mod music, [HarmonyReversePatch] 0% JIT parity, SpaceCore monster QuickSave fix, 3-step ARM64 CMODX atomic patching, and 4,096-slot TXM coalescing pool.",
+    "Zero-Conflict Mod Compatibility: Full compatibility with Better Chests, Expanded Storage, Convenient Inventory, UI Info Suite 2, Toolbar Icons, Fishing mods, Content Patcher map reloads, and Mail Framework Mod.",
+    "Controls, Launcher & Co-op Fixes: Safe Area sync for DayTimeMoneyBox & Arcade Minigames, complete Edit Layout Cancel rollback, UTF-8 Vietnamese keyboard safety, recursive Save import/export, multi-submod Config Editor, and 32 MB LZ4 Co-op OOM guard (51 verified fixes)."
   ],
   "summary_vi": [
-    "Ổn định ARM64 JIT (A10–A19 / M1–M4, iOS 16–27+): Vá Harmony nguyên tử 4-byte B #imm26 chống rách lệnh đa nhân, đồng bộ Coop GC & khóa tuần tự, vô hiệu cache TLS liên luồng, sửa ghi Mode 4 tràn chunk và chuẩn hóa bộ giải mã LSE.",
-    "Đồng bộ Harmony 0% JIT (iOS 14–27+): Thêm mở quyền truy cập field protected (sdv_harmony_allow_field), xử lý hàm đã tier-up trước khi mod vá, phủ luôn [HarmonyTranspiler]/PatchAll() và tăng giới hạn lên 4096 detour.",
-    "Chống văng toàn hệ thống (iPhone & iPad, iOS 14–27+): Khóa dispatch_once nén LZ4 Co-op LAN, chặn SIGPIPE & bỏ giành SIGTRAP, bảo vệ hiện menu/popover trên iPad, chống lỗi cắt chuỗi SHA và dự phòng cửa sổ iOS 14–15."
+    "Harmony, Nhạc Mod `.ogg` & ARM64 JIT: Tích hợp bộ giải mã `stb_vorbis` cho nhạc `.ogg` của SVE/mod, đồng bộ `[HarmonyReversePatch]` trên 0% JIT, giữ quái SpaceCore khi QuickSave, vá mã máy ARM64 CMODX 3 bước và gộp khối TXM 4.096 slot.",
+    "Sửa Xung Đột Mod Toàn Diện: Tương thích hoàn toàn Better Chests, Expanded Storage, Convenient Inventory, UI Info Suite 2, Toolbar Icons, mod câu cá, reload bản đồ Content Patcher và Mail Framework Mod.",
+    "Điều Khiển, Launcher & Co-op (51 lỗi đã sửa): Đồng bộ Safe Area đồng hồ & Minigame, hoàn tác sạch khi Hủy Edit Layout, gõ tiếng Việt UTF-8 không cắt byte, nhập/xuất Save đệ quy, Config Editor đa sub-mod và chặn OOM LZ4 Co-op 32 MB."
   ]
 }

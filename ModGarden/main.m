@@ -468,15 +468,59 @@ static NSString *sdvProbeLocalNetwork(void) {
 
 -(UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
 
+static NSData *sdvNormalizeJsonDataToUtf8(NSData *raw) {
+    if (!raw.length) return raw;
+    const uint8_t *b = (const uint8_t *)raw.bytes;
+    if (raw.length >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))) {
+        NSStringEncoding enc = (b[0] == 0xFF) ? NSUTF16LittleEndianStringEncoding : NSUTF16BigEndianStringEncoding;
+        NSString *s = [[NSString alloc] initWithData:[raw subdataWithRange:NSMakeRange(2, raw.length - 2)] encoding:enc];
+        if (s) return [s dataUsingEncoding:NSUTF8StringEncoding];
+    }
+    if (raw.length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
+        return [raw subdataWithRange:NSMakeRange(3, raw.length - 3)];
+    }
+    return raw;
+}
+
+static id sdvParseModConfigJsonData(NSData *raw, NSJSONReadingOptions extraOpts, NSError **outErr) {
+    NSData *utf8 = sdvNormalizeJsonDataToUtf8(raw);
+    if (!utf8.length) return nil;
+    if (@available(iOS 15.0, *)) {
+        id direct = [NSJSONSerialization JSONObjectWithData:utf8 options:(extraOpts | NSJSONReadingJSON5Allowed) error:outErr];
+        if (direct) return direct;
+    }
+    NSData *san = stripJson5ForIOS14(utf8);
+    if (!san.length) return nil;
+    return [NSJSONSerialization JSONObjectWithData:san options:extraOpts error:outErr];
+}
+
+-(void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+-(void)onConfigKeyboardFrameChange:(NSNotification *)n {
+    CGRect endFrame = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    CGRect local = [self.view convertRect:endFrame fromView:nil];
+    CGFloat overlap = MAX(0.0, CGRectGetMaxY(self.view.bounds) - CGRectGetMinY(local));
+    UIEdgeInsets ins = UIEdgeInsetsMake(0, 0, overlap > 0 ? (overlap + 16.0) : 0, 0);
+    _scroll.contentInset = ins;
+    _scroll.scrollIndicatorInsets = ins;
+    if (_rawTextView) {
+        _rawTextView.contentInset = ins;
+        _rawTextView.scrollIndicatorInsets = ins;
+    }
+}
+
 -(void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = kBgCanvas;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onConfigKeyboardFrameChange:) name:UIKeyboardWillChangeFrameNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onConfigKeyboardFrameChange:) name:UIKeyboardWillHideNotification object:nil];
 
     _fieldBindings = [NSMutableArray array];
     @try {
         NSData *raw = readFile(self.configPath);
-        NSData *san = stripJson5ForIOS14(raw);
-        id obj = [NSJSONSerialization JSONObjectWithData:san options:NSJSONReadingMutableContainers | NSJSONReadingMutableLeaves error:nil];
+        id obj = sdvParseModConfigJsonData(raw, NSJSONReadingMutableContainers | NSJSONReadingMutableLeaves, nil);
         if ([obj isKindOfClass:NSMutableDictionary.class]) {
             _rootDict = obj;
         }
@@ -555,15 +599,16 @@ static NSString *sdvProbeLocalNetwork(void) {
         UITextField *tf = b[@"tf"];
         BOOL isNum = [b[@"isNumber"] boolValue];
         BOOL isNull = [b[@"isNull"] boolValue];
-        NSString *txt = [tf.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+        NSString *rawTxt = tf.text ?: @"";
+        NSString *trimmed = [rawTxt stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
         if (isNull) {
-            if (!txt.length || [txt caseInsensitiveCompare:@"null"] == NSOrderedSame) {
+            if (!trimmed.length || [trimmed caseInsensitiveCompare:@"null"] == NSOrderedSame) {
                 d[k] = NSNull.null;
             } else {
-                d[k] = txt;
+                d[k] = rawTxt;
             }
         } else if (isNum) {
-            NSString *norm = [txt stringByReplacingOccurrencesOfString:@"," withString:@"."];
+            NSString *norm = [trimmed stringByReplacingOccurrencesOfString:@"," withString:@"."];
             NSScanner *sc = [NSScanner scannerWithString:norm];
             sc.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
             BOOL isFloaty = ([norm containsString:@"."] || [norm containsString:@"e"] || [norm containsString:@"E"]);
@@ -577,7 +622,7 @@ static NSString *sdvProbeLocalNetwork(void) {
                 else if (b[@"orig"]) d[k] = b[@"orig"];
             }
         } else {
-            d[k] = txt;
+            d[k] = rawTxt;
         }
     }
 }
@@ -593,11 +638,12 @@ static NSString *sdvProbeLocalNetwork(void) {
     if (_rawMode || !_rootDict) {
         NSString *pretty = @"";
         if (_rootDict && [NSJSONSerialization isValidJSONObject:_rootDict]) {
-            NSData *pd = [NSJSONSerialization dataWithJSONObject:_rootDict options:NSJSONWritingPrettyPrinted error:nil];
+            NSData *pd = [NSJSONSerialization dataWithJSONObject:_rootDict options:(NSJSONWritingPrettyPrinted | NSJSONWritingWithoutEscapingSlashes) error:nil];
             pretty = pd ? [[NSString alloc] initWithData:pd encoding:NSUTF8StringEncoding] : @"";
         }
         if (!pretty.length) {
-            pretty = [NSString stringWithContentsOfFile:self.configPath encoding:NSUTF8StringEncoding error:nil] ?: @"{}";
+            NSData *rawF = sdvNormalizeJsonDataToUtf8(readFile(self.configPath));
+            pretty = (rawF.length ? [[NSString alloc] initWithData:rawF encoding:NSUTF8StringEncoding] : nil) ?: @"{}";
         }
         UITextView *tv = [UITextView new];
         tv.font = [UIFont monospacedSystemFontOfSize:12.5 weight:UIFontWeightRegular];
@@ -716,9 +762,8 @@ static NSString *sdvProbeLocalNetwork(void) {
     [self.view endEditing:YES];
     if (_rawMode) {
         NSData *d = [(_rawTextView.text ?: @"") dataUsingEncoding:NSUTF8StringEncoding];
-        NSData *san = stripJson5ForIOS14(d);
         NSError *je = nil;
-        id obj = san ? [NSJSONSerialization JSONObjectWithData:san options:NSJSONReadingMutableContainers | NSJSONReadingMutableLeaves error:&je] : nil;
+        id obj = sdvParseModConfigJsonData(d, NSJSONReadingMutableContainers | NSJSONReadingMutableLeaves, &je);
         if (![obj isKindOfClass:NSMutableDictionary.class]) {
             UIAlertController *a = [UIAlertController alertControllerWithTitle:SDVL(@"Invalid JSON", @"JSON không hợp lệ") message:je.localizedDescription ?: SDVL(@"Check commas or quotes.", @"Kiểm tra lại dấu phẩy hoặc ngoặc kép.") preferredStyle:UIAlertControllerStyleAlert];
             [a addAction:[UIAlertAction actionWithTitle:SDVL(@"Close", @"Đóng") style:UIAlertActionStyleCancel handler:nil]];
@@ -739,22 +784,22 @@ static NSString *sdvProbeLocalNetwork(void) {
 -(void)saveTapped {
     [self.view endEditing:YES];
     NSData *outData = nil;
+    NSJSONWritingOptions wOpts = NSJSONWritingPrettyPrinted | NSJSONWritingWithoutEscapingSlashes;
     if (_rawMode && _rawTextView) {
         NSData *raw = [(_rawTextView.text ?: @"") dataUsingEncoding:NSUTF8StringEncoding];
-        NSData *san = stripJson5ForIOS14(raw);
         NSError *je = nil;
-        id parsed = san ? [NSJSONSerialization JSONObjectWithData:san options:0 error:&je] : nil;
+        id parsed = sdvParseModConfigJsonData(raw, 0, &je);
         if (!parsed || ![NSJSONSerialization isValidJSONObject:parsed]) {
             UIAlertController *a = [UIAlertController alertControllerWithTitle:SDVL(@"JSON Syntax Error", @"Lỗi cú pháp JSON") message:je.localizedDescription ?: SDVL(@"config.json must be a valid JSON object ({ ... }).", @"Tệp config.json phải là đối tượng JSON hợp lệ ({ ... }).") preferredStyle:UIAlertControllerStyleAlert];
             [a addAction:[UIAlertAction actionWithTitle:SDVL(@"Close", @"Đóng") style:UIAlertActionStyleCancel handler:nil]];
             [self presentViewController:a animated:YES completion:nil];
             return;
         }
-        outData = [NSJSONSerialization dataWithJSONObject:parsed options:NSJSONWritingPrettyPrinted error:nil];
+        outData = [NSJSONSerialization dataWithJSONObject:parsed options:wOpts error:nil];
     } else if (_rootDict) {
         [self syncTextFieldsIntoDict];
         if ([NSJSONSerialization isValidJSONObject:_rootDict]) {
-            outData = [NSJSONSerialization dataWithJSONObject:_rootDict options:NSJSONWritingPrettyPrinted error:nil];
+            outData = [NSJSONSerialization dataWithJSONObject:_rootDict options:wOpts error:nil];
         } else {
             UIAlertController *a = [UIAlertController alertControllerWithTitle:SDVL(@"Invalid Value", @"Giá trị không hợp lệ") message:SDVL(@"A numeric field is outside valid JSON range.", @"Một trường số vượt giới hạn JSON hợp lệ.") preferredStyle:UIAlertControllerStyleAlert];
             [a addAction:[UIAlertAction actionWithTitle:SDVL(@"Close", @"Đóng") style:UIAlertActionStyleCancel handler:nil]];
@@ -4438,17 +4483,8 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
     [self renderAll:NO];
 }
 
--(void)openModConfigEditorTapped:(UIButton *)btn {
-    NSInteger idx = btn.tag - 9000;
-    if (idx < 0 || idx >= (NSInteger)_catalog.count) return;
-    NSDictionary *m = _catalog[(NSUInteger)idx];
-    NSString *cfgPath = m[@"configPath"];
-    if (![cfgPath isKindOfClass:NSString.class] || !cfgPath.length || ![fm() fileExistsAtPath:cfgPath]) {
-        [self alert:SDVL(@"No config.json Yet", @"Chưa có config.json") text:SDVL(@"Launch the game once with this mod enabled to generate config.json.", @"Chạy game 1 lần để mod tạo tệp config.json rồi mở lại.")];
-        return;
-    }
+-(void)presentModConfigEditorNamed:(NSString *)savedModName path:(NSString *)cfgPath {
     SDVModConfigEditorController *ed = [SDVModConfigEditorController new];
-    NSString *savedModName = [(m[@"name"] ?: m[@"cleanFolder"] ?: @"Mod") copy];
     ed.modName = savedModName;
     ed.configPath = cfgPath;
     __weak typeof(self) weakSelf = self;
@@ -4463,6 +4499,51 @@ static BOOL sdvResolveXnaKeyString(NSString *rawKey, NSString **outLabel, NSInte
     nav.navigationBarHidden = YES;
     nav.modalPresentationStyle = UIModalPresentationFormSheet;
     [self presentSafely:nav];
+}
+
+-(void)openModConfigEditorTapped:(UIButton *)btn {
+    NSInteger idx = btn.tag - 9000;
+    if (idx < 0 || idx >= (NSInteger)_catalog.count) return;
+    NSDictionary *m = _catalog[(NSUInteger)idx];
+    NSMutableArray<NSDictionary *> *validCfgs = [NSMutableArray array];
+    NSArray *rawList = [m[@"configPaths"] isKindOfClass:NSArray.class] ? m[@"configPaths"] : nil;
+    for (id item in rawList) {
+        if (![item isKindOfClass:NSDictionary.class]) continue;
+        NSString *p = item[@"path"];
+        if ([p isKindOfClass:NSString.class] && p.length && [fm() fileExistsAtPath:p]) {
+            [validCfgs addObject:@{@"name": item[@"name"] ?: p.stringByDeletingLastPathComponent.lastPathComponent, @"path": p}];
+        }
+    }
+    if (validCfgs.count == 0) {
+        NSString *cfgPath = m[@"configPath"];
+        if ([cfgPath isKindOfClass:NSString.class] && cfgPath.length && [fm() fileExistsAtPath:cfgPath]) {
+            [validCfgs addObject:@{@"name": m[@"name"] ?: m[@"cleanFolder"] ?: @"Mod", @"path": cfgPath}];
+        }
+    }
+    if (validCfgs.count == 0) {
+        [self alert:SDVL(@"No config.json Yet", @"Chưa có config.json") text:SDVL(@"Launch the game once with this mod enabled to generate config.json.", @"Chạy game 1 lần để mod tạo tệp config.json rồi mở lại.")];
+        return;
+    }
+    if (validCfgs.count == 1) {
+        [self presentModConfigEditorNamed:[(validCfgs[0][@"name"] ?: @"Mod") copy] path:validCfgs[0][@"path"]];
+        return;
+    }
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:SDVL(@"Choose Sub-Mod Config", @"Chọn config.json của Sub-Mod") message:m[@"name"] ?: m[@"cleanFolder"] preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    for (NSDictionary *entry in validCfgs) {
+        NSString *subName = [entry[@"name"] copy];
+        NSString *subPath = [entry[@"path"] copy];
+        [sheet addAction:[UIAlertAction actionWithTitle:subName style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            (void)a;
+            [weakSelf presentModConfigEditorNamed:subName path:subPath];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:SDVL(@"Cancel", @"Huỷ") style:UIAlertActionStyleCancel handler:nil]];
+    if (sheet.popoverPresentationController) {
+        sheet.popoverPresentationController.sourceView = btn;
+        sheet.popoverPresentationController.sourceRect = btn.bounds;
+    }
+    [self presentSafely:sheet];
 }
 
 -(void)healCaseSensitivityTapped {

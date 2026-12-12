@@ -221,7 +221,9 @@ namespace SDVMobileControls
             }
             catch { }
 
-            // 3. ResourceClump (stump, hollow log, boulder, meteorite, mine rock)
+            int chebDist = Math.Max(Math.Abs(tile.X - who.TilePoint.X), Math.Abs(tile.Y - who.TilePoint.Y));
+
+            // 3. ResourceClump (stump, hollow log, boulder, meteorite, mine rock, and modded clumps)
             if (loc.resourceClumps != null)
             {
                 foreach (ResourceClump rc in loc.resourceClumps)
@@ -233,10 +235,31 @@ namespace SDVMobileControls
                                       idx == ResourceClump.stumpIndex ||
                                       idx == ResourceClump.hollowLogIndex ||
                                       idx == ResourceClump.greenRainBush1Index ||
-                                      idx == ResourceClump.greenRainBush2Index;
-                        int toolSlot = autoTool
-                            ? (isWood ? FindToolSlot<Axe>(who) : FindToolSlot<Pickaxe>(who))
-                            : ((isWood ? (who.CurrentTool is Axe) : (who.CurrentTool is Pickaxe)) ? who.CurrentToolIndex : -1);
+                                      idx == ResourceClump.greenRainBush2Index ||
+                                      IsModdedWoodResourceClump(rc);
+                        bool isKnownVanillaRock = idx == ResourceClump.boulderIndex ||
+                                                  idx == ResourceClump.meteoriteIndex ||
+                                                  idx == ResourceClump.quarryBoulderIndex ||
+                                                  idx == ResourceClump.mineRock1Index ||
+                                                  idx == ResourceClump.mineRock2Index ||
+                                                  idx == ResourceClump.mineRock3Index ||
+                                                  idx == ResourceClump.mineRock4Index;
+                        int toolSlot;
+                        if (autoTool)
+                        {
+                            // For unknown modded ResourceClumps (neither wood keyword nor known rock), respect player's held Axe/Pickaxe if equipped
+                            if (!isWood && !isKnownVanillaRock && (who.CurrentTool is Axe || who.CurrentTool is Pickaxe))
+                                toolSlot = who.CurrentToolIndex;
+                            else
+                                toolSlot = isWood ? FindToolSlot<Axe>(who) : FindToolSlot<Pickaxe>(who);
+                        }
+                        else
+                        {
+                            bool validManual = isWood
+                                ? (who.CurrentTool is Axe)
+                                : (isKnownVanillaRock ? (who.CurrentTool is Pickaxe) : (who.CurrentTool is Pickaxe || who.CurrentTool is Axe));
+                            toolSlot = validManual ? who.CurrentToolIndex : -1;
+                        }
                         if (toolSlot < 0)
                             return intent;
 
@@ -299,9 +322,9 @@ namespace SDVMobileControls
                         }
                         if (!potDirt.crop.dead.Value && potDirt.state.Value == 0)
                         {
-                            // Allow fertilizing on day-1 before switching to WateringCan
-                            if (potDirt.crop.currentPhase.Value == 0 && !potDirt.HasFertilizer() &&
-                                who.ActiveObject != null && who.ActiveObject.Category == SObject.fertilizerCategory)
+                            // Bug #49: Use 1.6 HoeDirt.CanApplyFertilizer so Speed-Gro/Retaining Soil work on sprouted crops too
+                            if (who.ActiveObject != null && who.ActiveObject.Category == SObject.fertilizerCategory &&
+                                SafeCanApplyFertilizer(potDirt, who.ActiveObject.QualifiedItemId))
                             {
                                 intent.Kind = TileActionKind.Interact;
                                 intent.StopAdjacent = true;
@@ -388,15 +411,19 @@ namespace SDVMobileControls
                     return intent;
                 }
 
-                // Machines / craftables / signs / beds / shipping bins / ALL modded interactive objects!
-                // Generic probe (isActionable + checkForAction(justChecking: true) + drop-in probe + solid non-fence fallback)
-                // guarantees 100% support for custom objects & machines added by SMAPI/SpaceCore/CP mods!
+                // Bug #15: Use side-effect-free machine/object checks when tapping from afar (chebDist > 1).
+                // Only invoke checkForAction(justChecking: true) / performObjectDropInAction(probe: true) when adjacent (chebDist <= 1),
+                // preventing modded machines/prefixes that ignore probe flags from triggering menus/sounds/item consumption from across the map!
+                bool hasMachineOrState = obj.bigCraftable.Value ||
+                                         obj.heldObject.Value != null ||
+                                         obj.MinutesUntilReady > 0 ||
+                                         SafeHasMachineData(obj);
                 bool modInteractive =
-                    obj.bigCraftable.Value ||
+                    hasMachineOrState ||
                     SafeIsObjectActionable(obj, who) ||
-                    SafeCheckForActionProbe(obj, who) ||
-                    (who.ActiveObject != null && SafeDropInProbe(obj, who.ActiveObject, who)) ||
-                    (!(obj is Fence) && !SafeIsObjectPassable(obj));
+                    (!(obj is Fence) && !SafeIsObjectPassable(obj)) ||
+                    (chebDist <= 1 && (SafeCheckForActionProbe(obj, who) ||
+                                       (who.ActiveObject != null && SafeDropInProbe(obj, who.ActiveObject, who))));
                 if (modInteractive)
                 {
                     intent.Kind = TileActionKind.Interact;
@@ -502,6 +529,7 @@ namespace SDVMobileControls
                         if (!directHit && !tallHit)
                             continue;
 
+                        // Bug #15: Avoid invoking checkForAction/performObjectDropInAction probes on distant furniture
                         bool interactive =
                             isSeat ||
                             (f is TV) ||
@@ -524,8 +552,9 @@ namespace SDVMobileControls
                             f.furniture_type.Value == Furniture.painting ||
                             f.furniture_type.Value == Furniture.window ||
                             f.furniture_type.Value == Furniture.sconce ||
-                            SafeCheckForActionProbe(f, who) ||
-                            (who.ActiveObject != null && SafeDropInProbe(f, who.ActiveObject, who));
+                            (f.GetType().Assembly != typeof(Game1).Assembly) ||
+                            (chebDist <= 1 && (SafeCheckForActionProbe(f, who) ||
+                                               (who.ActiveObject != null && SafeDropInProbe(f, who.ActiveObject, who))));
                         if (interactive)
                         {
                             hitFurn = f;
@@ -570,6 +599,39 @@ namespace SDVMobileControls
                     // Stop immediately while the tree is already falling (prevents 2-3 wasted air swings!)
                     if (tree.falling.Value)
                         return intent;
+
+                    // Bug #14: Respect held Tapper / Heavy Tapper / Tree Fertilizer / modded tree attachments
+                    // so Tap-to-Move NEVER auto-switches to Axe and chops a tree the player is tapping or fertilizing!
+                    if (who.ActiveObject != null)
+                    {
+                        string heldQid = who.ActiveObject.QualifiedItemId ?? string.Empty;
+                        bool isTreeFertilizer = heldQid == "(O)805";
+                        bool isTapper = heldQid == "(BC)105" || heldQid == "(BC)264" ||
+                                        who.ActiveObject.HasContextTag("tapper_item") ||
+                                        (who.ActiveObject.bigCraftable.Value &&
+                                         who.ActiveObject.Name != null &&
+                                         who.ActiveObject.Name.IndexOf("Tapper", StringComparison.OrdinalIgnoreCase) >= 0);
+                        if (isTreeFertilizer)
+                        {
+                            if (!tree.fertilized.Value && !tree.stump.Value && tree.growthStage.Value < 5)
+                            {
+                                intent.Kind = TileActionKind.Interact;
+                                intent.StopAdjacent = true;
+                                intent.PreferCardinal = true;
+                            }
+                            return intent;
+                        }
+                        if (isTapper)
+                        {
+                            if (!tree.tapped.Value && !tree.stump.Value && tree.growthStage.Value >= 5)
+                            {
+                                intent.Kind = TileActionKind.Interact;
+                                intent.StopAdjacent = true;
+                                intent.PreferCardinal = true;
+                            }
+                            return intent;
+                        }
+                    }
 
                     // Protect tapped trees from accidental Tap-to-Move chopping!
                     if (tree.tapped.Value)
@@ -669,13 +731,26 @@ namespace SDVMobileControls
                             return intent;
                         }
 
-                        // Newly planted day-1 crop while holding Fertilizer -> allow fertilizing instead of overriding with WateringCan!
-                        if (!hd.crop.dead.Value && hd.crop.currentPhase.Value == 0 && !hd.HasFertilizer() &&
-                            who.ActiveObject != null && who.ActiveObject.Category == SObject.fertilizerCategory)
+                        // Bug #49: Use Stardew 1.6 HoeDirt.CanApplyFertilizer() so Speed-Gro & Retaining Soil can be applied
+                        // to sprouted crops (currentPhase > 0), not just day-1 seeds!
+                        if (!hd.crop.dead.Value && who.ActiveObject != null &&
+                            who.ActiveObject.Category == SObject.fertilizerCategory &&
+                            SafeCanApplyFertilizer(hd, who.ActiveObject.QualifiedItemId))
                         {
                             intent.Kind = TileActionKind.Interact;
                             intent.StopAdjacent = true;
                             intent.AllowSameTile = true;
+                            return intent;
+                        }
+
+                        // Bug #49: Explicitly holding Pickaxe over a non-harvestable planted crop -> uproot that tile (1 controlled swing)
+                        if (who.CurrentTool is Pickaxe)
+                        {
+                            intent.Kind = TileActionKind.UseTool;
+                            intent.StopAdjacent = true;
+                            intent.AllowSameTile = false;
+                            intent.Repeatable = false;
+                            intent.PreferredToolSlot = -1;
                             return intent;
                         }
 
@@ -1745,6 +1820,62 @@ namespace SDVMobileControls
             catch { return false; }
         }
 
+        private static bool SafeHasMachineData(SObject obj)
+        {
+            if (obj == null) return false;
+            try { return obj.GetMachineData() != null; }
+            catch { return false; }
+        }
+
+        private static bool SafeCanApplyFertilizer(HoeDirt hd, string fertilizerQualifiedId)
+        {
+            if (hd == null || string.IsNullOrEmpty(fertilizerQualifiedId))
+                return false;
+            try { return hd.CanApplyFertilizer(fertilizerQualifiedId); }
+            catch { return !hd.HasFertilizer(); }
+        }
+
+        private static bool IsModdedWoodResourceClump(ResourceClump rc)
+        {
+            if (rc == null) return false;
+            try
+            {
+                string tex = rc.textureName?.Value;
+                if (!string.IsNullOrEmpty(tex))
+                {
+                    if (tex.IndexOf("wood", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        tex.IndexOf("stump", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        tex.IndexOf("log", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        tex.IndexOf("tree", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        tex.IndexOf("bush", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        tex.IndexOf("branch", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        tex.IndexOf("bamboo", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        tex.IndexOf("crop", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return true;
+                }
+                string tName = rc.GetType().Name;
+                if (!string.IsNullOrEmpty(tName) &&
+                    (tName.IndexOf("Tree", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     tName.IndexOf("Stump", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     tName.IndexOf("Log", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     tName.IndexOf("Wood", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     tName.IndexOf("Crop", StringComparison.OrdinalIgnoreCase) >= 0))
+                    return true;
+                if (rc.modData != null && rc.modData.Count() > 0)
+                {
+                    foreach (var kv in rc.modData.Pairs)
+                    {
+                        if (kv.Key != null && kv.Key.IndexOf("Tool", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                            kv.Value != null && kv.Value.IndexOf("Axe", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                            kv.Value.IndexOf("Pick", StringComparison.OrdinalIgnoreCase) < 0)
+                            return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
         private static bool SafeIsObjectActionable(SObject obj, Farmer who)
         {
             if (obj == null || who == null) return false;
@@ -1927,6 +2058,37 @@ namespace SDVMobileControls
             return -1f;
         }
 
+        private static bool IsDeliberateCombatUtilityHeld(Farmer who)
+        {
+            if (who == null) return false;
+            try
+            {
+                // Slingshot & Return Scepter / Wand: player explicitly chose ranged attack or escape
+                if (who.CurrentTool is Slingshot || who.CurrentTool is Wand)
+                    return true;
+                SObject obj = who.ActiveObject;
+                if (obj == null)
+                    return false;
+                // Healing food / elixirs
+                if (obj.Edibility > 0)
+                    return true;
+                string qid = obj.QualifiedItemId ?? string.Empty;
+                // Cherry Bomb, Bomb, Mega Bomb, Staircase, Warp Totems
+                if (qid == "(O)286" || qid == "(O)287" || qid == "(O)288" || qid == "(BC)71" ||
+                    qid == "(O)688" || qid == "(O)689" || qid == "(O)690" || qid == "(O)261" || qid == "(O)886")
+                    return true;
+                if (obj.HasContextTag("bomb_item") || obj.HasContextTag("totem_item"))
+                    return true;
+                string nm = obj.Name ?? string.Empty;
+                if (nm.IndexOf("Bomb", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    nm.IndexOf("Warp Totem", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    nm.Equals("Staircase", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            catch { }
+            return false;
+        }
+
         public static bool TryAutoAttack(GameLocation loc, Farmer who, bool playerActivelyMovingAway, ref int cooldownFrames)
         {
             if (cooldownFrames > 0)
@@ -1935,9 +2097,12 @@ namespace SDVMobileControls
                 return false;
             }
 
-            if (loc == null || who == null || who.UsingTool || who.isRidingHorse() || who.swimming.Value || who.health <= 0)
+            // Bug #42: Never interrupt eating or yank away Food/Bombs/Staircases/Warp Totems/Slingshot!
+            if (loc == null || who == null || who.UsingTool || who.isEating || who.isRidingHorse() || who.swimming.Value || who.health <= 0)
                 return false;
             if (Game1.eventUp && (Game1.CurrentEvent == null || !Game1.CurrentEvent.canPlayerUseTool()))
+                return false;
+            if (IsDeliberateCombatUtilityHeld(who))
                 return false;
 
             Vector2 playerCenter = who.GetBoundingBox().Center.ToVector2();
@@ -1945,12 +2110,21 @@ namespace SDVMobileControls
             if (target == null)
                 return false;
 
-            int weaponSlot = FindBestWeaponSlot(who);
-            if (weaponSlot < 0)
-                return false;
-
-            if (who.CurrentToolIndex != weaponSlot)
-                who.CurrentToolIndex = weaponSlot;
+            // Bug #42: If the player is already holding a valid non-scythe MeleeWeapon (e.g. Crusader sword, Bug Killer, Galaxy Hammer),
+            // KEEP their chosen weapon instead of forcefully swapping to highest raw-damage slot!
+            int weaponSlot;
+            if (who.CurrentTool is MeleeWeapon heldMw && !heldMw.isScythe())
+            {
+                weaponSlot = who.CurrentToolIndex;
+            }
+            else
+            {
+                weaponSlot = FindBestWeaponSlot(who);
+                if (weaponSlot < 0)
+                    return false;
+                if (who.CurrentToolIndex != weaponSlot)
+                    who.CurrentToolIndex = weaponSlot;
+            }
 
             Vector2 mCenter = target.GetBoundingBox().Center.ToVector2();
             who.faceGeneralDirection(mCenter);

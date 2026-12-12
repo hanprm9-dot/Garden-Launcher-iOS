@@ -407,7 +407,8 @@ namespace SDVMobileControls
             ManagedLz4NetCompression.EnsureInstalled(Monitor);
             EnsureGardenModHooksInstalled("Entry");
             InstallMobileHarmonyPatches("Entry");
-            InstallExternalInputHarmonyPatches("Entry");
+            if (cfg.PureGamepadMode)
+                InstallExternalInputHarmonyPatches("Entry");
 
             helper.Events.Content.AssetRequested += OnAssetRequestedMailGuard;
             helper.Events.Content.AssetReady += OnAssetReadyBootProgress;
@@ -427,6 +428,51 @@ namespace SDVMobileControls
             helper.Events.GameLoop.DayStarted += OnDayStarted;
             helper.Events.GameLoop.ReturnedToTitle += OnReturnedToTitle;
             helper.Events.Player.Warped += OnWarped;
+        }
+
+        internal static bool IsRealHarmonyEngineActive()
+        {
+            EnsureGardenNativeBridgeResolved();
+            if (_fnHarmonyGetMode == null)
+                return false;
+            try { return _fnHarmonyGetMode() > 0; }
+            catch { return false; }
+        }
+
+        private static bool _fishingModChecked;
+        private static bool _hasFishingMechanicsMod;
+
+        private bool HasFishingMechanicsMod()
+        {
+            if (_fishingModChecked)
+                return _hasFishingMechanicsMod;
+            if (!_bootGameLaunched)
+                return false;
+            _fishingModChecked = true;
+            try
+            {
+                foreach (IModInfo mod in Helper.ModRegistry.GetAll())
+                {
+                    string uid = mod?.Manifest?.UniqueID;
+                    if (string.IsNullOrEmpty(uid))
+                        continue;
+                    if (uid.IndexOf("autofish", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        uid.IndexOf("skipfishing", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        uid.IndexOf("easierfishing", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        uid.IndexOf("easyfishing", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        uid.IndexOf("fishingassistant", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        uid.IndexOf("fishingmadeeasy", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        uid.IndexOf("instantfish", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        uid.IndexOf("fishingoverhaul", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        _hasFishingMechanicsMod = true;
+                        _monitor?.Log($"[SDVMobileControls] Detected fishing mod '{uid}' — disabling mobile BobberBar physics damping for compatibility.", LogLevel.Info);
+                        break;
+                    }
+                }
+            }
+            catch { }
+            return _hasFishingMechanicsMod;
         }
 
         private static string ResolveBootDocsDir(string modDir)
@@ -519,10 +565,11 @@ namespace SDVMobileControls
             WriteBootStage("90|" + launchedStage);
             ReportNativeBoot(90, launchedStage,
                 GardenLang.L("Finalizing Content Patcher & touch HUD", "Hoàn tất đồng bộ Content Patcher & cảm ứng"), 4);
-            try { if (Game1.options != null) Game1.options.rumble = true; } catch { }
+            // Bug #18: Do not overwrite user's Game1.options.rumble preference on launch
             BindAllLoadedTouchVirtualPads("GameLaunched");
             EnsureGardenModHooksInstalled("GameLaunched");
             InstallMobileHarmonyPatches("GameLaunched");
+            HasFishingMechanicsMod();
             TryRegisterGameDisplayLinkWithNative();
             try
             {
@@ -530,7 +577,7 @@ namespace SDVMobileControls
                 int hMode = _fnHarmonyGetMode != null ? _fnHarmonyGetMode() : 0;
                 int hCnt = _fnHarmonyGetCount != null ? _fnHarmonyGetCount() : 0;
                 string hDesc = hMode == 2 ? "ARM64 Native JIT Detour" : (hMode == 1 ? "0% JIT Mono Interpreter Detour" : "Safe Mode (Disabled)");
-                _monitor?.Log($"[GardenHarmony v3.0.5] Active Engine: {hDesc} ({hCnt} active detours).", LogLevel.Info);
+                _monitor?.Log($"[GardenHarmony v3.0.6] Active Engine: {hDesc} ({hCnt} active detours).", LogLevel.Info);
             }
             catch { }
             try { RamOptimizer?.OnGameLaunched(); } catch { }
@@ -547,7 +594,7 @@ namespace SDVMobileControls
         private void OnSaving(object sender, SavingEventArgs e)
         {
             // Ensure SpaceCore custom types (e.g., PolyamorySweetLove.LantanaLagoon) are bound to SaveGame.*Serializer
-            // even on 0% JIT where SpaceCore's Harmony patch on SaveSerializer.GetSerializer() does not run!
+            // in Safe Mode when Harmony is disabled (when real Harmony is active, SpaceCore manages serializers directly).
             TrySyncSpaceCoreSerializers("Saving", allowBlockingWait: true);
         }
 
@@ -557,11 +604,16 @@ namespace SDVMobileControls
         }
 
         /// <summary>
-        /// Zero-Harmony SpaceCore Serializer Bridge (works on 0% JIT & ARM64 JIT, official PC SpaceCore & Android SpaceCore-nrt).
-        /// Prevents endless Saving screen / XmlUnxpectedType crashes for custom mod locations/items/NPCs registered with SpaceCore.ModTypes.
+        /// Zero-Harmony SpaceCore Serializer Bridge (Safe Mode fallback only — when Harmony Engine is disabled).
+        /// Prevents endless Saving screen / XmlUnexpectedType crashes for custom mod locations/items/NPCs registered with SpaceCore.ModTypes.
         /// </summary>
         internal static bool TrySyncSpaceCoreSerializers(string reason, bool allowBlockingWait)
         {
+            // Bug #4: When real Harmony Engine is active, SpaceCore's own Harmony patches on SaveSerializer.GetSerializer()
+            // manage custom XML serializers with full XmlAttributeOverrides and late-registered types. Do NOT clobber them!
+            if (IsRealHarmonyEngineActive())
+                return false;
+
             try
             {
                 Assembly scAsm = null;
@@ -608,22 +660,26 @@ namespace SDVMobileControls
                             ?? scAsm.GetTypes().FirstOrDefault(t => string.Equals(t.Name, "SerializerManager", StringComparison.Ordinal));
                 if (mgrType != null)
                 {
-                    // If SpaceCore-nrt is still building serializers asynchronously on background tasks, wait or defer cleanly
+                    // Bug #4: Never block the iOS Main Thread with Task.Wait(15s) (risks iOS Watchdog 0x8badf00d freeze!).
+                    // If SpaceCore-nrt is still initializing asynchronously, defer cleanly when not Saving/Loading,
+                    // or skip reading serializersAlreadyDone and build our safe fallback immediately during Saving/Loading.
                     FieldInfo taskField = mgrType.GetField("m_taskInitializeSerializers", staticFlags)
                                        ?? mgrType.GetFields(staticFlags).FirstOrDefault(f => typeof(Task).IsAssignableFrom(f.FieldType));
-                    if (taskField?.GetValue(null) is Task initTask && !initTask.IsCompleted)
+                    bool initStillRunning = taskField?.GetValue(null) is Task initTask && !initTask.IsCompleted;
+                    if (initStillRunning)
                     {
                         if (!allowBlockingWait)
                             return false;
-                        try { initTask.Wait(TimeSpan.FromSeconds(15)); } catch { }
                     }
-
-                    object doneObj = mgrType.GetField("serializersAlreadyDone", staticFlags)?.GetValue(null);
-                    if (doneObj is IDictionary doneDict)
+                    else
                     {
-                        if (doneDict.Contains(typeof(SaveGame)) && doneDict[typeof(SaveGame)] is XmlSerializer s0) serSave = s0;
-                        if (doneDict.Contains(typeof(Farmer)) && doneDict[typeof(Farmer)] is XmlSerializer s1) serFarmer = s1;
-                        if (doneDict.Contains(typeof(GameLocation)) && doneDict[typeof(GameLocation)] is XmlSerializer s2) serLoc = s2;
+                        object doneObj = mgrType.GetField("serializersAlreadyDone", staticFlags)?.GetValue(null);
+                        if (doneObj is IDictionary doneDict)
+                        {
+                            if (doneDict.Contains(typeof(SaveGame)) && doneDict[typeof(SaveGame)] is XmlSerializer s0) serSave = s0;
+                            if (doneDict.Contains(typeof(Farmer)) && doneDict[typeof(Farmer)] is XmlSerializer s1) serFarmer = s1;
+                            if (doneDict.Contains(typeof(GameLocation)) && doneDict[typeof(GameLocation)] is XmlSerializer s2) serLoc = s2;
+                        }
                     }
                 }
 
@@ -680,7 +736,7 @@ namespace SDVMobileControls
 
                 _spaceCoreSyncedTypeCount = modTypes.Count;
                 _spaceCoreSyncedMainRef = SaveGame.serializer;
-                _monitor?.Log($"[SDVMobileControls] Zero-Harmony SpaceCore Serializer Bridge synced {modTypes.Count} custom type(s) ({reason}).", LogLevel.Info);
+                _monitor?.Log($"[SDVMobileControls] Safe-Mode SpaceCore Serializer Bridge synced {modTypes.Count} custom type(s) ({reason}).", LogLevel.Info);
                 return true;
             }
             catch (Exception ex)
@@ -848,6 +904,7 @@ namespace SDVMobileControls
                 return;
             try
             {
+                HashSet<string> invalidatedMaps = null;
                 foreach (IAssetName asset in e.NamesWithoutLocale)
                 {
                     if (asset == null || string.IsNullOrEmpty(asset.Name))
@@ -868,7 +925,20 @@ namespace SDVMobileControls
                             SchedulePortraitSync(reloadAll: false, delayTicks: 1, reason: "AssetsInvalidated");
                         }
                     }
+                    else if (raw.StartsWith("Maps/", StringComparison.OrdinalIgnoreCase) ||
+                             raw.StartsWith("Maps\\", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Bug #2 [CRITICAL]: Track invalidated Maps/* so off-screen locations reload cleanly on warp!
+                        string normMap = MapRamOptimizer.NormalizePortraitKey(raw);
+                        if (!string.IsNullOrEmpty(normMap))
+                        {
+                            invalidatedMaps ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                            invalidatedMaps.Add(normMap);
+                        }
+                    }
                 }
+                if (invalidatedMaps != null && invalidatedMaps.Count > 0)
+                    RamOptimizer?.MarkInvalidatedMaps(invalidatedMaps);
             }
             catch { }
         }
@@ -1013,8 +1083,7 @@ namespace SDVMobileControls
 
         private void OnRenderedWorldRestoreMineFloor(object sender, RenderedWorldEventArgs e)
         {
-            // Fires right AFTER GameLocation.drawAboveAlwaysFrontLayer() finishes, so vanilla clipped corner floor text was skipped
-            // while normal HUD rendering proceeds with takingMapScreenshot == false!
+            // Belt-and-suspenders restore in case a mod threw during drawAboveAlwaysFrontLayer
             RestoreMineFloorRelocateIfNeeded();
             try { Engine?.DrawWorldOverlays(e.SpriteBatch); } catch { }
         }
@@ -1024,45 +1093,15 @@ namespace SDVMobileControls
             if (e == null || Engine == null)
                 return;
 
-            // 1. Relocate MineShaft (Mines / Skull Cavern) & VolcanoDungeon floor number safely below iPhone rounded corner!
-            if (e.Step == RenderSteps.World_AlwaysFront)
-            {
-                if (!Context.IsWorldReady || Game1.game1 == null || Game1.game1.takingMapScreenshot)
-                    return;
-                var loc = Game1.currentLocation;
-                bool relocateMine = (loc is MineShaft ms && !ms.isSideBranch()) || (loc is VolcanoDungeon vd && vd.level.Value > 0);
-                if (relocateMine)
-                {
-                    Game1.game1.takingMapScreenshot = true;
-                    _mineFloorRelocateSuppressed = true;
-                    _mineFloorPendingHudDraw = true;
-                }
-                return;
-            }
-
+            // Bug #7: NEVER set Game1.game1.takingMapScreenshot = true in World_AlwaysFront (breaks UI Info Suite 2,
+            // Range Highlight, Automate, Dynamic Reflections!) and NEVER clear Game1.hudMessages in RenderingStep(HUD)!
+            // Both Mine/Volcano floor relocation and HUDMessage relocation are handled cleanly via targeted Harmony patches
+            // (PrefixMineFloorDraw / PostfixMineFloorDraw and PrefixHudMessageDraw) when Harmony Engine is active.
             if (e.Step == RenderSteps.HUD)
+            {
                 RestoreMineFloorRelocateIfNeeded();
-
-            if (e.Step != RenderSteps.HUD || (Game1.game1 != null && Game1.game1.takingMapScreenshot))
-                return;
-            try
-            {
-                var list = Game1.hudMessages;
-                if (list == null || list.Count == 0)
-                    return;
-                Rectangle tsarea = Game1.graphics.GraphicsDevice.Viewport.GetTitleSafeArea();
-                if (!Engine.TryGetHudMessageRelocation(tsarea, out _, out _, out _))
-                    return;
-
-                // Zero-Harmony relocation: stash Game1.hudMessages right before vanilla Game1._draw draws them at bottom-left!
-                _stashedHudMessages.Clear();
-                _stashedHudMessages.AddRange(list);
-                list.Clear();
-                _hudMessagesStashed = true;
-            }
-            catch
-            {
-                RestoreStashedHudMessagesIfNeeded();
+                // Bug #38 Safe Mode fallback: ensure DayTimeMoneyBox safe-area shift is applied before HUD draw
+                try { Engine.ApplySafeAreaToDayTimeMoneyBox(null, force: true); } catch { }
             }
         }
 
@@ -1112,7 +1151,7 @@ namespace SDVMobileControls
                                         1f);
                                 }
 
-                                // Stardew 1.6 Desert Festival Skull Cavern Calico Egg Rating HUD (hidden when takingMapScreenshot==true in World_AlwaysFront!)
+                                // Stardew 1.6 Desert Festival Skull Cavern Calico Egg Rating HUD
                                 if (area == 121 && Utility.IsPassiveFestivalDay("DesertFestival") && Game1.player?.team != null)
                                 {
                                     int eggRating = Game1.player.team.calicoEggSkullCavernRating.Value + 1;
@@ -1144,29 +1183,8 @@ namespace SDVMobileControls
                 catch { }
             }
 
-            if (!_hudMessagesStashed)
-                return;
-
-            RestoreStashedHudMessagesIfNeeded();
             if (_registeredDisplayLinkPtr == IntPtr.Zero)
                 TryRegisterGameDisplayLinkWithNative();
-
-            try
-            {
-                var list = Game1.hudMessages;
-                if (list == null || list.Count == 0 || e.SpriteBatch == null || Engine == null || (Game1.game1 != null && Game1.game1.takingMapScreenshot))
-                    return;
-                int heightUsed = 0;
-                for (int i = list.Count - 1; i >= 0; i--)
-                {
-                    HUDMessage m = list[i];
-                    if (m != null && PrefixHudMessageDraw(m, e.SpriteBatch, i, ref heightUsed))
-                    {
-                        try { m.draw(e.SpriteBatch, i, ref heightUsed); } catch { }
-                    }
-                }
-            }
-            catch { }
         }
 
         private void OnUpdateTicking(object sender, UpdateTickingEventArgs e)
@@ -1185,6 +1203,12 @@ namespace SDVMobileControls
                     // CRITICAL: Poll & push SInputState.<ControllerState>k__BackingField AFTER SInputState.TrueUpdate()
                     // and BEFORE Game1._update() -> Game1.updateActiveMenu() so Gamepad UI menus work 100% on 0% JIT!
                     ExternalInput.PollFrame();
+                    // Bug #10: Lazily install the 15+ ExternalInput Harmony detours ONLY when an external device is actually detected
+                    // (or PureGamepadMode is enabled), saving per-frame Harmony overhead for touch-only players!
+                    if (!_extHarmonyPatchesInstalled && (ExternalInput.IsExternalDeviceActive || (Engine != null && Engine.IsPureGamepadMode)))
+                    {
+                        InstallExternalInputHarmonyPatches("ExternalDeviceDetected");
+                    }
                     bool extGpNow = ExternalInput.IsPhysicalGamepadActive || (Engine != null && Engine.IsPureGamepadMode);
                     if (extGpNow != _lastSyncedExtGamepadActive && BoundExtGamepadFields.Count > 0)
                     {
@@ -1289,6 +1313,9 @@ namespace SDVMobileControls
             {
                 BindAllLoadedTouchVirtualPads("UpdateTicked");
                 EnsureGardenModHooksInstalled("UpdateTicked");
+                // Bug #10: If ExternalInput Harmony is active and SDViOSTouchControls loaded late (without GardenDelegatingModHooks), retry patching it!
+                if (_extHarmonyPatchesInstalled && !_gardenHooksInstalled && PatchedTouchHookTypes.Count == 0)
+                    InstallExternalInputHarmonyPatches("UpdateTicked-LateTouchHooks");
             }
         }
 
@@ -1938,13 +1965,56 @@ namespace SDVMobileControls
                     null);
                 TryApply("Game1.didPlayerJustRightClick", mRightClick, null, nameof(PostfixDidPlayerJustRightClick));
 
-                // NOTE (v3.0.0): HUDMessage relocation (Zero-Harmony OnRenderingHud/OnRenderedHud),
-                // Boot Asset progress (SMAPI Content.AssetReady), and SoundBank.Exists/GetCueDefinition
-                // (patched directly in v7-monogame.dll) are intentionally NOT patched via Harmony
-                // so real Harmony v3.0.0 never double-applies HUD drawing or returns blank CueDefinitions!
+                // 6-8. Bug #7: Targeted Harmony HUDMessage relocation & MineShaft/VolcanoDungeon floor relocation
+                // (Eliminates clearing Game1.hudMessages in RenderingStep(HUD) and setting takingMapScreenshot=true in World_AlwaysFront!)
+                bool realHarmony = IsRealHarmonyEngineActive();
+                if (realHarmony)
+                {
+                    MethodInfo mHudMsgDraw = typeof(HUDMessage).GetMethod(
+                        "draw",
+                        instAny,
+                        null,
+                        new[] { typeof(SpriteBatch), typeof(int), typeof(int).MakeByRefType() },
+                        null);
+                    TryApply("HUDMessage.draw", mHudMsgDraw, nameof(PrefixHudMessageDraw), null);
+
+                    MethodInfo mMineDraw = typeof(MineShaft).GetMethod(
+                        "drawAboveAlwaysFrontLayer",
+                        instAny,
+                        null,
+                        new[] { typeof(SpriteBatch) },
+                        null);
+                    TryApply("MineShaft.drawAboveAlwaysFrontLayer", mMineDraw, nameof(PrefixMineFloorDraw), nameof(PostfixMineFloorDraw));
+
+                    MethodInfo mVolcDraw = typeof(VolcanoDungeon).GetMethod(
+                        "drawAboveAlwaysFrontLayer",
+                        instAny,
+                        null,
+                        new[] { typeof(SpriteBatch) },
+                        null);
+                    TryApply("VolcanoDungeon.drawAboveAlwaysFrontLayer", mVolcDraw, nameof(PrefixMineFloorDraw), nameof(PostfixMineFloorDraw));
+
+                    // 9-11. Bug #8: Hide vanilla Toolbar in-place without removing it from Game1.onScreenMenus
+                    // (Preserves Toolbar Icons, UI Info Suite 2, Bigger Backpack, Experience Bars!)
+                    int tbBefore = applied;
+                    MethodInfo mTbDraw = typeof(Toolbar).GetMethod("draw", instAny, null, new[] { typeof(SpriteBatch) }, null);
+                    TryApply("Toolbar.draw", mTbDraw, nameof(PrefixToolbarHide), null);
+
+                    MethodInfo mTbClick = typeof(Toolbar).GetMethod("receiveLeftClick", instAny, null, new[] { typeof(int), typeof(int), typeof(bool) }, null);
+                    TryApply("Toolbar.receiveLeftClick", mTbClick, nameof(PrefixToolbarHide), null);
+
+                    MethodInfo mTbHover = typeof(Toolbar).GetMethod("performHoverAction", instAny, null, new[] { typeof(int), typeof(int) }, null);
+                    TryApply("Toolbar.performHoverAction", mTbHover, nameof(PrefixToolbarHide), null);
+                    if (applied - tbBefore == 3)
+                        VerticalToolbar.HarmonyToolbarHookActive = true;
+
+                    // 12. Bug #38: Keep DayTimeMoneyBox visual position & button hitboxes synced inside updatePosition()
+                    MethodInfo mDtUpd = typeof(DayTimeMoneyBox).GetMethod("updatePosition", instAny, null, Type.EmptyTypes, null);
+                    TryApply("DayTimeMoneyBox.updatePosition", mDtUpd, null, nameof(PostfixDayTimeMoneyBoxUpdatePosition));
+                }
 
                 _harmonyPatchesInstalled = true;
-                _monitor?.Log($"[{phase}] Installed {applied}/5 Mobile Harmony patches (FishingRod + BobberBar + TapAction RightClick).", LogLevel.Info);
+                _monitor?.Log($"[{phase}] Installed {applied} Mobile Harmony patches (realHarmony={realHarmony}, toolbarHook={VerticalToolbar.HarmonyToolbarHookActive}).", LogLevel.Info);
             }
             catch (Exception ex)
             {
@@ -2338,7 +2408,8 @@ namespace SDVMobileControls
 
         private static bool TryShowMailFrameworkModLetter(string topMailId)
         {
-            if (string.IsNullOrEmpty(topMailId))
+            // Bug #5: When real Harmony Engine is active, MailFrameworkMod's own Harmony patch on GameLocation.mailbox handles letters cleanly!
+            if (IsRealHarmonyEngineActive() || string.IsNullOrEmpty(topMailId))
                 return false;
             try
             {
@@ -2372,7 +2443,7 @@ namespace SDVMobileControls
                 object ret = _mfmShowLetterMethod.Invoke(null, null);
                 if ((ret is bool b && b) || Game1.activeClickableMenu is LetterViewerMenu)
                 {
-                    _monitor?.Log($"[MailGuard] Opened MailFrameworkMod letter '{topMailId}' via Zero-Harmony bridge.", LogLevel.Info);
+                    _monitor?.Log($"[MailGuard] Opened MailFrameworkMod letter '{topMailId}' via Safe-Mode bridge.", LogLevel.Info);
                     return true;
                 }
             }
@@ -2522,8 +2593,8 @@ namespace SDVMobileControls
                 string topMailBefore = (mbBefore > 0 && Game1.mailbox != null) ? Game1.mailbox[0] : null;
                 bool isMbTile = mbBefore > 0 && IsPlayerMailboxTile(location, tileLocation.X, tileLocation.Y);
 
-                // Zero-Harmony bridge for MailFrameworkMod on 0% JIT iOS
-                if (isMbTile && !string.IsNullOrEmpty(topMailBefore) && TryShowMailFrameworkModLetter(topMailBefore))
+                // Bug #5: Safe-Mode fallback for MailFrameworkMod ONLY when real Harmony is disabled
+                if (isMbTile && !IsRealHarmonyEngineActive() && !string.IsNullOrEmpty(topMailBefore) && TryShowMailFrameworkModLetter(topMailBefore))
                 {
                     ResetMailboxWatchdogSnapshot();
                     return true;
@@ -2536,21 +2607,7 @@ namespace SDVMobileControls
                 {
                     bool hasViewer = Game1.activeClickableMenu is LetterViewerMenu;
                     _monitor?.Log($"[MailDiag:Open] Popped '{topMailBefore}' -> viewer={hasViewer}, remaining={mbAfter}", LogLevel.Info);
-
-                    // If topMailBefore was an empty/flag-only entry that had no text in Data/mail,
-                    // automatically advance through remaining valid letters in Game1.mailbox instead of stranding the player!
-                    int safety = 0;
-                    while (!hasViewer && location != null && Game1.mailbox != null && Game1.mailbox.Count > 0 && safety++ < 8)
-                    {
-                        string nextId = Game1.mailbox[0];
-                        if (TryShowMailFrameworkModLetter(nextId))
-                        {
-                            hasViewer = true;
-                            break;
-                        }
-                        location.mailbox();
-                        hasViewer = Game1.activeClickableMenu is LetterViewerMenu;
-                    }
+                    // Bug #5: Do NOT auto-drain Game1.mailbox in a loop (silent flag/DialogueBox mod letters would swallow up to 8 unread letters!)
                     ResetMailboxWatchdogSnapshot();
                 }
 
@@ -2623,6 +2680,9 @@ namespace SDVMobileControls
         {
             if (__instance == null || Game1.paused || Engine == null || !Engine.IsMobileModeForBobberPhysics)
                 return;
+            // Bug #10: Yield completely to external peripherals (physical controller / mouse / keyboard) and fishing mechanics mods!
+            if (_hasFishingMechanicsMod || (ExternalInput != null && ExternalInput.IsExternalDeviceActive))
+                return;
             if (__instance.fadeIn || __instance.fadeOut)
                 return;
             int curTick = Game1.ticks;
@@ -2650,9 +2710,41 @@ namespace SDVMobileControls
             __instance.bobberBarSpeed = Math.Clamp(spd, -5.8f, 5.8f);
         }
 
+        private static void PrefixMineFloorDraw(GameLocation __instance)
+        {
+            // Bug #7: Suppress vanilla clipped top-left floor text ONLY inside MineShaft/VolcanoDungeon.drawAboveAlwaysFrontLayer
+            // so takingMapScreenshot is NEVER true during SMAPI World_AlwaysFront / RenderedWorld / HUD mod events!
+            if (Engine == null || !Context.IsWorldReady || Game1.game1 == null || Game1.game1.takingMapScreenshot)
+                return;
+            bool relocateMine = (__instance is MineShaft ms && !ms.isSideBranch()) || (__instance is VolcanoDungeon vd && vd.level.Value > 0);
+            if (!relocateMine)
+                return;
+            Game1.game1.takingMapScreenshot = true;
+            _mineFloorRelocateSuppressed = true;
+            _mineFloorPendingHudDraw = true;
+        }
+
+        private static void PostfixMineFloorDraw()
+        {
+            RestoreMineFloorRelocateIfNeeded();
+        }
+
+        private static bool PrefixToolbarHide()
+        {
+            // Bug #8: Hide vanilla Toolbar without removing it from Game1.onScreenMenus
+            return !VerticalToolbar.ShouldHideVanillaToolbar;
+        }
+
+        private static void PostfixDayTimeMoneyBoxUpdatePosition(DayTimeMoneyBox __instance)
+        {
+            // Bug #38: Apply Safe Area + right-side VerticalToolbar shift immediately after DayTimeMoneyBox.updatePosition()
+            // so both rendered position and all 3 button hitboxes stay 100% aligned!
+            try { Engine?.ApplySafeAreaToDayTimeMoneyBox(__instance, force: true); } catch { }
+        }
+
         private static bool PrefixHudMessageDraw(HUDMessage __instance, SpriteBatch b, int i, ref int heightUsed)
         {
-            if (__instance == null || b == null || Engine == null)
+            if (__instance == null || b == null || Engine == null || (Game1.game1 != null && Game1.game1.takingMapScreenshot))
                 return true;
 
             try

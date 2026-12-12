@@ -115,7 +115,6 @@ namespace SDVMobileControls
         private SetRumbleDelegate _nativeSetRumble;
         private float _lastSentRumbleL;
         private float _lastSentRumbleR;
-        private bool _ensuredDefaultRumbleOnce;
         private bool _nativeResolved;
         private bool _nativeAvailable;
         private bool _abiMismatchLogged;
@@ -510,11 +509,7 @@ namespace SDVMobileControls
                         Game1.options.gamepadMode = Options.GamepadModes.ForceOn;
                     if (!Game1.options.gamepadControls)
                         Game1.options.gamepadControls = true;
-                    if (!_ensuredDefaultRumbleOnce)
-                    {
-                        _ensuredDefaultRumbleOnce = true;
-                        Game1.options.rumble = true;
-                    }
+                    // Bug #18: Preserve user's Game1.options.rumble preference instead of forcing true
                     // CRITICAL for StardewValley.Rumble.update(): if playerOneIndex < 0, Rumble returns early!
                     if ((int)Game1.playerOneIndex < 0)
                         Game1.playerOneIndex = PlayerIndex.One;
@@ -886,20 +881,11 @@ namespace SDVMobileControls
                         IsRightStickMenuCursorActive = false;
                         int tabsMax = (gm.tabs != null && gm.tabs.Count > 0) ? (gm.tabs.Count - 1) : -1;
                         int maxTab = (gm.pages != null && gm.pages.Count > 0 && tabsMax >= 0)
-                            ? Math.Min(GameMenu.numberOfTabs, Math.Min(gm.pages.Count - 1, tabsMax))
+                            ? Math.Min(gm.pages.Count - 1, tabsMax)
                             : -1;
                         if (maxTab < 0)
                             return;
-                        if (gm.currentTab == GameMenu.mapTab)
-                        {
-                            int nextFromMap = dir > 0 ? (GameMenu.mapTab + 1) : (GameMenu.mapTab - 1);
-                            if (nextFromMap >= 0 && nextFromMap <= maxTab)
-                            {
-                                Game1.activeClickableMenu = new GameMenu(nextFromMap, -1, playOpeningSound: false);
-                                Game1.playSound("smallSelect");
-                            }
-                            return;
-                        }
+                        // Bug #18: Use gm.changeTab(...) even when leaving Map tab so mod-injected GameMenu tabs & state are preserved!
                         int targetTab = gm.currentTab + dir;
                         if (targetTab >= 0 && targetTab <= maxTab)
                         {
@@ -1067,7 +1053,7 @@ namespace SDVMobileControls
                 }
 
                 // If user navigates with Left Stick, D-Pad, bumpers, triggers, or B/Y/Start,
-                // immediately hand cursor control right back to Stardew's native SnappyMenus!
+                // immediately hand cursor control right back to native SnappyMenus / mod gamepad navigation (Bug #18)!
                 Vector2 ls = CurrentGamePadState.ThumbSticks.Left;
                 var btns = CurrentGamePadState.Buttons;
                 bool navUsed = (ls.X * ls.X + ls.Y * ls.Y > 0.09f) ||
@@ -1082,7 +1068,7 @@ namespace SDVMobileControls
                     btns.B == ButtonState.Pressed ||
                     btns.Y == ButtonState.Pressed ||
                     btns.Start == ButtonState.Pressed;
-                if (navUsed && !isThirdPartyMenu)
+                if (navUsed)
                 {
                     IsRightStickMenuCursorActive = false;
                     _menuSyntheticLeftClickFrames = 0;
@@ -1202,10 +1188,16 @@ namespace SDVMobileControls
 
                 // A) R-Stick free cursor clicks on 3rd-party mod menus (GMCM, CJB, Chests Anywhere, UIIS2 popups)
                 //    OR non-vanilla areas inside GameMenu (UI Info Suite 2 Calendar & Help Wanted Quest icons!)
+                //    Bug #18: On 3rd-party menus, ONLY intercept A/X into mouse clicks when R-Stick cursor is actively steering
+                //    (or R3 clicked); otherwise let A/X flow natively to receiveGamePadButton (StardewUI, Better Chests, Better Crafting, GMCM)!
                 GameMenu gmMod = rawMenu as GameMenu;
                 bool isNonVanillaGameMenuSpot = gmMod != null && IsRightStickMenuCursorActive && !IsPointOnVanillaInventoryControl(gmMod, uiPt) && GetHeldItemInMenu(rawMenu) == null;
-                if (isThirdPartyMenu || isNonVanillaGameMenuSpot)
+                bool thirdPartyMouseActive = isThirdPartyMenu && (IsRightStickMenuCursorActive || r3Rising || _rStickModHoldLeftDown || _rStickModHoldRightDown);
+                if (thirdPartyMouseActive || isNonVanillaGameMenuSpot)
                 {
+                    if (r3Rising && isThirdPartyMenu)
+                        IsRightStickMenuCursorActive = true;
+
                     if (IsRightStickMenuCursorActive)
                     {
                         try
@@ -1217,7 +1209,7 @@ namespace SDVMobileControls
                         catch { }
                     }
 
-                    if (isThirdPartyMenu)
+                    if (thirdPartyMouseActive)
                     {
                         // Hold-capable real mouse button synthesis so GMCM sliders, checkboxes, dropdowns & scrollbars work!
                         if (aRising || r3Rising)

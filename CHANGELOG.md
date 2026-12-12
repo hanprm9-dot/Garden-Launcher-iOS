@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.6] — 2026-12-12
+
+- **Harmony, Mod Audio & ARM64 JIT (`#1, #3, #6, #9, #11, #33–#35, #37`)**:
+  - Bundled native `stb_vorbis` `.ogg` decoder (`v3-monogame.dll` + `SDVModGarden`) for Stardew Valley Expanded & custom mod music, plus `[HarmonyReversePatch]` 0% JIT parity, SpaceCore custom monster QuickSave preservation, and consumer-aware IL sanitization.
+  - Upgraded ARM64 JIT Harmony patching to 3-step CMODX `B #0` protocol with `±120 MB` trampoline scan & exact `(orig_method, orig_code)` matching, and upgraded the iOS 26/27 TXM pool to 4,096 slots with 3-way coalescing & cascading bump shrink.
+- **Mod Compatibility & Zero-Conflict Gameplay (`#2, #4, #5, #7, #8, #10, #12–#18, #38, #40–#51`)**:
+  - Routed chests, custom-currency shops, `GỌP`/`XẾP`, and Special Order DropBoxes through native `ItemGrabMenu`/`ShopMenu` callbacks for full **Better Chests**, **Expanded Storage**, **Convenient Inventory**, **UI Info Suite 2**, **Toolbar Icons**, **Fishing mods**, **Mail Framework Mod**, and **Content Patcher** map reload compatibility.
+  - Replaced global `takingMapScreenshot` & `Game1.hudMessages.Clear()` hacks with targeted Harmony hooks, fixed `DayTimeMoneyBox` & `MobileMinigamePad` Safe Area sync, Level-Up profession clicks, Auto-Tool/Combat mod awareness, furniture pickup/drag, and Tap-to-Move adjacent walk fallthrough.
+- **Launcher Utilities, Controls & Co-op LAN (`#19–#32, #36, #39`)**:
+  - Added UTF-8 boundary-safe Vietnamese keyboard copying, complete Edit Layout Cancel rollback (`LayoutMagnet` + `CustomKeys`), recursive Save import/export with abort-on-backup-error, `.garden/locale_clones.json` hash tracking, multi-submod JSON5/UTF-16 Config Editor, JIT-aware update check, and 32 MB LZ4 Co-op OOM protection.
+
+---
+
 ## [3.0.5] — 2026-12-11
 
 - **ARM64 JIT Multi-Core & Memory Hardening (A10–A19 / M1–M4, iOS 16–27+)**:

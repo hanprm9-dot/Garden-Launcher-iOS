@@ -67,8 +67,104 @@ namespace SDVMobileControls
         public MobileSaveSlotManager(string modDir, IMonitor monitor)
         {
             _monitor = monitor;
-            _slotsRoot = Path.Combine(modDir, "SaveSlots");
+            // Bug #19: Store SaveSlots outside Mods/ inside Documents/.garden/SaveSlots/
+            // so SMAPI does not scan them and deleting/updating SDVMobileControls never wipes 20 save slots!
+            string docs = Environment.GetFolderPath(Environment.SpecialFolder.Personal);
+            string gardenSlots = !string.IsNullOrEmpty(docs)
+                ? Path.Combine(docs, ".garden", "SaveSlots")
+                : Path.Combine(modDir, "SaveSlots");
+            _slotsRoot = gardenSlots;
             try { Directory.CreateDirectory(_slotsRoot); } catch { }
+
+            string legacySlots = !string.IsNullOrEmpty(modDir) ? Path.Combine(modDir, "SaveSlots") : null;
+            if (!string.IsNullOrEmpty(legacySlots) &&
+                !string.Equals(Path.GetFullPath(legacySlots), Path.GetFullPath(_slotsRoot), StringComparison.OrdinalIgnoreCase) &&
+                Directory.Exists(legacySlots))
+            {
+                try
+                {
+                    MigrateDirectoryMerge(legacySlots, _slotsRoot);
+                    Directory.Delete(legacySlots, recursive: true);
+                }
+                catch { }
+            }
+        }
+
+        private static void MigrateDirectoryMerge(string srcDir, string dstDir)
+        {
+            Directory.CreateDirectory(dstDir);
+            foreach (string f in Directory.GetFiles(srcDir))
+            {
+                string dstFile = Path.Combine(dstDir, Path.GetFileName(f));
+                if (!File.Exists(dstFile))
+                    File.Copy(f, dstFile, overwrite: false);
+            }
+            foreach (string sub in Directory.GetDirectories(srcDir))
+            {
+                MigrateDirectoryMerge(sub, Path.Combine(dstDir, Path.GetFileName(sub)));
+            }
+        }
+
+        private static int CopyDirectoryRecursive(string srcDir, string dstDir, bool skipTempOld)
+        {
+            Directory.CreateDirectory(dstDir);
+            int copied = 0;
+            foreach (string src in Directory.GetFiles(srcDir))
+            {
+                string fn = Path.GetFileName(src);
+                if (skipTempOld && (fn.EndsWith("_old", StringComparison.OrdinalIgnoreCase) ||
+                                    fn.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
+                                    fn.EndsWith(".restore_tmp", StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                string dst = Path.Combine(dstDir, fn);
+                string tmp = dst + ".restore_tmp";
+                File.Copy(src, tmp, overwrite: true);
+                File.Move(tmp, dst, overwrite: true);
+                copied++;
+            }
+            foreach (string sub in Directory.GetDirectories(srcDir))
+            {
+                string dn = Path.GetFileName(sub);
+                if (string.IsNullOrEmpty(dn) || dn.StartsWith(".", StringComparison.Ordinal))
+                    continue;
+                copied += CopyDirectoryRecursive(sub, Path.Combine(dstDir, dn), skipTempOld);
+            }
+            return copied;
+        }
+
+        private static void CleanStaleTargetEntries(string snapDir, string targetDir)
+        {
+            try
+            {
+                foreach (string f in Directory.GetFiles(targetDir))
+                {
+                    string fn = Path.GetFileName(f);
+                    if (fn.EndsWith("_old", StringComparison.OrdinalIgnoreCase) ||
+                        fn.EndsWith("_svbak", StringComparison.OrdinalIgnoreCase) ||
+                        fn.StartsWith(".", StringComparison.Ordinal))
+                        continue;
+                    if (!File.Exists(Path.Combine(snapDir, fn)))
+                    {
+                        try { File.Delete(f); } catch { }
+                    }
+                }
+                foreach (string sub in Directory.GetDirectories(targetDir))
+                {
+                    string dn = Path.GetFileName(sub);
+                    if (string.IsNullOrEmpty(dn) || dn.StartsWith(".", StringComparison.Ordinal))
+                        continue;
+                    string snapSub = Path.Combine(snapDir, dn);
+                    if (!Directory.Exists(snapSub))
+                    {
+                        try { Directory.Delete(sub, recursive: true); } catch { }
+                    }
+                    else
+                    {
+                        CleanStaleTargetEntries(snapSub, sub);
+                    }
+                }
+            }
+            catch { }
         }
 
         public IReadOnlyList<SaveSlotInfo> GetSlotsForCurrentSave(bool forceRefresh = false)
@@ -177,23 +273,11 @@ namespace SDVMobileControls
                 string filesDir = Path.Combine(slotDir, "save_files");
                 if (Directory.Exists(filesDir))
                 {
-                    foreach (string oldFile in Directory.GetFiles(filesDir))
-                    {
-                        try { File.Delete(oldFile); } catch { }
-                    }
+                    try { Directory.Delete(filesDir, recursive: true); } catch { }
                 }
                 Directory.CreateDirectory(filesDir);
 
-                int copied = 0;
-                foreach (string src in Directory.GetFiles(saveDir))
-                {
-                    string fn = Path.GetFileName(src);
-                    if (fn.EndsWith("_old", StringComparison.OrdinalIgnoreCase) || fn.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    File.Copy(src, Path.Combine(filesDir, fn), overwrite: true);
-                    copied++;
-                }
-
+                int copied = CopyDirectoryRecursive(saveDir, filesDir, skipTempOld: true);
                 if (copied == 0)
                     return false;
 
@@ -258,15 +342,9 @@ namespace SDVMobileControls
                     return false;
                 }
 
-                // 1. Copy snapshot save XMLs back into the live character save folder
-                foreach (string src in snapFiles)
-                {
-                    string fn = Path.GetFileName(src);
-                    string dst = Path.Combine(targetSaveDir, fn);
-                    string tmp = dst + ".restore_tmp";
-                    File.Copy(src, tmp, overwrite: true);
-                    File.Move(tmp, dst, overwrite: true);
-                }
+                // 1. Copy snapshot save XMLs & mod subdirectories recursively, and clean stale later-day entries
+                CopyDirectoryRecursive(filesDir, targetSaveDir, skipTempOld: false);
+                CleanStaleTargetEntries(filesDir, targetSaveDir);
 
                 // 2. Restore snapshot quicksave.json (or synthesize clean morning/slot state and NEVER leave a stale newer liveQs!)
                 if (!string.IsNullOrEmpty(liveQs))

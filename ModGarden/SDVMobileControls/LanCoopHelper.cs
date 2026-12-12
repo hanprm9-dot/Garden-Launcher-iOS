@@ -528,9 +528,19 @@ namespace SDVMobileControls
             if (string.IsNullOrWhiteSpace(host)) return;
             try
             {
-                if (IPAddress.TryParse(host, out IPAddress ip) && ip.AddressFamily == AddressFamily.InterNetwork)
+                string trimmed = host.Trim();
+                int port = StardewLanPort;
+                int colon = trimmed.LastIndexOf(':');
+                if (colon > 0 && trimmed.IndexOf(':') == colon)
                 {
-                    TrySendProbeIp(udp, ip);
+                    string portPart = trimmed.Substring(colon + 1);
+                    if (int.TryParse(portPart, out int p) && p > 0 && p <= 65535)
+                        port = p;
+                    trimmed = trimmed.Substring(0, colon);
+                }
+                if (IPAddress.TryParse(trimmed, out IPAddress ip) && ip.AddressFamily == AddressFamily.InterNetwork)
+                {
+                    udp.Send(LidgrenDiscoveryPacket, LidgrenDiscoveryPacket.Length, new IPEndPoint(ip, port));
                 }
             }
             catch { }
@@ -722,12 +732,15 @@ namespace SDVMobileControls
                 Vector2 tl = fnUiToVp(new Point(cm.xPositionOnScreen + 28, cm.yPositionOnScreen + 28));
                 Vector2 br = fnUiToVp(new Point(cm.xPositionOnScreen + cm.width - 28, cm.yPositionOnScreen + cm.height - 22));
 
-                // Find bottom of occupied vanilla Join slots (typically only slot 0 "Join LAN Game...")
+                // Find bottom of ALL occupied vanilla Join slots (so >=3 rooms are never covered by the Radar panel!)
                 int occupiedSlots = 1;
                 try
                 {
                     if (cm.MenuSlots != null && cm.MenuSlots.Count > 0)
-                        occupiedSlots = Math.Min(cm.MenuSlots.Count, 2);
+                    {
+                        int visCap = cm.slotButtons != null && cm.slotButtons.Count > 0 ? cm.slotButtons.Count : 4;
+                        occupiedSlots = Math.Min(cm.MenuSlots.Count, visCap);
+                    }
                 }
                 catch { }
 
@@ -749,9 +762,22 @@ namespace SDVMobileControls
 
                 int pX = Math.Clamp((int)tl.X, safeLeftPx + 16, vpW - 260);
                 int pRight = Math.Clamp((int)br.X, pX + 240, vpW - safeRightPx - 16);
-                int pY = Math.Clamp(slotBottomVpY, topY + pillH + 14, vpH - 120);
-                int pBottom = Math.Clamp((int)br.Y, pY + 100, vpH - 16);
-                boxVp = new Rectangle(pX, pY, pRight - pX, pBottom - pY);
+                int availH = (int)br.Y - slotBottomVpY;
+                if (availH < 92)
+                {
+                    // Vanilla Join list already fills the menu -> dock compact Radar strip below the menu or hide to avoid overlap!
+                    int belowY = (int)br.Y + 8;
+                    if (vpH - belowY >= 92)
+                        boxVp = new Rectangle(pX, belowY, pRight - pX, vpH - belowY - 8);
+                    else
+                        return;
+                }
+                else
+                {
+                    int pY = Math.Clamp(slotBottomVpY, topY + pillH + 14, vpH - 120);
+                    int pBottom = Math.Clamp((int)br.Y, pY + 92, vpH - 16);
+                    boxVp = new Rectangle(pX, pY, pRight - pX, pBottom - pY);
+                }
             }
             else
             {

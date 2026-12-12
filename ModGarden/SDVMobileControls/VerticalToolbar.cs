@@ -45,6 +45,9 @@ namespace SDVMobileControls
         public float VisibleRows => _visibleRows;
         public int SlotSize => _slotSize;
 
+        public static bool ShouldHideVanillaToolbar { get; private set; }
+        public static bool HarmonyToolbarHookActive { get; set; }
+
         public void ResetTouch()
         {
             _touchId = -1;
@@ -54,6 +57,7 @@ namespace SDVMobileControls
 
         public void ClearCachedToolbar()
         {
+            ShouldHideVanillaToolbar = false;
             _hiddenPcToolbar = null;
             _scrollVel = 0f;
             ResetTouch();
@@ -61,10 +65,28 @@ namespace SDVMobileControls
 
         public void SyncHorizontalToolbarVisibility(bool useVertical)
         {
+            ShouldHideVanillaToolbar = useVertical;
             var menus = Game1.onScreenMenus;
             if (menus == null)
                 return;
 
+            // Bug #8 [HIGH]: When real Harmony is active, keep vanilla Toolbar inside Game1.onScreenMenus
+            // so Toolbar Icons / UI Info Suite 2 / Bigger Backpack / Experience Bars continue to find it!
+            if (HarmonyToolbarHookActive)
+            {
+                if (_hiddenPcToolbar != null)
+                {
+                    bool alreadyPresent = false;
+                    for (int i = 0; i < menus.Count; i++)
+                        if (menus[i] is Toolbar) { alreadyPresent = true; break; }
+                    if (!alreadyPresent)
+                        menus.Insert(0, _hiddenPcToolbar);
+                    _hiddenPcToolbar = null;
+                }
+                return;
+            }
+
+            // Safe Mode fallback (Harmony OFF): temporarily detach Toolbar
             if (useVertical)
             {
                 for (int i = menus.Count - 1; i >= 0; i--)
@@ -218,10 +240,14 @@ namespace SDVMobileControls
                     return true;
                 }
 
-                // Released
-                if (!_touchDragged && _tappedSlot >= 0 && _tappedSlot < maxItems && Game1.player != null)
+                // Released (Bug #21: never swap active tool mid-swing, mid-eating, or mid-fishing!)
+                Farmer who = Game1.player;
+                bool busyFishing = who?.CurrentTool is StardewValley.Tools.FishingRod fr &&
+                    (fr.isFishing || fr.isCasting || fr.isTimingCast || fr.isReeling || fr.pullingOutOfWater || fr.fishCaught);
+                if (!_touchDragged && _tappedSlot >= 0 && _tappedSlot < maxItems && who != null &&
+                    !who.UsingTool && !who.isEating && !busyFishing)
                 {
-                    Game1.player.CurrentToolIndex = _tappedSlot;
+                    who.CurrentToolIndex = _tappedSlot;
                     selectedItem = true;
                     _scrollVel = 0f;
                     try { Game1.playSound("stoneStep"); } catch { }
@@ -332,6 +358,10 @@ namespace SDVMobileControls
 
             var gd = sb.GraphicsDevice;
             Rectangle prevScissor = gd != null ? gd.ScissorRectangle : Rectangle.Empty;
+            BlendState prevBlend = gd?.BlendState ?? BlendState.AlphaBlend;
+            SamplerState prevSampler = (gd?.SamplerStates != null) ? (gd.SamplerStates[0] ?? SamplerState.PointClamp) : SamplerState.PointClamp;
+            DepthStencilState prevDepth = gd?.DepthStencilState;
+            RasterizerState prevRaster = gd?.RasterizerState;
             bool endedOrig = false;
             bool customBatch = false;
             if (gd != null)
@@ -374,7 +404,7 @@ namespace SDVMobileControls
                             try
                             {
                                 gd.ScissorRectangle = prevScissor;
-                                sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, null, null);
+                                sb.Begin(SpriteSortMode.Deferred, prevBlend, prevSampler, prevDepth, prevRaster);
                                 endedOrig = false;
                             }
                             catch { }
@@ -457,7 +487,7 @@ namespace SDVMobileControls
                     {
                         if (customBatch) sb.End();
                         gd.ScissorRectangle = prevScissor;
-                        sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, null, null);
+                        sb.Begin(SpriteSortMode.Deferred, prevBlend, prevSampler, prevDepth, prevRaster);
                     }
                     catch { }
                 }

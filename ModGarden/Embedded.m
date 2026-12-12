@@ -2951,6 +2951,13 @@ static inline BOOL sdvIsJitGuideMode(void) {
     self.hapticTimer = nil;
 }
 
+-(void)endBackgroundSaveGuardIfMatches:(UIBackgroundTaskIdentifier)expectedId {
+    if (expectedId != UIBackgroundTaskInvalid && self.bgSaveTaskId == expectedId) {
+        self.bgSaveTaskId = UIBackgroundTaskInvalid;
+        [UIApplication.sharedApplication endBackgroundTask:expectedId];
+    }
+}
+
 -(void)endBackgroundSaveGuardIfNeeded {
     if (self.bgSaveTaskId != UIBackgroundTaskInvalid) {
         UIBackgroundTaskIdentifier tid = self.bgSaveTaskId;
@@ -2967,12 +2974,15 @@ static inline BOOL sdvIsJitGuideMode(void) {
     // Protect any active end-of-day XML serialization or QuickSave write when user swipes Home!
     if (self.bgSaveTaskId == UIBackgroundTaskInvalid) {
         __weak typeof(self) weakSelf = self;
-        self.bgSaveTaskId = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"GardenSaveFlushGuard" expirationHandler:^{
-            [weakSelf endBackgroundSaveGuardIfNeeded];
+        __block UIBackgroundTaskIdentifier startedTaskId = UIBackgroundTaskInvalid;
+        startedTaskId = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"GardenSaveFlushGuard" expirationHandler:^{
+            [weakSelf endBackgroundSaveGuardIfMatches:startedTaskId];
         }];
-        if (self.bgSaveTaskId != UIBackgroundTaskInvalid) {
+        self.bgSaveTaskId = startedTaskId;
+        if (startedTaskId != UIBackgroundTaskInvalid) {
+            UIBackgroundTaskIdentifier expectedTaskId = startedTaskId;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                [weakSelf endBackgroundSaveGuardIfNeeded];
+                [weakSelf endBackgroundSaveGuardIfMatches:expectedTaskId];
             });
         }
     }
@@ -4398,7 +4408,16 @@ static SDVKeyboardAlertWindow *gSdvKbWindow = nil;
     tf.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 1)];
     tf.leftViewMode = UITextFieldViewModeAlways;
     tf.autocorrectionType = UITextAutocorrectionTypeNo;
-    tf.autocapitalizationType = UITextAutocapitalizationTypeWords;
+    tf.smartQuotesType = UITextSmartQuotesTypeNo;
+    tf.smartDashesType = UITextSmartDashesTypeNo;
+    NSString *titleLo = (self.promptTitle ?: @"").lowercaseString;
+    if ([titleLo containsString:@"ip"] || [titleLo containsString:@"address"] || [titleLo containsString:@"host"] ||
+        [titleLo containsString:@"code"] || [titleLo containsString:@"chat"] || [titleLo containsString:@"search"] ||
+        [titleLo containsString:@"tìm"] || [titleLo containsString:@"lệnh"] || [titleLo containsString:@"command"]) {
+        tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    } else {
+        tf.autocapitalizationType = UITextAutocapitalizationTypeSentences;
+    }
     tf.returnKeyType = UIReturnKeyDone;
     tf.clearButtonMode = UITextFieldViewModeWhileEditing;
     tf.delegate = self;
@@ -4465,8 +4484,9 @@ static SDVKeyboardAlertWindow *gSdvKbWindow = nil;
 -(void)finishSubmitted:(BOOL)submitted {
     if (self.finishedOnce) return;
     self.finishedOnce = YES;
-    NSString *val = self.tf.text ?: @"";
+    // Commit any active Vietnamese/CJK IME marked text BEFORE reading tf.text!
     [self.tf resignFirstResponder];
+    NSString *val = self.tf.text ?: @"";
     if (self.onDone) self.onDone(submitted, val);
 }
 
@@ -4479,18 +4499,31 @@ static SDVKeyboardAlertWindow *gSdvKbWindow = nil;
 }
 @end
 
+static void sdvCopyUtf8Safe(char *dst, size_t dstCap, const char *src) {
+    if (!dst || dstCap == 0) return;
+    if (!src) { dst[0] = 0; return; }
+    size_t maxBytes = dstCap - 1;
+    size_t len = strlen(src);
+    if (len <= maxBytes) {
+        memcpy(dst, src, len);
+        dst[len] = 0;
+        return;
+    }
+    // Truncate cleanly on UTF-8 character boundary (never split multi-byte Vietnamese/Unicode sequences!)
+    size_t cut = maxBytes;
+    while (cut > 0 && (((unsigned char)src[cut] & 0xC0) == 0x80)) {
+        cut--;
+    }
+    memcpy(dst, src, cut);
+    dst[cut] = 0;
+}
+
 static void sdvKbFinishOnMain(int finalState, NSString *text) {
     os_unfair_lock_lock(&gSdvKbLock);
     if (gSdvKbState == 1) {
         gSdvKbState = finalState;
         if (finalState == 2 && text) {
-            const char *u = text.UTF8String;
-            if (u) {
-                strncpy(gSdvKbResult, u, sizeof(gSdvKbResult) - 1);
-                gSdvKbResult[sizeof(gSdvKbResult) - 1] = 0;
-            } else {
-                gSdvKbResult[0] = 0;
-            }
+            sdvCopyUtf8Safe(gSdvKbResult, sizeof(gSdvKbResult), text.UTF8String);
         } else {
             gSdvKbResult[0] = 0;
         }
@@ -4526,8 +4559,7 @@ int sdv_kb_poll(char *outUtf8, int outCap) {
     int st = gSdvKbState;
     if (st == 2) {
         if (outUtf8 && outCap > 0) {
-            strncpy(outUtf8, gSdvKbResult, (size_t)(outCap - 1));
-            outUtf8[outCap - 1] = 0;
+            sdvCopyUtf8Safe(outUtf8, (size_t)outCap, gSdvKbResult);
         }
         gSdvKbResult[0] = 0;
         gSdvKbState = 0;
@@ -4537,6 +4569,93 @@ int sdv_kb_poll(char *outUtf8, int outCap) {
     }
     os_unfair_lock_unlock(&gSdvKbLock);
     return st;
+}
+
+// =========================================================================
+// Native Ogg Vorbis Decoder Bridge (stb_vorbis.c) for Modded .ogg Audio (Bug #9)
+// =========================================================================
+extern int stb_vorbis_decode_filename(const char *filename, int *channels, int *sample_rate, short **output);
+
+__attribute__((visibility("default")))
+void *sdv_decode_ogg_file(const char *path, int *outRate, int *outChannels, int *outByteLen) {
+    if (!path || !path[0] || !outRate || !outChannels || !outByteLen) return NULL;
+    *outRate = 22050;
+    *outChannels = 1;
+    *outByteLen = 0;
+
+    int ch = 0, sr = 0;
+    short *pcm = NULL;
+    int frames = stb_vorbis_decode_filename(path, &ch, &sr, &pcm);
+    if (frames <= 0 || !pcm || ch < 1 || sr < 8000) {
+        if (pcm) free(pcm);
+        return NULL;
+    }
+
+    // Clamp >2 channels to stereo
+    if (ch > 2) {
+        short *stereo = (short *)malloc((size_t)frames * 2 * sizeof(short));
+        if (!stereo) { free(pcm); return NULL; }
+        for (int i = 0; i < frames; i++) {
+            stereo[i * 2]     = pcm[(size_t)i * (size_t)ch];
+            stereo[i * 2 + 1] = pcm[(size_t)i * (size_t)ch + 1];
+        }
+        free(pcm);
+        pcm = stereo;
+        ch = 2;
+    }
+
+    // iOS Jetsam RAM guard: long BGM tracks (>15s) downsample to 22kHz Mono (~2.5 MB/min vs ~10.5 MB/min stereo 44kHz)
+    double durSec = (double)frames / (double)sr;
+    if (durSec > 15.0 && (ch == 2 || sr > 24000)) {
+        int decimate = (sr > 24000) ? 2 : 1;
+        int newFrames = frames / decimate;
+        if (newFrames > 0) {
+            short *compact = (short *)malloc((size_t)newFrames * sizeof(short));
+            if (compact) {
+                for (int i = 0; i < newFrames; i++) {
+                    int32_t acc = 0;
+                    int cnt = 0;
+                    for (int d = 0; d < decimate; d++) {
+                        size_t fi = (size_t)(i * decimate + d);
+                        if (ch == 2) {
+                            acc += (int32_t)pcm[fi * 2] + (int32_t)pcm[fi * 2 + 1];
+                            cnt += 2;
+                        } else {
+                            acc += (int32_t)pcm[fi];
+                            cnt += 1;
+                        }
+                    }
+                    compact[i] = (short)(acc / cnt);
+                }
+                free(pcm);
+                pcm = compact;
+                frames = newFrames;
+                sr /= decimate;
+                ch = 1;
+            }
+        }
+    }
+
+    // Hard 24 MB cap aligned to frame boundary (ch * 2 bytes)
+    const size_t maxBytes = 24u * 1024u * 1024u;
+    size_t frameBytes = (size_t)ch * sizeof(short);
+    size_t totalBytes = (size_t)frames * frameBytes;
+    if (totalBytes > maxBytes) {
+        totalBytes = (maxBytes / frameBytes) * frameBytes;
+    }
+    if (totalBytes < 4) {
+        free(pcm);
+        return NULL;
+    }
+    *outRate = sr;
+    *outChannels = ch;
+    *outByteLen = (int)totalBytes;
+    return pcm;
+}
+
+__attribute__((visibility("default")))
+void sdv_free_ogg_pcm(void *ptr) {
+    if (ptr) free(ptr);
 }
 
 __attribute__((visibility("default")))

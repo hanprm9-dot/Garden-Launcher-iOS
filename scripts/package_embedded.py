@@ -188,7 +188,7 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
         prepare_binary(fw/FRAMEWORK, sig_capacity=48*1024)
         (fw/"Info.plist").write_bytes(plistlib.dumps(dict(CFBundleExecutable=FRAMEWORK,
             CFBundleName=FRAMEWORK,CFBundleIdentifier="dev.stardewmobile.gardenkit",
-            CFBundlePackageType="FMWK",CFBundleVersion="30005",CFBundleShortVersionString="3.0.5",
+            CFBundlePackageType="FMWK",CFBundleVersion="30006",CFBundleShortVersionString="3.0.6",
             MinimumOSVersion=min_ios,CFBundleSupportedPlatforms=["iPhoneOS"])))
         # Remove stale debug get-task-allow archived-expanded-entitlements.xcent (can conflict with Enterprise/TXM signers on iOS 26/27)
         stale_xcent = app / "archived-expanded-entitlements.xcent"
@@ -215,14 +215,14 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
         if host_dll:
             (app/"SDViOS.dll").write_bytes(Path(host_dll).read_bytes())
             wrote_mg = False
-            for mg_name in ("v7-monogame.dll", "v6-monogame.dll", "v5-monogame.dll"):
+            for mg_name in ("v3-monogame.dll", "v7-monogame.dll", "v6-monogame.dll", "v5-monogame.dll"):
                 mg_candidate = Path(host_dll).parent / mg_name
                 if mg_candidate.is_file():
                     (app/"MonoGame.Framework.dll").write_bytes(mg_candidate.read_bytes())
                     wrote_mg = True
                     break
             if not wrote_mg:
-                raise FileNotFoundError(f"Missing patched MonoGame.Framework.dll (v7-monogame.dll) beside {host_dll}")
+                raise FileNotFoundError(f"Missing patched MonoGame.Framework.dll (v3-monogame.dll / v7-monogame.dll) beside {host_dll}")
             # Deploy v3.0.1 real patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/
             harm_candidate = Path(host_dll).parent / "v3-0Harmony.dll"
             mm_candidate = Path(host_dll).parent / "v3-MonoMod.Common.dll"
@@ -254,8 +254,8 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
         ls_env["MONO_GC_PARAMS"] = "nursery-size=4m,evacuation-threshold=66"
         info.update(
             MinimumOSVersion=min_ios,
-            CFBundleShortVersionString="3.0.5",
-            CFBundleVersion="30005",
+            CFBundleShortVersionString="3.0.6",
+            CFBundleVersion="30006",
             UIFileSharingEnabled=True,
             LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,

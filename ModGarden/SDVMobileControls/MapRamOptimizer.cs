@@ -48,6 +48,9 @@ namespace SDVMobileControls
         // Track every TileSheet.ImageSource ever observed + LRU warp sequence
         private readonly HashSet<string> _knownTileSheetKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, long> _lastUsedSeq = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        // Bug #2 [CRITICAL]: Track background locations whose Maps/* asset was invalidated by Content Patcher/SVE/RSV
+        // (RuntimeSmapiPatcher skips CoreAssetPropagator.PropagateMap for offscreen locations -> reload cleanly on Warp!)
+        private readonly HashSet<string> _dirtyMapLocations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private long _warpSeq;
         private int _flagPollCounter;
         private long _lastWarpPruneMs;
@@ -91,10 +94,58 @@ namespace SDVMobileControls
             EnsureCriticalTexturesIntact(Game1.currentLocation);
         }
 
+        /// <summary>
+        /// Records off-screen GameLocations whose mapPath matches an invalidated Maps/* asset so they reload cleanly on warp (Bug #2).
+        /// </summary>
+        public int MarkInvalidatedMaps(HashSet<string> normalizedAssetNames)
+        {
+            if (!Context.IsWorldReady || normalizedAssetNames == null || normalizedAssetNames.Count == 0)
+                return 0;
+
+            int marked = 0;
+            try
+            {
+                Utility.ForEachLocation(loc =>
+                {
+                    if (loc == null) return true;
+                    string mp = loc.mapPath?.Value;
+                    if (string.IsNullOrEmpty(mp)) return true;
+                    string norm = NormalizeAssetKey(mp);
+                    if (normalizedAssetNames.Contains(norm))
+                    {
+                        if (ReferenceEquals(loc, Game1.currentLocation))
+                        {
+                            // Ensure current location reloads map if CoreAssetPropagator skipped it
+                            try { loc.reloadMap(); } catch { }
+                        }
+                        else if (!string.IsNullOrEmpty(loc.NameOrUniqueName))
+                        {
+                            if (_dirtyMapLocations.Add(loc.NameOrUniqueName))
+                                marked++;
+                        }
+                    }
+                    return true;
+                }, includeInteriors: true, includeGenerated: true);
+            }
+            catch { }
+            return marked;
+        }
+
         public void OnWarped(GameLocation newLocation)
         {
             if (!Context.IsWorldReady || newLocation == null)
                 return;
+            // Bug #2 [CRITICAL]: Reload invalidated background map right as the player enters it!
+            if (!string.IsNullOrEmpty(newLocation.NameOrUniqueName) && _dirtyMapLocations.Remove(newLocation.NameOrUniqueName))
+            {
+                try
+                {
+                    newLocation.reloadMap();
+                    newLocation.updateMap();
+                    _monitor?.Log($"[MapRamOptimizer] Reloaded invalidated dynamic map for '{newLocation.NameOrUniqueName}' on warp.", LogLevel.Trace);
+                }
+                catch { }
+            }
             RecordLocationTileSheets(newLocation);
             EnsureCriticalTexturesIntact(newLocation);
             // Cooldown prevents hitching when stepping rapidly between FarmHouse/Coop/Barn/Shops
@@ -122,6 +173,7 @@ namespace SDVMobileControls
         {
             _knownTileSheetKeys.Clear();
             _lastUsedSeq.Clear();
+            _dirtyMapLocations.Clear();
             _noPortraitNpcNames.Clear();
             _warpSeq = 0;
             _lastWarpPruneMs = 0;

@@ -48,6 +48,9 @@ namespace SDVMobileControls
         private int _aimTouchId = -1;
         private Vector2 _aimVp;
 
+        // Shooting touch for PrairieKing (allows sliding outside diamond radius without stopping fire)
+        private int _shootTouchId = -1;
+
         // Right controls
         private Rectangle _shootUp, _shootDn, _shootLt, _shootRt;
         private Rectangle _bigActionRect;
@@ -91,6 +94,7 @@ namespace SDVMobileControls
             _mousePos = null;
             _joyTouchId = -1;
             _aimTouchId = -1;
+            _shootTouchId = -1;
         }
 
         public void PopulateKeys(HashSet<Keys> targetSet)
@@ -118,10 +122,11 @@ namespace SDVMobileControls
                 targetList.Add(Keys.P);
         }
 
-        public Vector2 Update(ArcadeKind kind, TouchCollection touches, Func<Vector2, Vector2> rawToVp, int vpW, int vpH)
+        public Vector2 Update(ArcadeKind kind, TouchCollection touches, Func<Vector2, Vector2> rawToVp, int vpW, int vpH,
+            int safeLeftPx = 0, int safeTopPx = 0, int safeRightPx = 0)
         {
             _kind = kind;
-            ComputeLayout(vpW, vpH);
+            ComputeLayout(vpW, vpH, safeLeftPx, safeTopPx, safeRightPx);
             _activeKeys.Clear();
             _mouseLeftDown = false;
             _mousePos = null;
@@ -130,6 +135,7 @@ namespace SDVMobileControls
 
             bool sawJoy = false;
             bool sawAim = false;
+            bool sawShoot = false;
             Vector2 stick = Vector2.Zero;
             bool hasPauseBtn = (_kind == ArcadeKind.JunimoKart || _kind == ArcadeKind.PrairieKing);
 
@@ -160,6 +166,8 @@ namespace SDVMobileControls
                         _mousePos = pt;
                         _aimTouchId = -1;
                     }
+                    if (tl.Id == _shootTouchId)
+                        _shootTouchId = -1;
                     continue;
                 }
 
@@ -194,7 +202,7 @@ namespace SDVMobileControls
                     ? (Vector2.Distance(vp, _joyCenter) <= _joyRadius * 1.45f)
                     : (vp.X < vpW * 0.45f);
 
-                if (tl.Id == _joyTouchId || (_joyTouchId < 0 && tl.Id != _aimTouchId && isLeftZone))
+                if (tl.Id == _joyTouchId || (_joyTouchId < 0 && tl.Id != _aimTouchId && tl.Id != _shootTouchId && isLeftZone))
                 {
                     _joyTouchId = tl.Id;
                     sawJoy = true;
@@ -215,7 +223,7 @@ namespace SDVMobileControls
                 // Right-side / World controls
                 if (_kind == ArcadeKind.PrairieKing)
                 {
-                    if (_spcBtnRect.Contains(pt))
+                    if (tl.Id != _shootTouchId && _spcBtnRect.Contains(pt))
                     {
                         _activeKeys.Add(Keys.Space);
                         continue;
@@ -223,13 +231,19 @@ namespace SDVMobileControls
                     Vector2 dCenter = new Vector2((_shootLt.X + _shootRt.Right) * 0.5f, (_shootUp.Y + _shootDn.Bottom) * 0.5f);
                     float dRad = (_shootRt.Right - _shootLt.X) * 0.65f;
                     Vector2 sd = vp - dCenter;
-                    if (sd.Length() <= dRad && sd.Length() >= 14f)
+                    float sLen = sd.Length();
+                    if (tl.Id == _shootTouchId || (_shootTouchId < 0 && sLen <= dRad))
                     {
-                        Vector2 dir = Vector2.Normalize(sd);
-                        if (dir.Y < -0.36f) _activeKeys.Add(Keys.Up);
-                        if (dir.Y > 0.36f) _activeKeys.Add(Keys.Down);
-                        if (dir.X < -0.36f) _activeKeys.Add(Keys.Left);
-                        if (dir.X > 0.36f) _activeKeys.Add(Keys.Right);
+                        _shootTouchId = tl.Id;
+                        sawShoot = true;
+                        if (sLen >= 14f)
+                        {
+                            Vector2 dir = sd / sLen;
+                            if (dir.Y < -0.36f) _activeKeys.Add(Keys.Up);
+                            if (dir.Y > 0.36f) _activeKeys.Add(Keys.Down);
+                            if (dir.X < -0.36f) _activeKeys.Add(Keys.Left);
+                            if (dir.X > 0.36f) _activeKeys.Add(Keys.Right);
+                        }
                     }
                 }
                 else if (_kind == ArcadeKind.CraneGame)
@@ -277,16 +291,21 @@ namespace SDVMobileControls
             {
                 _aimTouchId = -1;
             }
+            if (!sawShoot)
+            {
+                _shootTouchId = -1;
+            }
 
             return stick;
         }
 
-        public void Draw(SpriteBatch sb, Texture2D pixel, Texture2D circle, Texture2D ring, PadBridge br, int vpW, int vpH)
+        public void Draw(SpriteBatch sb, Texture2D pixel, Texture2D circle, Texture2D ring, PadBridge br, int vpW, int vpH,
+            int safeLeftPx = 0, int safeTopPx = 0, int safeRightPx = 0)
         {
             if (_kind == ArcadeKind.None || sb == null || pixel == null)
                 return;
 
-            ComputeLayout(vpW, vpH);
+            ComputeLayout(vpW, vpH, safeLeftPx, safeTopPx, safeRightPx);
             int fs = Math.Max(1, vpH / 300);
 
             // ESC pixel button top-left
@@ -333,22 +352,27 @@ namespace SDVMobileControls
             }
         }
 
-        private void ComputeLayout(int vpW, int vpH)
+        private void ComputeLayout(int vpW, int vpH, int safeLeftPx = 0, int safeTopPx = 0, int safeRightPx = 0)
         {
             float unit = Math.Min(vpW, vpH);
             _joyRadius = Math.Clamp(unit * 0.12f, 52f, unit * 0.18f);
-            _joyCenter = new Vector2(vpW * 0.14f, vpH * 0.72f);
+            float joyX = Math.Max(vpW * 0.14f, safeLeftPx + _joyRadius + 16f);
+            _joyCenter = new Vector2(joyX, vpH * 0.72f);
             if (_joyTouchId < 0) _joyKnob = _joyCenter;
 
             int escH = (int)Math.Clamp(unit * 0.062f, 32f, 56f);
             int escW = (int)(escH * 1.9f);
-            _escBtnRect = new Rectangle((int)(vpW * 0.05f), (int)(vpH * 0.03f), escW, escH);
+            int escX = Math.Max((int)(vpW * 0.05f), safeLeftPx + 14);
+            int escY = Math.Max((int)(vpH * 0.03f), safeTopPx + 12);
+            _escBtnRect = new Rectangle(escX, escY, escW, escH);
             int pW = (int)(escH * 2.2f);
             _pauseBtnRect = new Rectangle(_escBtnRect.Right + Math.Max(8, escH / 4), _escBtnRect.Y, pW, escH);
 
             int btnS = (int)Math.Clamp(unit * 0.115f, 44f, 88f);
             int gap = Math.Max(8, btnS / 5);
-            int cx = (int)(vpW * 0.84f);
+            int rightBound = Math.Max(vpW / 2, vpW - safeRightPx - 14);
+            int halfDiamond = btnS + btnS / 2 + gap / 2;
+            int cx = Math.Min((int)(vpW * 0.84f), rightBound - halfDiamond);
             int cy = (int)(vpH * 0.68f);
 
             _shootUp = new Rectangle(cx - btnS / 2, cy - btnS - gap / 2, btnS, btnS);
@@ -361,7 +385,8 @@ namespace SDVMobileControls
             _spcBtnRect = new Rectangle(cx - spcW / 2, _shootUp.Y - spcH - gap * 2, spcW, spcH);
 
             int bigS = (int)Math.Clamp(unit * 0.20f, 76f, 150f);
-            _bigActionRect = new Rectangle((int)(vpW * 0.82f) - bigS / 2, (int)(vpH * 0.72f) - bigS / 2, bigS, bigS);
+            int bigCx = Math.Min((int)(vpW * 0.82f), rightBound - bigS / 2);
+            _bigActionRect = new Rectangle(bigCx - bigS / 2, (int)(vpH * 0.72f) - bigS / 2, bigS, bigS);
         }
     }
 }

@@ -139,6 +139,8 @@ namespace SDVMobileControls
             return result;
         }
 
+        private const int MaxDecompressedBytes = 32 * 1024 * 1024;
+
         public byte[] DecompressBytes(byte[] data)
         {
             if (data == null || data.Length == 0 || data[0] != CompressionMarker)
@@ -147,17 +149,22 @@ namespace SDVMobileControls
             if (data.Length < HeaderSize)
                 throw new InvalidDataException($"Truncated LZ4 packet header ({data.Length} bytes).");
 
+            int compLen = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(1, 4));
             int origLen = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(5, 4));
-            if (origLen < 0)
-                throw new InvalidDataException($"Invalid LZ4 uncompressed length: {origLen}.");
+            if (origLen < 0 || origLen > MaxDecompressedBytes)
+                throw new InvalidDataException($"Invalid LZ4 uncompressed length: {origLen} (max {MaxDecompressedBytes}).");
+            int availComp = data.Length - HeaderSize;
+            int srcLen = (compLen > 0 && compLen <= availComp) ? compLen : availComp;
+            if (compLen < 0 || compLen > availComp)
+                throw new InvalidDataException($"Invalid LZ4 compressed length: {compLen} (avail={availComp}).");
 
             byte[] output = new byte[origLen];
             if (origLen == 0)
                 return output;
 
-            int decoded = DecodeBlock(data, HeaderSize, data.Length - HeaderSize, output, 0, origLen);
+            int decoded = DecodeBlock(data, HeaderSize, srcLen, output, 0, origLen);
             if (decoded < 0)
-                throw new InvalidDataException($"LZ4 block decompression failed (srcLen={data.Length - HeaderSize}, expectedDst={origLen}).");
+                throw new InvalidDataException($"LZ4 block decompression failed (srcLen={srcLen}, expectedDst={origLen}).");
 
             return output;
         }
@@ -185,7 +192,7 @@ namespace SDVMobileControls
 
             int compLen = BinaryPrimitives.ReadInt32LittleEndian(hdr.AsSpan(0, 4));
             int origLen = BinaryPrimitives.ReadInt32LittleEndian(hdr.AsSpan(4, 4));
-            if (compLen < 0 || origLen < 0)
+            if (compLen < 0 || origLen < 0 || compLen > MaxDecompressedBytes || origLen > MaxDecompressedBytes)
                 throw new InvalidDataException($"Invalid LZ4 stream header (compLen={compLen}, origLen={origLen}).");
 
             byte[] compBuf = new byte[compLen];

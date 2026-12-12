@@ -547,9 +547,12 @@ static NSDictionary *sdvImportSavesFromURLs(NSArray<NSURL *> *urls, NSString *do
                 NSString *bkDir = join(backupRoot, [NSString stringWithFormat:@"%@_%@", canonical, ts]);
                 removeItem(bkDir);
                 NSError *me = nil;
-                [fm() moveItemAtPath:dstDir toPath:bkDir error:&me];
-                if (me) removeItem(dstDir);
-                else backupCount++;
+                if (![fm() moveItemAtPath:dstDir toPath:bkDir error:&me]) {
+                    // NEVER delete user's existing save if backup failed!
+                    [notes addObject:[NSString stringWithFormat:SDVL(@"skipped %@ (backup failed: %@)", @"bỏ qua %@ (lỗi sao lưu bản cũ: %@)"), canonical, me.localizedDescription ?: @"IO"]];
+                    continue;
+                }
+                backupCount++;
             }
             mkdirs(dstDir);
 
@@ -559,13 +562,18 @@ static NSDictionary *sdvImportSavesFromURLs(NSArray<NSURL *> *urls, NSString *do
                 writeFile(cleanInfo, join(dstDir, @"SaveGameInfo"));
             }
 
-            // Restore companion QuickSave JSON + any mod-specific companion files inside the save folder!
+            // Restore companion QuickSave JSON + any mod-specific companion files & subdirectories inside the save folder!
             NSString *mainFileLow = mainPath.lastPathComponent.lowercaseString;
             for (NSString *sib in ([fm() contentsOfDirectoryAtPath:srcDir error:nil] ?: @[])) {
                 if ([sib hasPrefix:@"."]) continue;
                 NSString *lo = sib.lowercaseString;
                 NSString *sibPath = join(srcDir, sib);
-                if (dir(sibPath)) continue;
+                if (dir(sibPath)) {
+                    NSString *dstSub = join(dstDir, sib);
+                    removeItem(dstSub);
+                    [fm() copyItemAtPath:sibPath toPath:dstSub error:nil];
+                    continue;
+                }
                 if ([lo containsString:@"quicksave"] && [lo hasSuffix:@".json"]) {
                     NSData *qd = [NSData dataWithContentsOfFile:sibPath];
                     if (qd.length > 2) {
@@ -590,6 +598,10 @@ static NSDictionary *sdvImportSavesFromURLs(NSArray<NSURL *> *urls, NSString *do
                 ? [NSString stringWithFormat:@"%@ (%@)", farmerName, farmName]
                 : canonical;
             [importedNames addObject:label];
+        }
+
+        if (importedNames.count == 0) {
+            fail(notes.count ? [notes componentsJoinedByString:@" · "] : SDVL(@"Failed to import saves safely.", @"Không thể nhập Save an toàn."));
         }
 
         if (synthInfoCount > 0) [notes addObject:[NSString stringWithFormat:SDVL(@"synthesized %ld missing SaveGameInfo", @"tự tạo %ld SaveGameInfo bị thiếu"), (long)synthInfoCount]];
@@ -791,21 +803,27 @@ static NSURL *sdvExportSaveToZip(NSString *saveFolderPath, NSString *docsPath, N
                     }
                 }
             }
-            // Preserve mod companion files (e.g. SpaceCore/JsonAssets/CustomSaveData) inside the save folder
+            // Preserve mod companion files & subdirectories (e.g. SpaceCore/JsonAssets/CustomSaveData) inside the save folder
             NSString *mainLeafLow = mainPath.lastPathComponent.lowercaseString;
-            for (NSString *sub in ([fm() contentsOfDirectoryAtPath:saveFolderPath error:nil] ?: @[])) {
-                if ([sub hasPrefix:@"."]) continue;
-                NSString *lo = sub.lowercaseString;
-                NSString *subFull = join(saveFolderPath, sub);
+            NSDirectoryEnumerator *de = [fm() enumeratorAtPath:saveFolderPath];
+            NSString *rel = nil;
+            while ((rel = [de nextObject])) {
+                NSArray<NSString *> *parts = [rel pathComponents];
+                BOOL hidden = NO;
+                for (NSString *pt in parts) { if ([pt hasPrefix:@"."]) { hidden = YES; break; } }
+                if (hidden) continue;
+                NSString *subFull = join(saveFolderPath, rel);
                 if (dir(subFull)) continue;
-                if ([lo isEqualToString:mainLeafLow] || [lo isEqualToString:folderName.lowercaseString] ||
-                    [lo isEqualToString:@"savegameinfo"] || [lo hasSuffix:@"_old"] || [lo hasSuffix:@"_svbak"] ||
-                    ([lo containsString:@"quicksave"] && [lo hasSuffix:@".json"])) {
+                NSString *lo = rel.lowercaseString;
+                if (parts.count == 1 &&
+                    ([lo isEqualToString:mainLeafLow] || [lo isEqualToString:folderName.lowercaseString] ||
+                     [lo isEqualToString:@"savegameinfo"] || [lo hasSuffix:@"_old"] || [lo hasSuffix:@"_svbak"] ||
+                     ([lo containsString:@"quicksave"] && [lo hasSuffix:@".json"]))) {
                     continue;
                 }
                 NSData *extraD = [NSData dataWithContentsOfFile:subFull];
                 if (extraD.length > 0 && extraD.length <= 32 * 1024 * 1024) {
-                    NSString *entry = [NSString stringWithFormat:@"%@/%@", folderName, sub];
+                    NSString *entry = [NSString stringWithFormat:@"%@/%@", folderName, rel];
                     mz_zip_writer_add_mem(&z, entry.UTF8String, extraD.bytes, extraD.length, MZ_DEFAULT_COMPRESSION);
                 }
             }

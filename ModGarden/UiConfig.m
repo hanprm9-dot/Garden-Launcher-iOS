@@ -126,37 +126,40 @@ static long long sdvNextRev(void) {
         }
     }
 
-    // 2. Read .garden/touch_overlay_config.json
+    // 2. Read .garden/touch_overlay_config.json via NSJSONSerialization (Bug #31)
     NSString *ovPath = [gd stringByAppendingPathComponent:@"touch_overlay_config.json"];
-    NSString *ovRaw = [NSString stringWithContentsOfFile:ovPath encoding:NSUTF8StringEncoding error:nil];
-    if (ovRaw.length) {
-        NSCharacterSet *trim = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-        NSCharacterSet *quotes = [NSCharacterSet characterSetWithCharactersInString:@"\" "];
-        for (NSString *rawLine in [ovRaw componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
-            NSString *line = [rawLine stringByTrimmingCharactersInSet:trim];
-            if ([line hasSuffix:@","]) line = [line substringToIndex:line.length - 1];
-            NSRange colon = [line rangeOfString:@":"];
-            if (colon.location == NSNotFound) continue;
-            NSString *key = [[line substringToIndex:colon.location] stringByTrimmingCharactersInSet:quotes];
-            NSString *val = [[line substringFromIndex:colon.location + 1] stringByTrimmingCharactersInSet:quotes];
-            if (!key.length || !val.length) continue;
-
-            if ([key caseInsensitiveCompare:@"Opacity"] == NSOrderedSame)
-                cfg.opacity = sdvClampf(val.floatValue, 0.15f, 1.00f);
-            else if ([key caseInsensitiveCompare:@"Scale"] == NSOrderedSame)
-                cfg.padScale = sdvClampf(val.floatValue, 0.50f, 2.00f);
-            else if ([key caseInsensitiveCompare:@"LeftHanded"] == NSOrderedSame)
-                cfg.leftHanded = ([val caseInsensitiveCompare:@"true"] == NSOrderedSame);
-            else if ([key caseInsensitiveCompare:@"ShowKeyboardBtn"] == NSOrderedSame)
-                cfg.showKeyboardBtn = ([val caseInsensitiveCompare:@"true"] == NSOrderedSame);
-            else if ([key caseInsensitiveCompare:@"ShowMenuBtn"] == NSOrderedSame)
-                cfg.showMenuBtn = ([val caseInsensitiveCompare:@"true"] == NSOrderedSame);
-            else if ([key caseInsensitiveCompare:@"ShowHotkeyDrawerBtn"] == NSOrderedSame)
-                cfg.showHotkeyDrawerBtn = ([val caseInsensitiveCompare:@"true"] == NSOrderedSame);
-            else if ([key caseInsensitiveCompare:@"MouseControlMode"] == NSOrderedSame) {
-                if ([val caseInsensitiveCompare:@"Trackpad"] == NSOrderedSame || [val isEqualToString:@"1"]) cfg.mouseMode = 1;
-                else if ([val caseInsensitiveCompare:@"Disabled"] == NSOrderedSame || [val isEqualToString:@"2"]) cfg.mouseMode = 2;
-                else cfg.mouseMode = 0;
+    NSData *ovData = [NSData dataWithContentsOfFile:ovPath];
+    if (ovData.length) {
+        NSJSONReadingOptions opts = 0;
+        if (@available(iOS 15.0, *)) {
+            opts |= NSJSONReadingJSON5Allowed;
+        }
+        id obj = [NSJSONSerialization JSONObjectWithData:ovData options:opts error:nil];
+        if ([obj isKindOfClass:NSDictionary.class]) {
+            NSDictionary *dict = (NSDictionary *)obj;
+            for (id rawKey in dict) {
+                if (![rawKey isKindOfClass:NSString.class]) continue;
+                NSString *key = (NSString *)rawKey;
+                id val = dict[key];
+                if (!val || val == NSNull.null) continue;
+                if ([key caseInsensitiveCompare:@"Opacity"] == NSOrderedSame && [val respondsToSelector:@selector(floatValue)])
+                    cfg.opacity = sdvClampf([val floatValue], 0.15f, 1.00f);
+                else if ([key caseInsensitiveCompare:@"Scale"] == NSOrderedSame && [val respondsToSelector:@selector(floatValue)])
+                    cfg.padScale = sdvClampf([val floatValue], 0.50f, 2.00f);
+                else if ([key caseInsensitiveCompare:@"LeftHanded"] == NSOrderedSame && [val respondsToSelector:@selector(boolValue)])
+                    cfg.leftHanded = [val boolValue];
+                else if ([key caseInsensitiveCompare:@"ShowKeyboardBtn"] == NSOrderedSame && [val respondsToSelector:@selector(boolValue)])
+                    cfg.showKeyboardBtn = [val boolValue];
+                else if ([key caseInsensitiveCompare:@"ShowMenuBtn"] == NSOrderedSame && [val respondsToSelector:@selector(boolValue)])
+                    cfg.showMenuBtn = [val boolValue];
+                else if ([key caseInsensitiveCompare:@"ShowHotkeyDrawerBtn"] == NSOrderedSame && [val respondsToSelector:@selector(boolValue)])
+                    cfg.showHotkeyDrawerBtn = [val boolValue];
+                else if ([key caseInsensitiveCompare:@"MouseControlMode"] == NSOrderedSame) {
+                    NSString *sv = [val isKindOfClass:NSString.class] ? (NSString *)val : [val description];
+                    if ([sv caseInsensitiveCompare:@"Trackpad"] == NSOrderedSame || [sv isEqualToString:@"1"]) cfg.mouseMode = 1;
+                    else if ([sv caseInsensitiveCompare:@"Disabled"] == NSOrderedSame || [sv isEqualToString:@"2"]) cfg.mouseMode = 2;
+                    else cfg.mouseMode = 0;
+                }
             }
         }
     }
@@ -410,7 +413,7 @@ static long long sdvNextRev(void) {
         NSString *v = [[line substringFromIndex:eq.location + 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if ([k isEqualToString:@"mode"]) {
             NSInteger m = v.integerValue;
-            c.mode = (m >= 1 && m <= 4) ? m : 1;
+            c.mode = (m >= 0 && m <= 4) ? m : 1;
         } else if ([k isEqualToString:@"autotool2"]) {
             c.autoTool = ([v isEqualToString:@"1"] || [v.lowercaseString isEqualToString:@"true"]);
             hasAutoTool2 = YES;
@@ -527,8 +530,8 @@ static long long sdvNextRev(void) {
                 e.keyCode = pts[2].integerValue;
                 e.x = sdvClampf(pts[3].floatValue, 0.0f, 0.95f);
                 e.y = sdvClampf(pts[4].floatValue, 0.0f, 0.92f);
-                e.w = sdvClampf(pts[5].floatValue, 0.035f, 0.35f);
-                e.h = sdvClampf(pts[6].floatValue, 0.050f, 0.45f);
+                e.w = sdvClampf(pts[5].floatValue, 0.025f, 0.35f);
+                e.h = sdvClampf(pts[6].floatValue, 0.045f, 0.45f);
                 e.shape = (pts.count >= 8) ? MAX(0, MIN(2, pts[7].integerValue)) : 0;
                 [c.customKeys addObject:e];
             }
@@ -596,15 +599,32 @@ static long long sdvNextRev(void) {
     [NSFileManager.defaultManager createDirectoryAtPath:docsPath withIntermediateDirectories:YES attributes:nil error:nil];
     NSString *p = [sdvHiddenGardenDir(docsPath) stringByAppendingPathComponent:@"sdv_mobile_ctrl.cfg"];
 
-    // Preserve custom Edit Layout coordinates (inv_*, vis_*) saved by SDVMobileControls.dll
-    // Note: topbar_x / topbar_y are now owned 2-way by SDVMobileCtrlConfig directly below!
+    // Bug #31 fix: Preserve ALL keys not owned by native SDVMobileCtrlConfig (inv_*, vis_*, layoutmagnet, and any future C# keys!)
+    static NSSet<NSString *> *nativeOwnedKeys = nil;
+    static dispatch_once_t onceOwned;
+    dispatch_once(&onceOwned, ^{
+        nativeOwnedKeys = [NSSet setWithArray:@[
+            @"mode", @"autotool2", @"autoattack", @"pinchzoom", @"touchhint2", @"toputility",
+            @"swapbuttons", @"mobileshopdrag", @"autokeyboard", @"safecrafting", @"autosavemin",
+            @"reduceweather", @"uiscale", @"buttonscale", @"emotebtn", @"restoretool", @"specbtn",
+            @"autocombatmode", @"autohidegp", @"autopause", @"fishhaptic", @"safepadding",
+            @"safedialogue", @"verticaltb", @"tbsize", @"tbopacity", @"tbcols", @"tbrows",
+            @"tbside", @"tby", @"toolhitbox2", @"saver30fps", @"menufps30", @"pixelopacity",
+            @"lefthanded", @"joydeadzone", @"respectmute", @"puregamepad", @"topbar_x", @"topbar_y",
+            @"hudstyle", @"hudcolor", @"hudopacity", @"hudscale", @"hudmask",
+            @"pckeysync", @"pckeystyle", @"pckeycolor", @"pckeyopacity", @"pckeyscale", @"ckey"
+        ]];
+    });
     NSMutableArray<NSString *> *extraLines = [NSMutableArray array];
     NSString *existing = [NSString stringWithContentsOfFile:p encoding:NSUTF8StringEncoding error:nil];
     if (existing.length) {
         for (NSString *line in [existing componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
             NSString *tr = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (!tr.length) continue;
-            if ([tr hasPrefix:@"inv_"] || [tr hasPrefix:@"vis_"] || [tr hasPrefix:@"layoutmagnet="]) {
+            NSRange eq = [tr rangeOfString:@"="];
+            if (eq.location == NSNotFound) continue;
+            NSString *k = [[tr substringToIndex:eq.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+            if (k.length && ![nativeOwnedKeys containsObject:k]) {
                 [extraLines addObject:tr];
             }
         }
@@ -618,7 +638,7 @@ static long long sdvNextRev(void) {
 
     NSMutableString *s = [NSMutableString stringWithFormat:
         @"mode=%ld\nautotool2=%d\nautoattack=%d\npinchzoom=%d\ntouchhint2=%d\ntoputility=%d\nswapbuttons=%d\nmobileshopdrag=%d\nautokeyboard=%d\nsafecrafting=%d\nautosavemin=%ld\nreduceweather=%d\nuiscale=%.2f\nbuttonscale=%.2f\nemotebtn=%d\nrestoretool=%d\nspecbtn=%d\nautocombatmode=%d\nautohidegp=%d\nautopause=%d\nfishhaptic=%d\nsafepadding=%ld\nsafedialogue=%d\nverticaltb=%d\ntbsize=%.2f\ntbopacity=%.2f\ntbcols=%ld\ntbrows=%ld\ntbside=%ld\ntby=%.3f\ntoolhitbox2=%d\nsaver30fps=%d\nmenufps30=%d\npixelopacity=%.2f\nlefthanded=%d\njoydeadzone=%.2f\nrespectmute=%d\npuregamepad=%d\n",
-        (long)MAX(1, MIN(4, self.mode)), self.autoTool ? 1 : 0, self.autoAttack ? 1 : 0,
+        (long)MAX(0, MIN(4, self.mode)), self.autoTool ? 1 : 0, self.autoAttack ? 1 : 0,
         self.pinchZoom ? 1 : 0, self.showTouchHint ? 1 : 0,
         self.showTopUtility ? 1 : 0, self.swapRightButtons ? 1 : 0,
         self.mobileShopAndDrag ? 1 : 0, self.autoKeyboard ? 1 : 0,

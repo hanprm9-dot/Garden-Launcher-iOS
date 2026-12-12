@@ -105,7 +105,7 @@ namespace SDVMobileControls
                 for (int dx = -1; dx <= 1; dx++)
                 {
                     if (loc.objects.TryGetValue(new Vector2(tx + dx, ty + dy), out StardewValley.Object obj) &&
-                        obj is Fence fence && fence.isGate.Value)
+                        obj is Fence fence && fence.isGate.Value && fence.gatePosition.Value >= Fence.gateOpenedPosition)
                     {
                         return true;
                     }

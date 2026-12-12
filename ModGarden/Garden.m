@@ -519,7 +519,9 @@ static NSString *syncBundledSmapi(NSString *docsPath) {
     if (!docsPath.length) return @"no-docs";
     @try {
         BOOL hasSmapiHotPatch = sdvHotPatchOverridesRelPath(docsPath, @"StardewValley/StardewModdingAPI.dll") ||
-                               sdvHotPatchOverridesRelPath(docsPath, @"StardewValley/smapi-internal/SMAPI.Toolkit.dll");
+                               sdvHotPatchOverridesRelPath(docsPath, @"StardewValley/smapi-internal/SMAPI.Toolkit.dll") ||
+                               sdvHotPatchOverridesRelPath(docsPath, @"StardewValley/smapi-internal/0Harmony.dll") ||
+                               sdvHotPatchOverridesRelPath(docsPath, @"StardewValley/smapi-internal/MonoMod.Common.dll");
         if (hasSmapiHotPatch) {
             sdvDeployActiveHotPatchFiles(docsPath);
             NSString *hpInternal = join(sdvHiddenGameDir(docsPath), @"smapi-internal");
@@ -823,6 +825,19 @@ static NSUInteger syncContentPackLocaleFallbacks(NSString *docsPath) {
                     }
                 }}
 
+                // Track launcher-generated .vi. clones in .garden/locale_clones.json (Bug #25)
+                // so mod updates refresh stale clones while NEVER overwriting real user Vietnamese translations!
+                NSString *ledgerPath = join(sdvHiddenGardenDir(docsPath), @"locale_clones.json");
+                NSMutableDictionary *ledger = [NSMutableDictionary dictionary];
+                NSData *ledgerData = [NSData dataWithContentsOfFile:ledgerPath];
+                if (ledgerData.length) {
+                    id parsedLedger = [NSJSONSerialization JSONObjectWithData:ledgerData options:NSJSONReadingMutableContainers error:nil];
+                    if ([parsedLedger isKindOfClass:NSDictionary.class]) {
+                        [ledger addEntriesFromDictionary:(NSDictionary *)parsedLedger];
+                    }
+                }
+                BOOL ledgerDirty = NO;
+
                 // Create 0-byte APFS copy-on-write clones (*.en.<ext> -> *.vi.<ext>, *_en.<ext> -> *_vi.<ext>, en/ -> vi/)
                 // Uses copyItemAtPath (APFS clonefile, st_nlink=1) instead of linkItemAtPath (hardlink st_nlink=2 breaks iOS AFC).
                 // Never overwrites any genuine existing Vietnamese asset!
@@ -866,6 +881,7 @@ static NSUInteger syncContentPackLocaleFallbacks(NSString *docsPath) {
 
                     if (!dstRel.length || [dstRel isEqualToString:fRel]) continue;
                     NSString *dstFull = join(packDir, dstRel);
+                    NSString *ledgerKey = [NSString stringWithFormat:@"%@/%@", packDir.lastPathComponent ?: @"", dstRel];
                     if ([fm() fileExistsAtPath:dstFull]) {
                         // Auto-heal legacy hardlinked fallbacks (st_nlink > 1) into independent APFS CoW clones (st_nlink = 1)
                         struct stat stSrc, stDst;
@@ -873,16 +889,50 @@ static NSUInteger syncContentPackLocaleFallbacks(NSString *docsPath) {
                             stat(dstFull.fileSystemRepresentation, &stDst) == 0 &&
                             stSrc.st_ino == stDst.st_ino && stDst.st_nlink > 1) {
                             [fm() removeItemAtPath:dstFull error:nil];
-                            if ([fm() copyItemAtPath:srcFull toPath:dstFull error:nil]) created++;
+                            if ([fm() copyItemAtPath:srcFull toPath:dstFull error:nil]) {
+                                NSData *sd = [NSData dataWithContentsOfFile:srcFull options:NSDataReadingMappedIfSafe error:nil];
+                                NSString *sh = sd.length ? hashData(sd) : @"";
+                                if (sh.length) { ledger[ledgerKey] = sh; ledgerDirty = YES; }
+                                created++;
+                            }
+                            continue;
+                        }
+                        // If this .vi. file was previously auto-cloned by Garden Launcher AND still matches our recorded hash
+                        // (i.e. NOT replaced by a real Vietnamese translation), refresh it whenever the .en. source changed!
+                        NSString *prevHash = [ledger[ledgerKey] isKindOfClass:NSString.class] ? ledger[ledgerKey] : nil;
+                        if (prevHash.length) {
+                            NSData *dd = [NSData dataWithContentsOfFile:dstFull options:NSDataReadingMappedIfSafe error:nil];
+                            NSData *sd = [NSData dataWithContentsOfFile:srcFull options:NSDataReadingMappedIfSafe error:nil];
+                            NSString *dh = dd.length ? hashData(dd) : @"";
+                            NSString *sh = sd.length ? hashData(sd) : @"";
+                            if (dh.length && sh.length && [dh isEqualToString:prevHash] && ![sh isEqualToString:prevHash]) {
+                                [fm() removeItemAtPath:dstFull error:nil];
+                                if ([fm() copyItemAtPath:srcFull toPath:dstFull error:nil]) {
+                                    ledger[ledgerKey] = sh;
+                                    ledgerDirty = YES;
+                                    created++;
+                                }
+                            } else if (dh.length && ![dh isEqualToString:prevHash]) {
+                                // User installed a genuine Vietnamese translation -> stop tracking as clone
+                                [ledger removeObjectForKey:ledgerKey];
+                                ledgerDirty = YES;
+                            }
                         }
                         continue;
                     }
 
                     [fm() createDirectoryAtPath:dstFull.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
                     if ([fm() copyItemAtPath:srcFull toPath:dstFull error:nil]) {
+                        NSData *sd = [NSData dataWithContentsOfFile:srcFull options:NSDataReadingMappedIfSafe error:nil];
+                        NSString *sh = sd.length ? hashData(sd) : @"";
+                        if (sh.length) { ledger[ledgerKey] = sh; ledgerDirty = YES; }
                         created++;
                     }
                 }}
+                if (ledgerDirty) {
+                    NSData *outLedger = [NSJSONSerialization dataWithJSONObject:ledger options:0 error:nil];
+                    if (outLedger.length) [outLedger writeToFile:ledgerPath atomically:YES];
+                }
             }}
         }
     } @catch (NSException *ex) { }
@@ -1046,14 +1096,14 @@ static NSArray *files(NSString *p) {
     return [a sortedArrayUsingSelector:@selector(compare:)];
 }
 
-// Fast manifest-only scanner for Mods/ (skips assets/, i18n/, data/, SaveSlots/ subtrees -> 20x-50x faster with SVE/Ridgeside!)
+// Fast manifest-only scanner for Mods/ (skips assets/, i18n/, SaveSlots/ subtrees -> 20x-50x faster with SVE/Ridgeside!)
 static NSArray<NSString *> *modManifestFiles(NSString *modsDir) {
     if (!modsDir.length || !dir(modsDir)) return @[];
     static NSSet<NSString *> *skipSubdirs = nil;
     static dispatch_once_t onceSkip;
     dispatch_once(&onceSkip, ^{
         skipSubdirs = [NSSet setWithArray:@[
-            @"assets", @"i18n", @"data", @".git", @"__macosx", @"saveslots", @"screenshots", @"cache"
+            @"assets", @"i18n", @".git", @"__macosx", @"saveslots", @"screenshots", @"cache"
         ]];
     });
     NSMutableArray<NSString *> *out = [NSMutableArray array];
@@ -1062,7 +1112,14 @@ static NSArray<NSString *> *modManifestFiles(NSString *modsDir) {
         NSArray<NSString *> *parts = r.pathComponents;
         NSString *ft = en.fileAttributes.fileType;
         if ([ft isEqualToString:NSFileTypeDirectory]) {
-            if (parts.count >= 4 || (parts.count >= 2 && [skipSubdirs containsObject:parts.lastObject.lowercaseString])) {
+            NSString *leafLo = parts.lastObject.lowercaseString;
+            BOOL skipData = NO;
+            if (parts.count >= 2 && [leafLo isEqualToString:@"data"]) {
+                NSString *parentDir = join(modsDir, [r stringByDeletingLastPathComponent]);
+                skipData = [fm() fileExistsAtPath:join(parentDir, @"manifest.json")] ||
+                           [fm() fileExistsAtPath:join(parentDir, @"content.json")];
+            }
+            if (parts.count >= 6 || skipData || (parts.count >= 2 && [skipSubdirs containsObject:leafLo])) {
                 [en skipDescendants];
             }
             continue;
@@ -2149,9 +2206,14 @@ static NSArray<NSDictionary *> *modCatalog(NSString *root) {
             NSString *ver = field(m, @"Version");
             NSString *author = field(m, @"Author");
             BOOL isSystem = [cleanTop caseInsensitiveCompare:@"SDViOSTouchControls"] == NSOrderedSame ||
-                            [uid.lowercaseString containsString:@"sdviostouchcontrols"];
+                            [uid.lowercaseString containsString:@"sdviostouchcontrols"] ||
+                            [cleanTop caseInsensitiveCompare:@"SDVMobileControls"] == NSOrderedSame ||
+                            [uid.lowercaseString containsString:@"gardenlauncher.mobilecontrols"];
+            NSString *subLabel = name.length ? name : (uid.length ? uid : packDir.lastPathComponent);
             NSMutableDictionary *entry = byTopFolder[top];
             if (!entry) {
+                NSMutableArray *cfgList = [NSMutableArray array];
+                if (hasCfg) [cfgList addObject:@{@"name": subLabel ?: cleanTop, @"path": cfgPath}];
                 entry = [@{
                     @"topFolder": top,
                     @"cleanFolder": cleanTop,
@@ -2163,11 +2225,25 @@ static NSArray<NSDictionary *> *modCatalog(NSString *root) {
                     @"protected": @(isSystem),
                     @"packCount": @(1),
                     @"hasConfig": @(hasCfg),
-                    @"configPath": hasCfg ? cfgPath : @""
+                    @"configPath": hasCfg ? cfgPath : @"",
+                    @"configPaths": cfgList
                 } mutableCopy];
                 byTopFolder[top] = entry;
             } else {
                 entry[@"packCount"] = @([entry[@"packCount"] integerValue] + 1);
+                if (isSystem) entry[@"protected"] = @YES;
+                if (hasCfg) {
+                    NSMutableArray *cfgList = entry[@"configPaths"];
+                    if (![cfgList isKindOfClass:NSMutableArray.class]) {
+                        cfgList = [NSMutableArray array];
+                        entry[@"configPaths"] = cfgList;
+                    }
+                    BOOL dup = NO;
+                    for (NSDictionary *ex in cfgList) {
+                        if ([ex[@"path"] isEqualToString:cfgPath]) { dup = YES; break; }
+                    }
+                    if (!dup) [cfgList addObject:@{@"name": subLabel ?: cleanTop, @"path": cfgPath}];
+                }
                 if (hasCfg && ![entry[@"hasConfig"] boolValue]) {
                     entry[@"hasConfig"] = @YES;
                     entry[@"configPath"] = cfgPath;
@@ -2208,12 +2284,24 @@ static NSArray<NSDictionary *> *modCatalog(NSString *root) {
 
 static void toggleModEnabled(NSString *root, NSString *topFolder) {
     NSString *cleanName = [topFolder hasPrefix:@"."] ? [topFolder substringFromIndex:1] : topFolder;
-    if ([cleanName caseInsensitiveCompare:@"SDViOSTouchControls"] == NSOrderedSame) fail(SDVL(@"Cannot disable system touch controls mod.", @"Không thể tắt mod điều khiển hệ thống."));
+    if ([cleanName caseInsensitiveCompare:@"SDViOSTouchControls"] == NSOrderedSame ||
+        [cleanName caseInsensitiveCompare:@"SDVMobileControls"] == NSOrderedSame) {
+        fail(SDVL(@"Cannot disable system touch controls mod.", @"Không thể tắt mod điều khiển hệ thống."));
+    }
     NSString *mods = gamePath(root, @"Mods");
     NSString *src = inside(mods, topFolder);
     NSString *dstName = [topFolder hasPrefix:@"."] ? cleanName : [@"." stringByAppendingString:topFolder];
     NSString *dst = inside(mods, dstName);
-    if ([fm() fileExistsAtPath:dst]) removeItem(dst);
+    if ([fm() fileExistsAtPath:dst]) {
+        // Bug #29: NEVER blindly delete a colliding folder; move it safely to a non-destructive backup directory!
+        NSString *bkRoot = join(sdvHiddenGardenDir(root), @"ModToggleConflicts");
+        mkdirs(bkRoot);
+        NSString *bkDst = join(bkRoot, [NSString stringWithFormat:@"%@_%lld", cleanName, (long long)NSDate.date.timeIntervalSince1970]);
+        NSError *bkErr = nil;
+        if (![fm() moveItemAtPath:dst toPath:bkDst error:&bkErr]) {
+            fail(SDVL(@"A conflicting mod folder with the same name already exists and could not be backed up.", @"Đã có thư mục mod trùng tên và không thể sao lưu an toàn."));
+        }
+    }
     NSError *e = nil;
     BOOL ok = [fm() moveItemAtPath:src toPath:dst error:&e];
     check(ok, e);
@@ -2221,7 +2309,10 @@ static void toggleModEnabled(NSString *root, NSString *topFolder) {
 
 static void deleteModFolder(NSString *root, NSString *topFolder) {
     NSString *cleanName = [topFolder hasPrefix:@"."] ? [topFolder substringFromIndex:1] : topFolder;
-    if ([cleanName caseInsensitiveCompare:@"SDViOSTouchControls"] == NSOrderedSame) fail(SDVL(@"Cannot delete system touch controls mod.", @"Không thể xóa mod điều khiển hệ thống."));
+    if ([cleanName caseInsensitiveCompare:@"SDViOSTouchControls"] == NSOrderedSame ||
+        [cleanName caseInsensitiveCompare:@"SDVMobileControls"] == NSOrderedSame) {
+        fail(SDVL(@"Cannot delete system touch controls mod.", @"Không thể xóa mod điều khiển hệ thống."));
+    }
     NSString *mods = gamePath(root, @"Mods");
     // Remove requested folder AND any opposite-state leftover (.Folder / Folder) so reinstalling NEVER collides!
     removeItem(inside(mods, topFolder));
@@ -3363,8 +3454,8 @@ static NSDictionary *plan(NSString *root, NSString *stage, NSArray *preferences,
 // ============================================================================
 // GARDEN LAUNCHER UPDATE CHECKER + OTA HOT-PATCH ENGINE (0% IPA Re-Signing!)
 // ============================================================================
-#define kSDVAppVersion @"3.0.5"
-#define kSDVAppBuild   30005
+#define kSDVAppVersion @"3.0.6"
+#define kSDVAppBuild   30006
 
 static BOOL sdvHarmonyEngineEnabledForDocs(NSString *docsPath) {
     if (!docsPath.length) return YES;
@@ -3572,21 +3663,27 @@ static NSUInteger sdvApplyModProfileMode(NSString *root, NSString *mode) {
 }
 
 static NSDictionary *sdvComputeCoopModpackInfo(NSString *root) {
-    NSArray<NSDictionary *> *cat = modCatalog(root);
+    // Bug #27: Hash EVERY active manifest.json (including all sub-mods inside multi-mod packs like SVE/RSV!)
+    NSDictionary *allActive = installed(root);
     NSSet<NSString *> *localOnly = [NSSet setWithArray:@[
         @"com.deadakj.sdviostouchcontrols", @"gardenlauncher.mobilecontrols",
         @"spacechase0.genericmodconfigmenu"
     ]];
     NSMutableArray<NSString *> *sigItems = [NSMutableArray array];
     NSMutableArray<NSString *> *humanLines = [NSMutableArray array];
-    for (NSDictionary *m in cat) {
-        if (![m[@"enabled"] boolValue]) continue;
-        NSString *uid = [m[@"uniqueID"] isKindOfClass:NSString.class] ? m[@"uniqueID"] : @"";
-        NSString *uidLow = uid.lowercaseString;
+    for (NSString *uidLow in allActive) {
         if (!uidLow.length || [localOnly containsObject:uidLow]) continue;
-        NSString *ver = m[@"version"] ?: @"1.0";
+        NSDictionary *rec = allActive[uidLow];
+        NSDictionary *m = [rec isKindOfClass:NSDictionary.class] ? rec[@"manifest"] : nil;
+        if (![m isKindOfClass:NSDictionary.class]) continue;
+        NSString *uid = field(m, @"UniqueID");
+        if (!uid.length) uid = uidLow;
+        NSString *ver = field(m, @"Version");
+        if (!ver.length) ver = @"1.0";
+        NSString *disp = field(m, @"Name");
+        if (!disp.length) disp = uid;
         [sigItems addObject:[NSString stringWithFormat:@"%@@%@", uidLow, ver.lowercaseString]];
-        [humanLines addObject:[NSString stringWithFormat:@"• %@ (v%@)", m[@"name"] ?: uid, ver]];
+        [humanLines addObject:[NSString stringWithFormat:@"• %@ (v%@)", disp, ver]];
     }
     [sigItems sortUsingSelector:@selector(compare:)];
     [humanLines sortUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
@@ -4099,8 +4196,19 @@ static void sdvDismissLauncherUpdate(NSString *updateId) {
     [NSNotificationCenter.defaultCenter postNotificationName:kSDVUpdateNotification object:nil];
 }
 
+static BOOL sdvIsJitEdition(void) {
+    const char *env = getenv("GARDEN_JIT_BUILD");
+    if (env && env[0] == '1') return YES;
+    NSString *bid = NSBundle.mainBundle.bundleIdentifier.lowercaseString;
+    return [bid hasSuffix:@".jit"] || [bid containsString:@".jit."];
+}
+
 static NSString *sdvRecommendedUpdateDownloadURL(NSDictionary *info) {
     if (!info) return @"https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/latest";
+    if (sdvIsJitEdition()) {
+        NSString *jitPick = info[@"jitUrl"];
+        if ([jitPick isKindOfClass:NSString.class] && jitPick.length) return jitPick;
+    }
     BOOL isIos16Plus = (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 16);
     NSString *pick = isIos16Plus ? info[@"ios26Url"] : info[@"ios14Url"];
     if (!pick.length) pick = info[@"ipaUrl"];
@@ -4132,6 +4240,7 @@ static void sdvParseAndStoreRemoteUpdateDict(NSDictionary *json, BOOL isGithubRe
     NSString *ipaUrl = @"";
     NSString *ios14Url = @"";
     NSString *ios26Url = @"";
+    NSString *jitUrl = @"";
     NSString *hotpatchUrl = @"";
     NSString *hotpatchSha256 = @"";
     long long hotpatchSize = 0;
@@ -4150,6 +4259,8 @@ static void sdvParseAndStoreRemoteUpdateDict(NSDictionary *json, BOOL isGithubRe
         if ([json[@"ios14_url"] isKindOfClass:NSString.class]) ios14Url = json[@"ios14_url"];
         if ([json[@"ios16_url"] isKindOfClass:NSString.class]) ios26Url = json[@"ios16_url"];
         if (!ios26Url.length && [json[@"ios26_url"] isKindOfClass:NSString.class]) ios26Url = json[@"ios26_url"];
+        if ([json[@"jit_url"] isKindOfClass:NSString.class]) jitUrl = json[@"jit_url"];
+        if (!jitUrl.length && [json[@"ios16_jit_url"] isKindOfClass:NSString.class]) jitUrl = json[@"ios16_jit_url"];
         if (!ipaUrl.length && ios26Url.length) ipaUrl = ios26Url;
         if (!ipaUrl.length && ios14Url.length) ipaUrl = ios14Url;
         if ([json[@"hotpatch_url"] isKindOfClass:NSString.class]) hotpatchUrl = json[@"hotpatch_url"];
@@ -4182,9 +4293,14 @@ static void sdvParseAndStoreRemoteUpdateDict(NSDictionary *json, BOOL isGithubRe
             NSString *dl = [a[@"browser_download_url"] isKindOfClass:NSString.class] ? a[@"browser_download_url"] : @"";
             if (!dl.length) continue;
             if ([nm hasSuffix:@".ipa"]) {
-                if ([nm containsString:@"ios14"]) ios14Url = dl;
-                if ([nm containsString:@"ios16"] || [nm containsString:@"ios26"]) ios26Url = dl;
-                if (!ipaUrl.length || (![nm containsString:@"ios14"])) ipaUrl = dl;
+                BOOL isJitAsset = [nm containsString:@"jit"];
+                if (isJitAsset) {
+                    jitUrl = dl;
+                } else {
+                    if ([nm containsString:@"ios14"]) ios14Url = dl;
+                    if ([nm containsString:@"ios16"] || [nm containsString:@"ios26"]) ios26Url = dl;
+                    if (!ipaUrl.length || (![nm containsString:@"ios14"])) ipaUrl = dl;
+                }
             } else if ([nm containsString:@"hotpatch"] && [nm hasSuffix:@".zip"]) {
                 hotpatchUrl = dl;
                 if ([a[@"size"] respondsToSelector:@selector(longLongValue)]) hotpatchSize = [a[@"size"] longLongValue];
@@ -4221,6 +4337,9 @@ static void sdvParseAndStoreRemoteUpdateDict(NSDictionary *json, BOOL isGithubRe
         if (!ios26Url.length) {
             ios26Url = [NSString stringWithFormat:@"https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v%@/Garden-Launcher-%@-iOS16-27.ipa", ver, ver];
         }
+        if (!jitUrl.length) {
+            jitUrl = [NSString stringWithFormat:@"https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v%@/Garden-Launcher-%@-JIT-iOS16-27.ipa", ver, ver];
+        }
         if (!ipaUrl.length) {
             ipaUrl = ios26Url;
         }
@@ -4242,6 +4361,7 @@ static void sdvParseAndStoreRemoteUpdateDict(NSDictionary *json, BOOL isGithubRe
         @"ipaUrl": ipaUrl,
         @"ios14Url": ios14Url.length ? ios14Url : ipaUrl,
         @"ios26Url": ios26Url.length ? ios26Url : ipaUrl,
+        @"jitUrl": jitUrl.length ? jitUrl : (ios26Url.length ? ios26Url : ipaUrl),
         @"releaseUrl": relUrl,
         @"canHotPatch": @(canHotPatch),
         @"hotpatchUrl": hotpatchUrl ?: @"",

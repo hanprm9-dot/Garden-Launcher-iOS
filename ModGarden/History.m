@@ -208,14 +208,33 @@ static NSUInteger installBatch(NSURL *root, NSString *stage, NSDictionary *map, 
             }
             [rows addObject:@{@"path": r, @"backup": backup, @"before": before, @"after": after}];
         }}
+        // Helper: migrate user config.json from disabled .Folder into active Folder before cleanup (Bug #29)
+        void (^preserveDisabledConfigs)(NSString *) = ^(NSString *oldDot) {
+            if (![oldDot hasPrefix:@"."]) return;
+            NSString *oldRoot = gamePath(root.path, join(@"Mods", oldDot));
+            if (!dir(oldRoot)) return;
+            NSString *activeName = [oldDot substringFromIndex:1];
+            NSString *activeRoot = gamePath(root.path, join(@"Mods", activeName));
+            if (dir(activeRoot)) {
+                NSDirectoryEnumerator *ce = [fm() enumeratorAtPath:oldRoot];
+                for (NSString *rel in ce) {
+                    if (![[rel.lastPathComponent lowercaseString] isEqualToString:@"config.json"]) continue;
+                    NSString *srcCfg = join(oldRoot, rel);
+                    NSString *dstCfg = join(activeRoot, rel);
+                    if ([fm() fileExistsAtPath:srcCfg] && !dir(srcCfg) && ![fm() fileExistsAtPath:dstCfg]) {
+                        mkdirs(dstCfg.stringByDeletingLastPathComponent);
+                        NSData *cd = [NSData dataWithContentsOfFile:srcCfg];
+                        if (cd.length) writeFile(cd, dstCfg);
+                    }
+                }
+            }
+            sdvRemoveItemQuiet(oldRoot);
+        };
         if (!rows.count) {
             sdvRemoveItemQuiet(h);
             // Still remove obsolete disabled ".FolderName" duplicates if target files were already identical
             for (NSString *oldDot in obsoleteDisabled) {
-                if ([oldDot hasPrefix:@"."]) {
-                    NSString *p = gamePath(root.path, join(@"Mods", oldDot));
-                    if ([fm() fileExistsAtPath:p]) sdvRemoveItemQuiet(p);
-                }
+                preserveDisabledConfigs(oldDot);
             }
             return 0;
         }
@@ -228,12 +247,9 @@ static NSUInteger installBatch(NSURL *root, NSString *stage, NSDictionary *map, 
             NSString *r = row[@"path"];
             writeFile(readFile(inside(stage, map[r])), gamePath(root.path, r));
         }}
-        // Remove obsolete disabled ".FolderName" copies ONLY after new files succeeded!
+        // Remove obsolete disabled ".FolderName" copies ONLY after new files succeeded (preserving config.json!)
         for (NSString *oldDot in obsoleteDisabled) {
-            if ([oldDot hasPrefix:@"."]) {
-                NSString *p = gamePath(root.path, join(@"Mods", oldDot));
-                if ([fm() fileExistsAtPath:p]) sdvRemoveItemQuiet(p);
-            }
+            preserveDisabledConfigs(oldDot);
         }
         writeFile(NSData.data, join(h, @"done"));
         pruneOldCompletedHistory(root, 8);

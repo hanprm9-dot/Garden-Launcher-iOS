@@ -282,6 +282,7 @@ namespace SDVMobileControls
             public float TopBarX, TopBarY, HudScale, PcKeyScale;
             public float ToolbarSize, ToolbarY;
             public int ToolbarSide, ToolbarColumns, ToolbarVisibleRows;
+            public bool LayoutMagnet;
             public List<CustomKeyButton> CustomKeys;
         }
 
@@ -314,6 +315,7 @@ namespace SDVMobileControls
                 TopBarX = TopBarX, TopBarY = TopBarY, HudScale = HudScale, PcKeyScale = PcKeyScale,
                 ToolbarSize = ToolbarSize, ToolbarY = ToolbarY,
                 ToolbarSide = ToolbarSide, ToolbarColumns = ToolbarColumns, ToolbarVisibleRows = ToolbarVisibleRows,
+                LayoutMagnet = LayoutMagnet,
                 CustomKeys = copy
             };
         }
@@ -330,6 +332,7 @@ namespace SDVMobileControls
             TopBarX = s.TopBarX; TopBarY = s.TopBarY; HudScale = s.HudScale; PcKeyScale = s.PcKeyScale;
             ToolbarSize = s.ToolbarSize; ToolbarY = s.ToolbarY;
             ToolbarSide = s.ToolbarSide; ToolbarColumns = s.ToolbarColumns; ToolbarVisibleRows = s.ToolbarVisibleRows;
+            LayoutMagnet = s.LayoutMagnet;
             CustomKeys.Clear();
             if (s.CustomKeys != null)
             {
@@ -346,7 +349,7 @@ namespace SDVMobileControls
             Revision++;
         }
 
-        public CustomKeyButton AddCustomKey(string label, int keyCode, int anchorKeyId = -1)
+        public CustomKeyButton AddCustomKey(string label, int keyCode, int anchorKeyId = -1, bool save = true)
         {
             if (CustomKeys.Count >= 16)
                 return null;
@@ -361,8 +364,8 @@ namespace SDVMobileControls
             if (anchor == null && CustomKeys.Count > 0)
                 anchor = CustomKeys[CustomKeys.Count - 1];
 
-            float defW = anchor != null ? Math.Clamp(anchor.W, 0.035f, 0.35f) : 0.068f;
-            float defH = anchor != null ? Math.Clamp(anchor.H, 0.050f, 0.45f) : 0.105f;
+            float defW = anchor != null ? Math.Clamp(anchor.W, 0.025f, 0.35f) : 0.068f;
+            float defH = anchor != null ? Math.Clamp(anchor.H, 0.045f, 0.45f) : 0.105f;
             int defShape = anchor != null ? Math.Clamp(anchor.Shape, 0, 2) : 0;
 
             bool IsSpotFree(float cx, float cy)
@@ -437,18 +440,18 @@ namespace SDVMobileControls
                 Shape = defShape
             };
             CustomKeys.Add(btn);
-            Save();
+            if (save) Save();
             return btn;
         }
 
-        public bool RemoveCustomKey(int id)
+        public bool RemoveCustomKey(int id, bool save = true)
         {
             for (int i = 0; i < CustomKeys.Count; i++)
             {
                 if (CustomKeys[i].Id == id)
                 {
                     CustomKeys.RemoveAt(i);
-                    Save();
+                    if (save) Save();
                     return true;
                 }
             }
@@ -624,7 +627,7 @@ namespace SDVMobileControls
                     {
                         case "mode":
                             if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int m))
-                                Mode = (m >= 1 && m <= 4) ? (MobileControlMode)m : MobileControlMode.InvisibleJoystick2Btn;
+                                Mode = (m >= 0 && m <= 4) ? (MobileControlMode)m : MobileControlMode.InvisibleJoystick2Btn;
                             break;
                         case "autotool": break; // Legacy v2.0.6 key (was default ON) -> migrated to autotool2 (default OFF)
                         case "autotool2":
@@ -791,8 +794,8 @@ namespace SDVMobileControls
                 KeyCode = kc,
                 X = ParseFloat(parts[3], 0.80f, 0.0f, 0.95f),
                 Y = ParseFloat(parts[4], 0.15f, 0.0f, 0.92f),
-                W = ParseFloat(parts[5], 0.068f, 0.035f, 0.35f),
-                H = ParseFloat(parts[6], 0.105f, 0.050f, 0.45f),
+                W = ParseFloat(parts[5], 0.068f, 0.025f, 0.35f),
+                H = ParseFloat(parts[6], 0.105f, 0.045f, 0.45f),
                 Shape = shape
             });
         }

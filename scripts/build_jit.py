@@ -63,11 +63,11 @@ HOST_DLL = CLEAN_UI / "v3-host.dll"
 TCH_DLL = CLEAN_UI / "v3-touch.dll"
 HARM_DLL = CLEAN_UI / "v3-0Harmony.dll"
 MM_DLL = CLEAN_UI / "v3-MonoMod.Common.dll"
-MG_DLL = CLEAN_UI / "v7-monogame.dll"
+MG_DLL = (CLEAN_UI / "v3-monogame.dll") if (CLEAN_UI / "v3-monogame.dll").is_file() else (CLEAN_UI / "v7-monogame.dll")
 LID_DLL = CLEAN_UI / "Lidgren.Network.dll"
-OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v3.0.5")))
+OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v3.0.6")))
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-OUT_IPA = OUT_DIR / "Garden-Launcher-3.0.5-JIT-iOS16-27.ipa"
+OUT_IPA = OUT_DIR / "Garden-Launcher-3.0.6-JIT-iOS16-27.ipa"
 
 # Official StikDebug / StikJIT universal.js protocol for iOS 26 / iOS 27 TXM devices
 UNIVERSAL_JS = r'''// Universal JIT Script for StikDebug / LiveContainer (iOS 26 / iOS 27 TXM)
@@ -624,7 +624,7 @@ static void *JIT26PrepareRegion(void *address, size_t length) {
 #define SDV_PAGE_MASK   (~(SDV_PAGE_SIZE - 1ULL))
 #define SDV_MAX_CHUNKS  16384
 #define SDV_DIRTY_MAX   1024
-#define SDV_TXM_FREE_MAX 1024
+#define SDV_TXM_FREE_MAX 4096
 
 typedef void (*sdv_jit_protect_fn)(int enabled);
 typedef int  (*sdv_jit_protect_sup_fn)(void);
@@ -959,30 +959,64 @@ static int sdv_txm_pool_free(void *addr, size_t len) {
     if (g_txm_rx_base == 0 || a < g_txm_rx_base || a >= (g_txm_rx_base + g_txm_pool_size)) return 0;
     size_t off = (size_t)(a - g_txm_rx_base);
     size_t aligned = (len + SDV_PAGE_SIZE - 1ULL) & SDV_PAGE_MASK;
+    if (aligned == 0) return 1;
     if (off + aligned > g_txm_pool_size) aligned = g_txm_pool_size - off;
     os_unfair_lock_lock(&g_txm_pool_lock);
-    // Coalesce with bump tail or existing free span if adjacent
-    if (off + aligned == g_txm_bump) {
-        g_txm_bump = off;
-    } else {
-        int merged = 0;
-        for (int i = 0; i < g_txm_free_count; i++) {
-            if (g_txm_free[i].offset + g_txm_free[i].len == off) {
-                g_txm_free[i].len += aligned;
-                merged = 1;
-                break;
-            }
-            if (off + aligned == g_txm_free[i].offset) {
-                g_txm_free[i].offset = off;
-                g_txm_free[i].len += aligned;
-                merged = 1;
-                break;
-            }
+    // 1. Full 2-sided / 3-way bridge coalescing across all existing free spans
+    int left_i = -1, right_i = -1;
+    for (int i = 0; i < g_txm_free_count; i++) {
+        if (g_txm_free[i].offset + g_txm_free[i].len == off) left_i = i;
+        else if (off + aligned == g_txm_free[i].offset) right_i = i;
+    }
+    int merged_idx = -1;
+    if (left_i >= 0 && right_i >= 0) {
+        g_txm_free[left_i].len += aligned + g_txm_free[right_i].len;
+        int last = --g_txm_free_count;
+        if (right_i != last) {
+            g_txm_free[right_i] = g_txm_free[last];
+            if (left_i == last) left_i = right_i;
         }
-        if (!merged && g_txm_free_count < SDV_TXM_FREE_MAX) {
-            g_txm_free[g_txm_free_count].offset = off;
-            g_txm_free[g_txm_free_count].len = aligned;
-            g_txm_free_count++;
+        merged_idx = left_i;
+    } else if (left_i >= 0) {
+        g_txm_free[left_i].len += aligned;
+        merged_idx = left_i;
+    } else if (right_i >= 0) {
+        g_txm_free[right_i].offset = off;
+        g_txm_free[right_i].len += aligned;
+        merged_idx = right_i;
+    } else if (off + aligned == g_txm_bump) {
+        g_txm_bump = off;
+    } else if (g_txm_free_count < SDV_TXM_FREE_MAX) {
+        merged_idx = g_txm_free_count++;
+        g_txm_free[merged_idx].offset = off;
+        g_txm_free[merged_idx].len = aligned;
+    } else {
+        // Table full fallback: replace smallest span if newly freed span is larger
+        int min_i = 0;
+        for (int i = 1; i < g_txm_free_count; i++) {
+            if (g_txm_free[i].len < g_txm_free[min_i].len) min_i = i;
+        }
+        if (aligned > g_txm_free[min_i].len) {
+            g_txm_free[min_i].offset = off;
+            g_txm_free[min_i].len = aligned;
+            merged_idx = min_i;
+        }
+    }
+    // 2. Cascade shrink g_txm_bump across any free spans now touching the bump tail
+    if (merged_idx >= 0 && g_txm_free[merged_idx].offset + g_txm_free[merged_idx].len == g_txm_bump) {
+        g_txm_bump = g_txm_free[merged_idx].offset;
+        g_txm_free[merged_idx] = g_txm_free[--g_txm_free_count];
+    }
+    int shrunk = 1;
+    while (shrunk) {
+        shrunk = 0;
+        for (int i = 0; i < g_txm_free_count; i++) {
+            if (g_txm_free[i].offset + g_txm_free[i].len == g_txm_bump) {
+                g_txm_bump = g_txm_free[i].offset;
+                g_txm_free[i] = g_txm_free[--g_txm_free_count];
+                shrunk = 1;
+                break;
+            }
         }
     }
     os_unfair_lock_unlock(&g_txm_pool_lock);
@@ -2467,7 +2501,7 @@ static const char *sdv_jit_mode_name(int mode) {
 }
 
 // ============================================================================
-// GARDEN LAUNCHER v3.0.5 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
+// GARDEN LAUNCHER v3.0.6 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
 // Supports Mode 1 (MAP_JIT+APRR), Mode 2 (RWX), Mode 3 (Strict W^X),
 // Mode 4 (iOS 26 Non-TXM RW Mirror), Mode 5 (iOS 26/27 TXM Mirrored Pool)!
 // Uses hardware-atomic 4-byte ARM64 `B #imm26` whenever |repl - orig| < 128 MB
@@ -2564,7 +2598,7 @@ static void sdv_jit_capture_compile_error(void *method, const char *role) {
     mono_threads_exit_gc_unsafe_region_internal(cookie, stackdata);
     if (fname) free(fname);
     char logBuf[640];
-    snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.5] ERROR: %s", g_jit_harmony_last_err);
+    snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.6] ERROR: %s", g_jit_harmony_last_err);
     sdv_jit_harmony_log(logBuf);
 }
 
@@ -2573,7 +2607,7 @@ const char *sdv_jit_harmony_last_error(void) {
     return g_jit_harmony_last_err[0] ? g_jit_harmony_last_err : NULL;
 }
 
-static inline void sdv_jit_atomic_copy_words(void *dst, const void *src, size_t len) {
+static inline void sdv_jit_atomic_copy_words(void *dst, void *rx_icache, const void *src, size_t len) {
     if (len == 4 && (((uintptr_t)dst & 3ULL) == 0)) {
         uint32_t v;
         memcpy(&v, src, 4);
@@ -2586,11 +2620,19 @@ static inline void sdv_jit_atomic_copy_words(void *dst, const void *src, size_t 
         uint32_t w[4];
         memcpy(w, src, 16);
         uint32_t *d = (uint32_t *)dst;
-        // Write literal target address (w[2], w[3]) and br x16 (w[1]) BEFORE ldr x16, #8 (w[0])!
+        // 3-step ARM64 CMODX lock-free 16-byte patch/restore protocol:
+        // 1) Atomically install `B #0` (0x14000000) at d[0] + icache flush so concurrent threads pause cleanly
+        //    instead of executing torn instructions or jumping to overwritten literal bytes during undetour!
+        // 2) Write d[1], d[2], d[3] + release fence + icache flush.
+        // 3) Atomically write final w[0] to d[0] + release fence + icache flush.
+        __atomic_store_n(&d[0], 0x14000000u, __ATOMIC_RELEASE);
+        atomic_thread_fence(memory_order_release);
+        if (rx_icache) sys_icache_invalidate(rx_icache, 4);
+        __atomic_store_n(&d[1], w[1], __ATOMIC_RELEASE);
         __atomic_store_n(&d[2], w[2], __ATOMIC_RELEASE);
         __atomic_store_n(&d[3], w[3], __ATOMIC_RELEASE);
-        __atomic_store_n(&d[1], w[1], __ATOMIC_RELEASE);
         atomic_thread_fence(memory_order_release);
+        if (rx_icache) sys_icache_invalidate((uint8_t *)rx_icache + 4, 12);
         __atomic_store_n(&d[0], w[0], __ATOMIC_RELEASE);
     } else {
         memcpy(dst, src, len);
@@ -2605,7 +2647,7 @@ static int sdv_jit_write_code(void *rx_dst, const void *src, size_t len) {
         void *rw1 = (len > 1) ? sdv_mirror_rx_to_rw((uintptr_t)rx_dst + len - 1) : rw0;
         if (!rw0 || !rw1) return -6;
         if ((uintptr_t)rw1 == (uintptr_t)rw0 + len - 1) {
-            sdv_jit_atomic_copy_words(rw0, src, len);
+            sdv_jit_atomic_copy_words(rw0, rx_dst, src, len);
         } else {
             const uint8_t *sb = (const uint8_t *)src;
             for (size_t i = 0; i < len; i++) {
@@ -2624,7 +2666,7 @@ static int sdv_jit_write_code(void *rx_dst, const void *src, size_t len) {
         uintptr_t p1 = ((uintptr_t)rx_dst + len + SDV_PAGE_SIZE - 1ULL) & SDV_PAGE_MASK;
         size_t span = p1 - p0;
         if (mprotect((void *)p0, span, PROT_READ | PROT_WRITE) != 0) return -6;
-        sdv_jit_atomic_copy_words(rx_dst, src, len);
+        sdv_jit_atomic_copy_words(rx_dst, NULL, src, len);
         atomic_thread_fence(memory_order_release);
         mprotect((void *)p0, span, PROT_READ | PROT_EXEC);
         sys_icache_invalidate(rx_dst, len);
@@ -2632,7 +2674,7 @@ static int sdv_jit_write_code(void *rx_dst, const void *src, size_t len) {
     }
     // Mode 1 (MAP_JIT + APRR/SPRR) & Mode 2 (Direct RWX)
     mono_codeman_enable_write();
-    sdv_jit_atomic_copy_words(rx_dst, src, len);
+    sdv_jit_atomic_copy_words(rx_dst, rx_dst, src, len);
     atomic_thread_fence(memory_order_release);
     mono_codeman_disable_write();
     sys_icache_invalidate(rx_dst, len);
@@ -2661,11 +2703,14 @@ static void *sdv_jit_alloc_trampoline_near(void *near_addr) {
     if (g_mirror_mode == 2 || !near_addr) {
         pg = jmmp(NULL, SDV_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, flags, -1, 0);
     } else {
-        // Try proximity hints around near_addr so 4-byte B #imm26 reaches even when mmap spreads across VA space!
+        // Dense proximity probe across ±120 MB so 4-byte atomic B #imm26 almost always succeeds
         static const int64_t deltas[] = {
-            16LL << 20, -(16LL << 20), 32LL << 20, -(32LL << 20),
-            64LL << 20, -(64LL << 20),  1LL << 20,  -(1LL << 20),
-            96LL << 20, -(96LL << 20)
+             1LL << 20,  -(1LL << 20),   4LL << 20,  -(4LL << 20),
+             8LL << 20,  -(8LL << 20),  16LL << 20, -(16LL << 20),
+            24LL << 20, -(24LL << 20),  32LL << 20, -(32LL << 20),
+            48LL << 20, -(48LL << 20),  64LL << 20, -(64LL << 20),
+            80LL << 20, -(80LL << 20),  96LL << 20, -(96LL << 20),
+           112LL << 20,-(112LL << 20), 120LL << 20,-(120LL << 20)
         };
         uintptr_t base = (uintptr_t)near_addr & SDV_PAGE_MASK;
         for (size_t i = 0; i < sizeof(deltas) / sizeof(deltas[0]); i++) {
@@ -2755,11 +2800,36 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
 
     os_unfair_lock_lock(&g_jit_harmony_lock);
 
+    // Match by exact (orig_method, orig_code); guard against Mono gshared generic code-address collision!
     SdvJitDetourSlot *slot = NULL;
+    SdvJitDetourSlot *code_collision = NULL;
     for (int i = 0; i < g_jit_detour_used; i++) {
-        if (g_jit_detours[i].orig_code == orig_code) {
+        if (g_jit_detours[i].orig_method == orig_method && g_jit_detours[i].orig_code == orig_code) {
             slot = &g_jit_detours[i];
             break;
+        }
+        if (g_jit_detours[i].active && g_jit_detours[i].orig_code == orig_code && g_jit_detours[i].orig_method != orig_method) {
+            code_collision = &g_jit_detours[i];
+        }
+    }
+    if (!slot && code_collision) {
+        snprintf(g_jit_harmony_last_err, sizeof(g_jit_harmony_last_err),
+                 "gshared collision: orig_code %p already detoured by method %p (requested %p)",
+                 orig_code, code_collision->orig_method, orig_method);
+        os_unfair_lock_unlock(&g_jit_harmony_lock);
+        dispatch_semaphore_signal(sdv_jit_harmony_sem());
+        return -6;
+    }
+    if (!slot) {
+        // Reuse an inactive slot with matching orig_code if available, else allocate a new slot
+        for (int i = 0; i < g_jit_detour_used; i++) {
+            if (!g_jit_detours[i].active && g_jit_detours[i].orig_code == orig_code) {
+                slot = &g_jit_detours[i];
+                memset(slot, 0, sizeof(*slot));
+                slot->orig_method = orig_method;
+                slot->orig_code   = orig_code;
+                break;
+            }
         }
     }
     if (!slot) {
@@ -2891,8 +2961,8 @@ static void sdv_jit_init_harmony_engine(NSString *docs) {
         regErrFn((void *)sdv_jit_harmony_last_error);
     }
     sdv_jit_harmony_log(enabled
-        ? "[GardenJIT] v3.0.5 5-Tier ARM64 Native Harmony Engine ACTIVE (atomic B #imm26 + proximity trampolines + DMDASM visibility bypass + IL sanitizer armed)."
-        : "[GardenJIT] v3.0.5 Harmony Engine DISABLED by user (Safe Mode).");
+        ? "[GardenJIT] v3.0.6 5-Tier ARM64 Native Harmony Engine ACTIVE (atomic B #imm26 + proximity trampolines + DMDASM visibility bypass + IL sanitizer armed)."
+        : "[GardenJIT] v3.0.6 Harmony Engine DISABLED by user (Safe Mode).");
 }
 
 static void xamarin_setup_impl(void) {
@@ -3082,7 +3152,7 @@ def main():
 
     # 3. Compile unified ModGarden Embedded.m directly (runtime-aware of GARDEN_JIT_BUILD/ACTIVE/MODE!)
     mod_dir = REPO / "ModGarden"
-    emb_o = WORK / "Embedded_jit_v305.o"
+    emb_o = WORK / "Embedded_jit_v306.o"
     cc_emb = [
         *CC_CMD_PREFIX, "-c", str(mod_dir / "Embedded.m"),
         "-ObjC", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Wunguarded-availability-new",
@@ -3101,10 +3171,24 @@ def main():
     if r3.returncode != 0:
         raise RuntimeError(f"Embedded.m JIT compile failed ({r3.returncode})")
 
-    jit_dylib = WORK / "SDVModGarden_jit_v305.dylib"
+    stb_o = WORK / "stb_vorbis_jit.o"
+    cc_stb = [
+        *CC_CMD_PREFIX, "-x", "c", "-c", str(mod_dir / "vendor" / "stb_vorbis.c"),
+        "-O2", "-Wno-unused-function", "-Wno-unused-variable", "-Wno-sign-compare",
+        "-Wno-implicit-function-declaration", "-Wno-parentheses",
+        "-isysroot", str(SDK), *sdk_isystem,
+        "-target", CC_TARGET, "-miphoneos-version-min=16.0",
+        "-o", str(stb_o),
+    ]
+    r3b = subprocess.run(cc_stb, capture_output=True, text=True)
+    if r3b.returncode != 0:
+        if r3b.stderr: print(r3b.stderr)
+        raise RuntimeError(f"stb_vorbis.c JIT compile failed ({r3b.returncode})")
+
+    jit_dylib = WORK / "SDVModGarden_jit_v306.dylib"
     miniz_o = TEMP / "garden_build_v710" / "miniz_ios26.o"
     ld_dy = [
-        str(LLD), str(emb_o), str(miniz_o),
+        str(LLD), str(emb_o), str(miniz_o), str(stb_o),
         "-dylib", "-arch", "arm64", "-syslibroot", str(SDK),
         "-F", str(SDK / "System" / "Library" / "Frameworks"), "-L", str(SDK / "usr" / "lib"),
         "-install_name", "@rpath/SDVModGarden.framework/SDVModGarden",
@@ -3120,7 +3204,7 @@ def main():
     if r4.stdout: print(r4.stdout)
     if r4.stderr: print(r4.stderr)
     if r4.returncode != 0:
-        raise RuntimeError(f"SDVModGarden_jit_v305.dylib link failed ({r4.returncode})")
+        raise RuntimeError(f"SDVModGarden_jit_v306.dylib link failed ({r4.returncode})")
 
     # 4. Package, Sign (get-task-allow=true), Verify
     sys.path.insert(0, str(REPO / "scripts"))
@@ -3166,7 +3250,7 @@ def main():
                 dst = smapi_dir / "smapi-internal" / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(original.read(item.filename))
-        # Deploy real v3.0.5 patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/!
+        # Deploy real v3.0.6 patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/!
         (app / "0Harmony.dll").write_bytes(harm_bytes)
         (app / "MonoMod.Common.dll").write_bytes(mm_bytes)
         (smapi_dir / "smapi-internal" / "0Harmony.dll").write_bytes(harm_bytes)
@@ -3182,7 +3266,7 @@ def main():
         (fw / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleExecutable=FRAMEWORK, CFBundleName=FRAMEWORK,
             CFBundleIdentifier="dev.stardewmobile.gardenkit.jit",
-            CFBundlePackageType="FMWK", CFBundleVersion="30005", CFBundleShortVersionString="3.0.5",
+            CFBundlePackageType="FMWK", CFBundleVersion="30006", CFBundleShortVersionString="3.0.6",
             MinimumOSVersion="16.0", CFBundleSupportedPlatforms=["iPhoneOS"],
         )))
 
@@ -3221,7 +3305,7 @@ def main():
             UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
             LSEnvironment=ls_env,
-            CFBundleVersion="30005", CFBundleShortVersionString="3.0.5", MinimumOSVersion="16.0",
+            CFBundleVersion="30006", CFBundleShortVersionString="3.0.6", MinimumOSVersion="16.0",
             CFBundleDisplayName="Garden JIT", CFBundleName="Garden JIT",
             CFBundleIdentifier="com.gardenlauncher.sdvios.jit",
             NSLocalNetworkUsageDescription="Garden JIT uses Local Network access to host and join Stardew Valley Co-op sessions over LAN or direct IP.",
@@ -3284,7 +3368,7 @@ def main():
             assert hashlib.sha256(res.read(APP + f"Frameworks/{FRAMEWORK}.framework/BundledSMAPI/smapi-internal/MonoMod.Common.dll")).digest() == hashlib.sha256(mm_bytes).digest()
         os.replace(pending, OUT_IPA)
         sha = hashlib.sha256(OUT_IPA.read_bytes()).hexdigest()
-        print(f"\n=== BUILD & VERIFY UNIVERSAL ARM64 JIT + HARMONY v3.0.5 IPA 100% PASSED ===")
+        print(f"\n=== BUILD & VERIFY UNIVERSAL ARM64 JIT + HARMONY v3.0.6 IPA 100% PASSED ===")
         print(f"File: {OUT_IPA} ({OUT_IPA.stat().st_size/(1024*1024):.2f} MB) | SHA256: {sha}")
 
 
