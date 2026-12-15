@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [Unreleased] — 3.0.11 audit
+
+- Fixed Harmony array-store IL conversion, late Harmony discovery, JIT re-detour/collision handling and RX failure reporting.
+- Staged complete save/slot generations, rolled back QuickSave JSON with the save, and rejected incomplete or mismatched snapshots.
+- Made builds reproducible across Unix paths/Zig and removed the cached miniz object dependency. Added regression and IPA verification tools; device compatibility testing remains pending. See [audit](docs/reviews/v3.0.11-audit.md).
+
+---
+
+## [3.0.11] — 2026-12-13
+
+- **Universal Harmony, IL Patcher & ARM64 JIT Root-Cause Fixes**:
+  - Injected `DMDCecilGenerator.AllowDmdAccesses` in `v3-MonoMod.Common.dll` so `AccessTools.FieldRefAccess`, `MethodDelegate`, `FastAccess`, `MethodInvoker`, `ReversePatch`, and `UpdateWrapper` all get safe `Family → FamORAssem` widening on `0% JIT`.
+  - Added Mono 8.0.33 `[IgnoresAccessChecksTo]` support to `sdv_jit_can_access_field`/`method` (`main_jit.m`, fixing **Pintail**, **StardewUI**, and `NestedFamily` access) and expanded ARM64 JIT trampoline pools from 1 to 8 reusable proximity pages.
+  - Raised `SDV_MAX_SUPERSEDED_REPLS` from `8 → 64` and maintained superseded `entry_count` resets in `HarmonyEngine.m`; transferred `EndExceptionBlock` boundaries in `SafeMethodReplacer`; generalized `SanitizeMonoCompatIL` (`Rem`, both operand orders, `ldloc`/`ldarg`, consumer `Conv_I4` in both passes); cached `QuickSaveManager` `[XmlInclude]` / `SpaceCore.ModTypes` checks; preserved core game `.pdb` files in `Garden.m`.
+- **Zero-Conflict Mod UI, Controls & External Peripherals (`SDVMobileControls`)**:
+  - Respected SMAPI `IInputHelper.Suppress(SButton)` on external gamepads, keyboards, and mice by splitting raw hardware prefixes from SMAPI/game state hooks.
+  - Replaced hardcoded mod name lists (`HasChestUiMod`, `HasFishingMechanicsMod`, `TryScrollActiveModDropdown`, `MobileMinigamePad` name substrings) with generic `ModEntry.HasExternalHarmonyPatches(...)`, real `MouseState.ScrollWheelValue` propagation, and exact `is StardewValley.Minigames.*` checks.
+  - Replaced destructive `takingMapScreenshot = true` mine-floor hooks with a non-destructive IL transpiler (`TranspilerMineFloorDraw`); fixed hold-A crafting, `LB`/`RB`/`LT`/`RT` on modded chests/shops, `GameMenu` non-inventory tab cursor, `GardenDelegatingModHooks` held gamepad buttons, `TryClickExpandedChestSideButton`, and dynamic `GameMenu.tabs` bounds; removed leftover `RunShaderDiagnostic` & dead SoundBank prefixes.
+- **Audio, RAM & Launcher Reliability**:
+  - Tracked unpooled `SoundEffectInstance` (`CreateInstance()`) and hooked `PlatformResume()` in `GardenOggDecoder` (`v3-monogame.dll`); kept full stereo OGG on 6+ GB RAM devices; enforced strict `v3-monogame.dll` packaging and removed unused `NSPhotoLibrary*` plist keys.
+  - Restricted `MapRamOptimizer` strictly to observed `_knownTileSheetKeys`, guarded `NPC.Portrait` Harmony mods & limited daily portrait sync to season start, localized/narrowed `OnAssetRequestedMailGuard`, fixed `RestoreAndLoadSlot` rollback order, scaled large-modpack boot timeout (`120s`/`180s`), verified SMAPI hotpatch integrity, and scoped Vietnamese locale cloning + real `Portraits/<npc>` conflict checks in `Garden.m`.
+
+---
+
 ## [3.0.10] — 2026-12-13
 
 - **Fixed Load & Sleep Save Failure with SpaceCore (`0% JIT` + Harmony)**: Updated `sdv_harmony_allow_field` and `sdvWidenSingleMonoMethodFlags` in `ModGarden/HarmonyEngine.m` to widen `Family (4) → FamORAssem (5)` (`protected internal`) and `FamANDAssem (2) → Assembly (3)` (`internal`) instead of `Public (6)`. Keeps `IsPublic == false` so `XmlSerializer` never reflects non-`[XmlIgnore]` `protected` members (such as `StardewValley.NPC.extraDialogueMessageToAddThisMorning`), resolving `XmlConstructorInaccessible`, empty Load screen ("No Saved Games Found"), and infinite "Saving..." hangs while retaining full `[IgnoresAccessChecksTo]` access for `DMDASM` wrappers.

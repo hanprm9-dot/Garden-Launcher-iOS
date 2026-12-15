@@ -228,7 +228,18 @@ static NSString *sdvHiddenGardenDir(NSString *docsPath) {
 
 static BOOL sdvIsUnusedGameRootJunk(NSString *fileLow, NSString *extLow) {
     if (!fileLow.length) return YES;
-    if ([extLow isEqualToString:@"xml"] || [extLow isEqualToString:@"pdb"] ||
+    if ([extLow isEqualToString:@"pdb"]) {
+        // Keep core Stardew Valley debug symbols so SMAPI/SpaceCore/Harmony transpilers
+        // can resolve local variable names from PDB natively without hardcoded fallbacks.
+        if ([fileLow isEqualToString:@"stardew valley.pdb"] ||
+            [fileLow isEqualToString:@"stardewvalley.gamedata.pdb"] ||
+            [fileLow isEqualToString:@"xtile.pdb"] ||
+            [fileLow isEqualToString:@"bmfont.pdb"]) {
+            return NO;
+        }
+        return YES;
+    }
+    if ([extLow isEqualToString:@"xml"] ||
         [extLow isEqualToString:@"exe"] || [extLow isEqualToString:@"so"] ||
         [extLow isEqualToString:@"dylib"] || [extLow isEqualToString:@"bat"] ||
         [extLow isEqualToString:@"sh"] || [extLow isEqualToString:@"cmd"] ||
@@ -550,11 +561,20 @@ static NSString *syncBundledSmapi(NSString *docsPath) {
                                sdvHotPatchOverridesRelPath(docsPath, @"StardewValley/smapi-internal/MonoMod.Common.dll");
         if (hasSmapiHotPatch) {
             sdvDeployActiveHotPatchFiles(docsPath);
-            NSString *hpInternal = join(sdvHiddenGameDir(docsPath), @"smapi-internal");
-            if (dir(hpInternal) && [fm() fileExistsAtPath:join(hpInternal, @"metadata.json")]) {
+            NSString *hpBase = sdvHiddenGameDir(docsPath);
+            NSString *hpInternal = join(hpBase, @"smapi-internal");
+            NSString *hpDll = join(hpBase, @"StardewModdingAPI.dll");
+            NSData *hpDllData = (!dir(hpDll) && [fm() fileExistsAtPath:hpDll])
+                ? [NSData dataWithContentsOfFile:hpDll options:NSDataReadingMappedIfSafe error:nil]
+                : nil;
+            BOOL smapiDllValid = (hpDllData.length >= 100 * 1024) &&
+                                 !dataContainsAscii(hpDllData, "set_InputEncoding") &&
+                                 !dataContainsAscii(hpDllData, "set_OutputEncoding") &&
+                                 dataContainsAscii(hpDllData, "ConsoleColorSchemes");
+            if (smapiDllValid && dir(hpInternal) && [fm() fileExistsAtPath:join(hpInternal, @"metadata.json")]) {
                 return @"hotpatched";
             }
-            // Otherwise continue so missing smapi-internal/ files are deployed from BundledSMAPI, then re-apply hotpatch!
+            // Otherwise continue so missing/corrupt SMAPI files are deployed from BundledSMAPI, then re-apply hotpatch!
         }
         NSString *smapiRoot = join(join(join(NSBundle.mainBundle.bundlePath, @"Frameworks"), @"SDVModGarden.framework"), @"BundledSMAPI");
         if (!dir(smapiRoot)) return @"no-bundle";
@@ -746,6 +766,35 @@ static void syncBundledMobileControls(NSString *docsPath) {
     } @catch (NSException *ex) { }
 }
 
+static BOOL sdvShouldSyncVietnameseLocaleFallbacks(NSString *docsPath, NSArray<NSString *> *modRoots, NSString *ledgerPath) {
+    if (sdvIsVietnamese()) return YES;
+    if (ledgerPath.length && [fm() fileExistsAtPath:ledgerPath]) return YES;
+    NSArray<NSString *> *prefCandidates = @[
+        join(docsPath, @"startup_preferences"),
+        join(sdvHiddenGameDir(docsPath), @"startup_preferences"),
+        join(join(NSHomeDirectory(), @"Library/Application Support/StardewValley"), @"startup_preferences"),
+    ];
+    for (NSString *pp in prefCandidates) {
+        NSString *txt = [NSString stringWithContentsOfFile:pp encoding:NSUTF8StringEncoding error:nil];
+        if (!txt.length) continue;
+        NSString *low = txt.lowercaseString;
+        if ([low containsString:@"<languagecode>vi</languagecode>"] ||
+            [low containsString:@"<customlanguage>vi</customlanguage>"]) {
+            return YES;
+        }
+    }
+    for (NSString *modsDir in modRoots) {
+        for (NSString *top in ([fm() contentsOfDirectoryAtPath:modsDir error:nil] ?: @[])) {
+            if ([top hasPrefix:@"."]) continue;
+            NSString *low = top.lowercaseString;
+            if ([low containsString:@"viethoa"] || [low containsString:@"vietnam"] || [low containsString:@"việt hóa"]) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
 static NSUInteger syncContentPackLocaleFallbacks(NSString *docsPath) {
     if (!docsPath.length) return 0;
     NSUInteger created = 0;
@@ -755,6 +804,23 @@ static NSUInteger syncContentPackLocaleFallbacks(NSString *docsPath) {
         NSString *m2 = join(join(docsPath, @"StardewValley"), @"Mods");
         if (dir(m1)) [modRoots addObject:m1];
         if (dir(m2) && ![m2 isEqualToString:m1]) [modRoots addObject:m2];
+        if (!modRoots.count) return 0;
+
+        NSString *ledgerPath = join(sdvHiddenGardenDir(docsPath), @"locale_clones.json");
+        if (!sdvShouldSyncVietnameseLocaleFallbacks(docsPath, modRoots, ledgerPath)) {
+            return 0;
+        }
+
+        // Load launcher-generated .vi. clone ledger ONCE outside the pack loop
+        NSMutableDictionary *ledger = [NSMutableDictionary dictionary];
+        NSData *ledgerData = [NSData dataWithContentsOfFile:ledgerPath];
+        if (ledgerData.length) {
+            id parsedLedger = [NSJSONSerialization JSONObjectWithData:ledgerData options:NSJSONReadingMutableContainers error:nil];
+            if ([parsedLedger isKindOfClass:NSDictionary.class]) {
+                [ledger addEntriesFromDictionary:(NSDictionary *)parsedLedger];
+            }
+        }
+        BOOL ledgerDirty = NO;
 
         NSSet<NSString *> *assetExts = [NSSet setWithArray:@[@"png", @"xnb", @"json", @"tmx", @"tbin", @"yaml"]];
         NSSet<NSString *> *skipTop = [NSSet setWithArray:@[
@@ -851,18 +917,13 @@ static NSUInteger syncContentPackLocaleFallbacks(NSString *docsPath) {
                     }
                 }}
 
-                // Track launcher-generated .vi. clones in .garden/locale_clones.json (Bug #25)
-                // so mod updates refresh stale clones while NEVER overwriting real user Vietnamese translations!
-                NSString *ledgerPath = join(sdvHiddenGardenDir(docsPath), @"locale_clones.json");
-                NSMutableDictionary *ledger = [NSMutableDictionary dictionary];
-                NSData *ledgerData = [NSData dataWithContentsOfFile:ledgerPath];
-                if (ledgerData.length) {
-                    id parsedLedger = [NSJSONSerialization JSONObjectWithData:ledgerData options:NSJSONReadingMutableContainers error:nil];
-                    if ([parsedLedger isKindOfClass:NSDictionary.class]) {
-                        [ledger addEntriesFromDictionary:(NSDictionary *)parsedLedger];
-                    }
+                NSString *packRel = packDir;
+                NSString *modsPrefix = [modsDir hasSuffix:@"/"] ? modsDir : [modsDir stringByAppendingString:@"/"];
+                if ([packDir hasPrefix:modsPrefix]) {
+                    packRel = [packDir substringFromIndex:modsPrefix.length];
+                } else {
+                    packRel = packDir.lastPathComponent ?: @"";
                 }
-                BOOL ledgerDirty = NO;
 
                 // Create 0-byte APFS copy-on-write clones (*.en.<ext> -> *.vi.<ext>, *_en.<ext> -> *_vi.<ext>, en/ -> vi/)
                 // Uses copyItemAtPath (APFS clonefile, st_nlink=1) instead of linkItemAtPath (hardlink st_nlink=2 breaks iOS AFC).
@@ -907,7 +968,8 @@ static NSUInteger syncContentPackLocaleFallbacks(NSString *docsPath) {
 
                     if (!dstRel.length || [dstRel isEqualToString:fRel]) continue;
                     NSString *dstFull = join(packDir, dstRel);
-                    NSString *ledgerKey = [NSString stringWithFormat:@"%@/%@", packDir.lastPathComponent ?: @"", dstRel];
+                    NSString *ledgerKey = [NSString stringWithFormat:@"%@/%@", packRel, dstRel];
+                    NSString *legacyKey = [NSString stringWithFormat:@"%@/%@", packDir.lastPathComponent ?: @"", dstRel];
                     if ([fm() fileExistsAtPath:dstFull]) {
                         // Auto-heal legacy hardlinked fallbacks (st_nlink > 1) into independent APFS CoW clones (st_nlink = 1)
                         struct stat stSrc, stDst;
@@ -918,14 +980,20 @@ static NSUInteger syncContentPackLocaleFallbacks(NSString *docsPath) {
                             if ([fm() copyItemAtPath:srcFull toPath:dstFull error:nil]) {
                                 NSData *sd = [NSData dataWithContentsOfFile:srcFull options:NSDataReadingMappedIfSafe error:nil];
                                 NSString *sh = sd.length ? hashData(sd) : @"";
-                                if (sh.length) { ledger[ledgerKey] = sh; ledgerDirty = YES; }
+                                if (sh.length) {
+                                    ledger[ledgerKey] = sh;
+                                    if (![legacyKey isEqualToString:ledgerKey]) [ledger removeObjectForKey:legacyKey];
+                                    ledgerDirty = YES;
+                                }
                                 created++;
                             }
                             continue;
                         }
                         // If this .vi. file was previously auto-cloned by Garden Launcher AND still matches our recorded hash
                         // (i.e. NOT replaced by a real Vietnamese translation), refresh it whenever the .en. source changed!
-                        NSString *prevHash = [ledger[ledgerKey] isKindOfClass:NSString.class] ? ledger[ledgerKey] : nil;
+                        NSString *activeKey = [ledger[ledgerKey] isKindOfClass:NSString.class] ? ledgerKey
+                            : ([ledger[legacyKey] isKindOfClass:NSString.class] ? legacyKey : nil);
+                        NSString *prevHash = activeKey ? ledger[activeKey] : nil;
                         if (prevHash.length) {
                             NSData *dd = [NSData dataWithContentsOfFile:dstFull options:NSDataReadingMappedIfSafe error:nil];
                             NSData *sd = [NSData dataWithContentsOfFile:srcFull options:NSDataReadingMappedIfSafe error:nil];
@@ -935,12 +1003,13 @@ static NSUInteger syncContentPackLocaleFallbacks(NSString *docsPath) {
                                 [fm() removeItemAtPath:dstFull error:nil];
                                 if ([fm() copyItemAtPath:srcFull toPath:dstFull error:nil]) {
                                     ledger[ledgerKey] = sh;
+                                    if (activeKey && ![activeKey isEqualToString:ledgerKey]) [ledger removeObjectForKey:activeKey];
                                     ledgerDirty = YES;
                                     created++;
                                 }
                             } else if (dh.length && ![dh isEqualToString:prevHash]) {
                                 // User installed a genuine Vietnamese translation -> stop tracking as clone
-                                [ledger removeObjectForKey:ledgerKey];
+                                [ledger removeObjectForKey:activeKey];
                                 ledgerDirty = YES;
                             }
                         }
@@ -955,11 +1024,11 @@ static NSUInteger syncContentPackLocaleFallbacks(NSString *docsPath) {
                         created++;
                     }
                 }}
-                if (ledgerDirty) {
-                    NSData *outLedger = [NSJSONSerialization dataWithJSONObject:ledger options:0 error:nil];
-                    if (outLedger.length) [outLedger writeToFile:ledgerPath atomically:YES];
-                }
             }}
+        }
+        if (ledgerDirty) {
+            NSData *outLedger = [NSJSONSerialization dataWithJSONObject:ledger options:0 error:nil];
+            if (outLedger.length) [outLedger writeToFile:ledgerPath atomically:YES];
         }
     } @catch (NSException *ex) { }
     return created;
@@ -2463,7 +2532,7 @@ static NSInteger sdvCompareSemver(NSString *a, NSString *b) {
     return [sa localizedStandardCompare:sb];
 }
 
-static void sdvExtractCpLoadTargetsRecursive(NSString *jsonPath, NSString *packDir, NSMutableSet<NSString *> *targets, NSMutableSet<NSString *> *visited, int depth) {
+static void sdvExtractCpTargetsRecursive(NSString *jsonPath, NSString *packDir, NSMutableSet<NSString *> *loadTargets, NSMutableSet<NSString *> *portraitTargets, NSMutableSet<NSString *> *visited, int depth) {
     if (depth > 2 || !jsonPath.length || [visited containsObject:jsonPath]) return;
     [visited addObject:jsonPath];
     @try {
@@ -2486,12 +2555,14 @@ static void sdvExtractCpLoadTargetsRecursive(NSString *jsonPath, NSString *packD
                     if (!rel.length || [rel containsString:@".."]) continue;
                     NSString *incPath = join(packDir, rel);
                     if ([fm() fileExistsAtPath:incPath]) {
-                        sdvExtractCpLoadTargetsRecursive(incPath, packDir, targets, visited, depth + 1);
+                        sdvExtractCpTargetsRecursive(incPath, packDir, loadTargets, portraitTargets, visited, depth + 1);
                     }
                 }
                 continue;
             }
-            if (![act isEqualToString:@"load"]) continue;
+            BOOL isLoad = [act isEqualToString:@"load"];
+            BOOL isEditImage = [act isEqualToString:@"editimage"];
+            if (!isLoad && !(isEditImage && portraitTargets != nil)) continue;
             NSString *rawTarget = field(ch, @"Target");
             if (!rawTarget.length) continue;
             for (NSString *part in [rawTarget componentsSeparatedByString:@","]) {
@@ -2499,7 +2570,12 @@ static void sdvExtractCpLoadTargetsRecursive(NSString *jsonPath, NSString *packD
                     stringByReplacingOccurrencesOfString:@"\\" withString:@"/"].lowercaseString;
                 // Skip dynamic token targets (e.g. {{Target}}) since they cannot be statically matched without runtime evaluation
                 if (!t.length || [t containsString:@"{{"]) continue;
-                [targets addObject:t];
+                if (isLoad && loadTargets) {
+                    [loadTargets addObject:t];
+                }
+                if (portraitTargets && [t hasPrefix:@"portraits/"]) {
+                    [portraitTargets addObject:t];
+                }
             }
         }
     } @catch (NSException *ex) { }
@@ -2509,8 +2585,14 @@ static NSSet<NSString *> *sdvExtractCpLoadTargetsFromFile(NSString *contentJsonP
     NSMutableSet<NSString *> *targets = [NSMutableSet set];
     NSMutableSet<NSString *> *visited = [NSMutableSet set];
     NSString *packDir = contentJsonPath.stringByDeletingLastPathComponent;
-    sdvExtractCpLoadTargetsRecursive(contentJsonPath, packDir, targets, visited, 0);
+    sdvExtractCpTargetsRecursive(contentJsonPath, packDir, targets, nil, visited, 0);
     return targets;
+}
+
+static void sdvExtractCpLoadAndPortraitTargetsFromFile(NSString *contentJsonPath, NSMutableSet<NSString *> *loadTargets, NSMutableSet<NSString *> *portraitTargets) {
+    NSMutableSet<NSString *> *visited = [NSMutableSet set];
+    NSString *packDir = contentJsonPath.stringByDeletingLastPathComponent;
+    sdvExtractCpTargetsRecursive(contentJsonPath, packDir, loadTargets, portraitTargets, visited, 0);
 }
 
 // Generic byte-level scan of ANY C# mod DLL + its folder to detect shared rendering/Harmony hook domains (0% hardcoded mod IDs!)
@@ -2646,11 +2728,6 @@ static NSArray<NSDictionary *> *sdvDiagnoseMods(NSString *root) {
                     SDVL(@"Garden Launcher runs Stardew Valley PC 1.6.15 — install the official PC version from Nexus Mods instead of SMAPI Android (-nrt) forks.", @"Garden Launcher chạy lõi Stardew Valley PC 1.6.15 — khuyên tải bản PC chính thức từ Nexus Mods thay vì bản fork SMAPI Android (-nrt)."), nil);
             }
             if (entryDll.length) {
-                if (([uidLow containsString:@"portraiture"] || [uidLow containsString:@"hdportraits"] || [uidLow containsString:@"hd.portraits"]) && !sdv_harmony_is_enabled()) {
-                    addIssue([@"harmonyportrait:" stringByAppendingString:uidLow], @"warn",
-                        [NSString stringWithFormat:SDVL(@"Portrait mod needs Harmony Engine enabled: %@", @"Mod chân dung cần bật Harmony Engine: %@"), dispName],
-                        SDVL(@"Harmony Engine is currently OFF (Safe Mode). Turn on Harmony Mod Engine in Controls & Engine → Engine, or use a standard Content Patcher ([CP]) portrait pack.", @"Harmony Engine hiện đang TẮT (Chế độ An toàn). Hãy bật lại Harmony Mod Engine ở mục Điều khiển & Máy → Hiệu năng, hoặc dùng gói chân dung [CP] chuẩn."), nil);
-                }
                 NSString *dllFull = join(packDir, entryDll);
                 if (![fm() fileExistsAtPath:dllFull]) {
                     NSArray<NSString *> *pItems = [fm() contentsOfDirectoryAtPath:packDir error:nil] ?: @[];
@@ -2685,15 +2762,9 @@ static NSArray<NSDictionary *> *sdvDiagnoseMods(NSString *root) {
                             [NSString stringWithFormat:SDVL(@"Outdated Harmony 1.2 mod: %@", @"Mod dùng Harmony 1.2 quá cũ: %@"), dispName],
                             [NSString stringWithFormat:SDVL(@"%@ calls legacy Harmony 1.2 (SMAPI 3.x / SDV 1.5) and cannot run on Stardew Valley 1.6 / SMAPI 4.x — update or remove it.", @"%@ dùng Harmony 1.2 cũ (SMAPI 3.x / SDV 1.5), không tương thích Stardew Valley 1.6 / SMAPI 4.x — hãy cập nhật hoặc gỡ bỏ."), entryDll], nil);
                     }
-                    // Group Harmony C# mods into ONE calm info summary instead of spamming scary per-mod warnings!
-                    BOOL isSafeHarmonyUser = [uidLow hasPrefix:@"pathoschild.contentpatcher"] ||
-                                             [uidLow hasPrefix:@"spacechase0.genericmodconfigmenu"] ||
-                                             [uidLow hasPrefix:@"smapi."] ||
-                                             [uidLow containsString:@"portraiture"] ||
-                                             [uidLow containsString:@"hdportraits"] ||
-                                             [uidLow containsString:@"hd.portraits"] ||
-                                             [uidLow isEqualToString:@"digus.mailframeworkmod"];
-                    if (!isSafeHarmonyUser && (sdvDataContainsAscii(dd, "0Harmony") || sdvDataContainsAscii(dd, "HarmonyLib"))) {
+                    // Group user Harmony C# mods into ONE calm info summary (exclude only bundled SMAPI/launcher internals)
+                    BOOL isBundledSystemMod = [uidLow hasPrefix:@"smapi."] || [uidLow hasPrefix:@"gardenlauncher."];
+                    if (!isBundledSystemMod && (sdvDataContainsAscii(dd, "0Harmony") || sdvDataContainsAscii(dd, "HarmonyLib"))) {
                         if (![harmonyMods containsObject:dispName]) [harmonyMods addObject:dispName];
                     }
                     NSSet<NSString *> *doms = sdvExtractModHookDomains(packDir, entryDll, dd);
@@ -2711,7 +2782,9 @@ static NSArray<NSDictionary *> *sdvDiagnoseMods(NSString *root) {
                 [field(cpf, @"UniqueID") caseInsensitiveCompare:@"Pathoschild.ContentPatcher"] == NSOrderedSame) {
                 NSString *cj = join(packDir, @"content.json");
                 if ([fm() fileExistsAtPath:cj]) {
-                    NSSet<NSString *> *lt = sdvExtractCpLoadTargetsFromFile(cj);
+                    NSMutableSet<NSString *> *lt = [NSMutableSet set];
+                    NSMutableSet<NSString *> *pt = [NSMutableSet set];
+                    sdvExtractCpLoadAndPortraitTargetsFromFile(cj, lt, pt);
                     if (lt.count) cpLoads[uidLow] = lt;
                     NSData *cjd = [NSData dataWithContentsOfFile:cj options:NSDataReadingMappedIfSafe error:nil];
                     if (sdvDataContainsAscii(cjd, "MobileAtlas") || sdvDataContainsAscii(cjd, "mobileatlas")) {
@@ -2719,16 +2792,8 @@ static NSArray<NSDictionary *> *sdvDiagnoseMods(NSString *root) {
                             [NSString stringWithFormat:SDVL(@"Mobile Content Pack: %@", @"Content Pack bản Mobile: %@"), dispName],
                             SDVL(@"Edits MobileAtlas assets specific to Mobile — use the PC 1.6 version instead.", @"Chỉnh sửa tài nguyên MobileAtlas riêng của bản Mobile — khuyên tải bản PC 1.6."), nil);
                     }
-                    // Detect villager Portrait packs (EditImage/Load on Portraits/* or Seasonal Cute Characters Data/Characters redirect)
-                    NSString *metaLow = [[NSString stringWithFormat:@"%@ %@ %@", dispName, uid, field(m, @"Description")] lowercaseString];
-                    BOOL editsPortraits = sdvDataContainsAscii(cjd, "Portraits/") || sdvDataContainsAscii(cjd, "portraits/");
-                    BOOL isSeasonalChar = [uidLow containsString:@"seasonalcutecharacters"] ||
-                                          ([metaLow containsString:@"seasonal"] && [metaLow containsString:@"character"]) ||
-                                          (sdvDataContainsAscii(cjd, "Data/Characters") && ([metaLow containsString:@"outfit"] || [metaLow containsString:@"portrait"] || [metaLow containsString:@"seasonal"]));
-                    BOOL isPortraitPack = isSeasonalChar ||
-                                          (editsPortraits && ([metaLow containsString:@"portrait"] || [metaLow containsString:@"anime"] || [metaLow containsString:@"ohodavi"] || [metaLow containsString:@"chân dung"] || [metaLow containsString:@"dcburger"] || [metaLow containsString:@"character"] || sdvDataContainsAscii(cjd, "Portraits/Abigail")));
-                    if (isPortraitPack) {
-                        portraitPacks[uidLow] = @{@"name": dispName, @"seasonal": @(isSeasonalChar)};
+                    if (pt.count) {
+                        portraitPacks[uidLow] = @{@"name": dispName, @"targets": pt};
                     }
                 }
             }
@@ -2848,20 +2913,28 @@ static NSArray<NSDictionary *> *sdvDiagnoseMods(NSString *root) {
         }
     }
 
-    // 5c. Villager Portrait / Anime Pack conflict detection (e.g. Seasonal Cute Characters overrides OhoDavi Anime Portraits!)
+    // 5c. Concrete Villager Portrait target overlap detection (0% mod-name heuristics; compares actual Portraits/<npc> targets!)
     if (portraitPacks.count >= 2) {
         NSArray<NSString *> *pKeys = [portraitPacks.allKeys sortedArrayUsingSelector:@selector(compare:)];
         for (NSUInteger i = 0; i < pKeys.count; i++) {
             for (NSUInteger j = i + 1; j < pKeys.count; j++) {
                 NSDictionary *p1 = portraitPacks[pKeys[i]];
                 NSDictionary *p2 = portraitPacks[pKeys[j]];
-                BOOL hasSeasonal = [p1[@"seasonal"] boolValue] || [p2[@"seasonal"] boolValue];
-                NSString *detail = hasSeasonal
-                    ? SDVL(@"Seasonal outfit packs redirect Data/Characters to Portraits/*_Spring/_Summer… overriding other portrait packs. Disable one in Library.", @"Gói trang phục theo mùa (như Seasonal Cute Characters) đổi đường dẫn trong Data/Characters sang Portraits/*_Spring/_Summer… nên sẽ ĐÈ HOÀN TOÀN ảnh Anime/Portrait của gói còn lại! Hãy tắt bớt 1 gói trong Thư viện.")
-                    : SDVL(@"Both packs edit villager Portraits/* and overwrite each other. Disable one in Library.", @"Cả 2 gói đều chỉnh sửa Portraits/* của dân làng nên sẽ đè lên nhau — chỉ 1 gói hiện đầy đủ. Hãy tắt bớt 1 gói trong Thư viện.");
+                NSSet<NSString *> *t1 = p1[@"targets"];
+                NSSet<NSString *> *t2 = p2[@"targets"];
+                if (!t1.count || !t2.count) continue;
+                NSMutableArray<NSString *> *overlap = [NSMutableArray array];
+                for (NSString *t in t1) {
+                    if ([t2 containsObject:t]) [overlap addObject:t];
+                }
+                if (!overlap.count) continue;
+                [overlap sortUsingSelector:@selector(compare:)];
+                NSString *sample = (overlap.count > 2)
+                    ? [NSString stringWithFormat:SDVL(@"%@, %@ (+%lu more)", @"%@, %@ (+%lu mục)"), overlap[0], overlap[1], (unsigned long)(overlap.count - 2)]
+                    : [overlap componentsJoinedByString:@", "];
                 addIssue([NSString stringWithFormat:@"portraitconf:%@:%@", pKeys[i], pKeys[j]], @"warn",
                     [NSString stringWithFormat:SDVL(@"Portrait conflict: %@ ↔ %@", @"Xung đột chân dung (Portrait): %@ ↔ %@"), p1[@"name"], p2[@"name"]],
-                    detail, nil);
+                    [NSString stringWithFormat:SDVL(@"Both packs modify %@ — only one takes effect for those villagers; consider disabling one in Library.", @"Cả 2 gói cùng chỉnh sửa %@ — chỉ 1 gói có hiệu lực cho các dân làng này, nên tắt bớt 1 gói trong Thư viện."), sample], nil);
             }
         }
     }
@@ -3503,8 +3576,8 @@ static NSDictionary *plan(NSString *root, NSString *stage, NSArray *preferences,
 // ============================================================================
 // GARDEN LAUNCHER UPDATE CHECKER + OTA HOT-PATCH ENGINE (0% IPA Re-Signing!)
 // ============================================================================
-#define kSDVAppVersion @"3.0.10"
-#define kSDVAppBuild   30010
+#define kSDVAppVersion @"3.0.11"
+#define kSDVAppBuild   30011
 
 static BOOL sdvHarmonyEngineEnabledForDocs(NSString *docsPath) {
     if (!docsPath.length) return YES;

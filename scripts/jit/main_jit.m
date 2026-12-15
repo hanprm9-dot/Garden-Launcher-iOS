@@ -80,6 +80,7 @@ extern void *mono_threads_enter_gc_unsafe_region_internal(void *stackdata);
 extern void mono_threads_exit_gc_unsafe_region_internal(void *cookie, void *stackdata);
 extern int mono_method_can_access_field(void *method, void *field);
 extern int mono_method_can_access_method(void *method, void *called);
+extern void mono_assembly_load_friends(void *assembly);
 extern void *mono_domain_get(void);
 extern void *mono_jit_info_table_find(void *domain, void *addr);
 extern int mono_jit_info_get_code_size(void *ji);
@@ -2249,7 +2250,7 @@ static const char *sdv_jit_mode_name(int mode) {
 }
 
 // ============================================================================
-// GARDEN LAUNCHER v3.0.10 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
+// GARDEN LAUNCHER v3.0.11 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
 // Supports Mode 1 (MAP_JIT+APRR), Mode 2 (RWX), Mode 3 (Strict W^X),
 // Mode 4 (iOS 26 Non-TXM RW Mirror), Mode 5 (iOS 26/27 TXM Mirrored Pool)!
 // Uses hardware-atomic 4-byte ARM64 `B #imm26` whenever |repl - orig| < 128 MB
@@ -2260,7 +2261,8 @@ static const char *sdv_jit_mode_name(int mode) {
 typedef struct {
     void    *orig_method;
     void    *orig_code;
-    void    *trampoline;      // Non-NULL when using 4-byte B #imm26 -> 16-byte trampoline
+    void    *trampoline;      // Cached proximity slot; may outlive the branch that used it
+    int      trampoline_active; // The CURRENT entry branch uses trampoline (distinct from cached allocation)
     uint8_t  saved_bytes[16];
     uint32_t saved_len;
     int      active;
@@ -2281,8 +2283,13 @@ static _Atomic int g_jit_harmony_enabled = 1;
 static char g_jit_harmony_last_err[512] = {0};
 static char g_jit_harmony_log_path[1024] = {0};
 
-static uint8_t *g_jit_tramp_page = NULL;
-static size_t   g_jit_tramp_off  = 0;
+#define SDV_MAX_JIT_TRAMP_PAGES 8
+typedef struct {
+    uint8_t *base;
+    size_t   off;
+} SdvJitTrampPage;
+static SdvJitTrampPage g_jit_tramp_pages[SDV_MAX_JIT_TRAMP_PAGES];
+static int g_jit_tramp_page_count = 0;
 
 static void sdv_jit_harmony_log(const char *msg) {
     if (!msg) return;
@@ -2297,8 +2304,10 @@ static void sdv_jit_harmony_log(const char *msg) {
 }
 
 // Disassembly-proven Mono 8.0.33 struct offsets (identical in maccat & ios_mono):
-//   MonoMethod+0x08 = klass, MonoMethod+0x21 bit 5 (0x20) = skip_visibility
-//   MonoClass+0x38  = image, MonoImage+0x30 = name
+//   MonoMethod+0x08 = klass, MonoMethod+0x21 bit 4 (0x10) = is_inflated (+0x40 = declaring),
+//   MonoMethod+0x21 bit 5 (0x20) = skip_visibility, MonoClassField+0x10 = parent,
+//   MonoClass+0x38 = image, MonoImage+0x30 = name, MonoImage+0x4b8 = assembly,
+//   MonoAssembly+0x10 = aname.name, MonoAssembly+0x78 = ignores_access_checks_to (GSList<MonoAssemblyName*>)
 static inline int sdv_jit_is_dmd_or_skip_vis(void *method) {
     if (!method) return 0;
     if ((((const uint8_t *)method)[0x21u] & 0x20u) != 0) return 1;
@@ -2313,18 +2322,83 @@ static inline int sdv_jit_is_dmd_or_skip_vis(void *method) {
     return (name && strncmp(name, "DMDASM.", 7) == 0) ? 1 : 0;
 }
 
+static inline void *sdv_jit_unwrap_inflated_method(void *method) {
+    int guard = 0;
+    while (method && guard++ < 8 && ((((const uint8_t *)method)[0x21u] & 0x10u) != 0)) {
+        void *decl = NULL;
+        memcpy(&decl, (const uint8_t *)method + 0x40u, sizeof(decl));
+        if (!decl || decl == method) break;
+        method = decl;
+    }
+    return method;
+}
+
+// Generic .NET Core IgnoresAccessChecksTo check for Family/FamANDAssem/NestedFamily members
+// (fixes Mono 8.0.33 class.c _can_access_member missing ignores_access_checks_to on Family/FamANDAssem
+// for ANY assembly including SMAPI Pintail, StardewUI, HarmonyDTF, and dynamic mod proxies!).
+static int sdv_jit_ignores_access_checks_to(void *caller_method, void *target_klass) {
+    if (!caller_method || !target_klass) return 0;
+    caller_method = sdv_jit_unwrap_inflated_method(caller_method);
+    void *caller_klass = NULL;
+    memcpy(&caller_klass, (const uint8_t *)caller_method + 0x08u, sizeof(caller_klass));
+    if (!caller_klass) return 0;
+    void *caller_image = NULL;
+    memcpy(&caller_image, (const uint8_t *)caller_klass + 0x38u, sizeof(caller_image));
+    void *target_image = NULL;
+    memcpy(&target_image, (const uint8_t *)target_klass + 0x38u, sizeof(target_image));
+    if (!caller_image || !target_image) return 0;
+    void *caller_asm = NULL;
+    memcpy(&caller_asm, (const uint8_t *)caller_image + 0x4b8u, sizeof(caller_asm));
+    void *target_asm = NULL;
+    memcpy(&target_asm, (const uint8_t *)target_image + 0x4b8u, sizeof(target_asm));
+    if (!caller_asm || !target_asm) return 0;
+    const char *target_name = NULL;
+    memcpy(&target_name, (const uint8_t *)target_asm + 0x10u, sizeof(target_name));
+    if (!target_name || !target_name[0]) return 0;
+
+    mono_assembly_load_friends(caller_asm);
+    typedef struct SdvJitGSList { void *data; struct SdvJitGSList *next; } SdvJitGSList;
+    SdvJitGSList *node = NULL;
+    memcpy(&node, (const uint8_t *)caller_asm + 0x78u, sizeof(node));
+    while (node) {
+        if (node->data) {
+            const char *ignored_name = NULL;
+            memcpy(&ignored_name, (const uint8_t *)node->data, sizeof(ignored_name));
+            if (ignored_name && strcasecmp(ignored_name, target_name) == 0) {
+                return 1;
+            }
+        }
+        node = node->next;
+    }
+    return 0;
+}
+
 // Hooked from method-to-ir.c.o & transform.c.o in libmonosgen-2.0-ios-jit.a (4 symbol hooks / 11 call sites).
-// Fixes Mono 8.0.33 class.c _can_access_member Family (protected) bug for Harmony wrappers & AccessTools DMDs!
+// Fixes Mono 8.0.33 class.c _can_access_member Family (protected) bug for Harmony wrappers, AccessTools DMDs,
+// and ANY assembly declaring [assembly: IgnoresAccessChecksTo(...)] (Pintail, StardewUI, etc.)!
 __attribute__((visibility("default")))
 int sdv_jit_can_access_field(void *method, void *field) {
     if (sdv_jit_is_dmd_or_skip_vis(method)) return 1;
-    return mono_method_can_access_field(method, field);
+    if (mono_method_can_access_field(method, field)) return 1;
+    if (method && field) {
+        void *parent = NULL;
+        memcpy(&parent, (const uint8_t *)field + 0x10u, sizeof(parent));
+        if (sdv_jit_ignores_access_checks_to(method, parent)) return 1;
+    }
+    return 0;
 }
 
 __attribute__((visibility("default")))
 int sdv_jit_can_access_method(void *method, void *called) {
     if (sdv_jit_is_dmd_or_skip_vis(method)) return 1;
-    return mono_method_can_access_method(method, called);
+    if (mono_method_can_access_method(method, called)) return 1;
+    if (method && called) {
+        void *decl_called = sdv_jit_unwrap_inflated_method(called);
+        void *target_klass = NULL;
+        if (decl_called) memcpy(&target_klass, (const uint8_t *)decl_called + 0x08u, sizeof(target_klass));
+        if (sdv_jit_ignores_access_checks_to(method, target_klass)) return 1;
+    }
+    return 0;
 }
 
 static void sdv_jit_capture_compile_error(void *method, const char *role) {
@@ -2346,7 +2420,7 @@ static void sdv_jit_capture_compile_error(void *method, const char *role) {
     mono_threads_exit_gc_unsafe_region_internal(cookie, stackdata);
     if (fname) free(fname);
     char logBuf[640];
-    snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.10] ERROR: %s", g_jit_harmony_last_err);
+    snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.11] ERROR: %s", g_jit_harmony_last_err);
     sdv_jit_harmony_log(logBuf);
 }
 
@@ -2428,7 +2502,7 @@ static int sdv_jit_write_code(void *rx_dst, const void *src, size_t len) {
         if (mprotect((void *)p0, span, PROT_READ | PROT_WRITE) != 0) return -6;
         sdv_jit_atomic_copy_words(rx_dst, NULL, src, len, 0);
         atomic_thread_fence(memory_order_release);
-        mprotect((void *)p0, span, PROT_READ | PROT_EXEC);
+        if (mprotect((void *)p0, span, PROT_READ | PROT_EXEC) != 0) return -6;
         sys_icache_invalidate(rx_dst, len);
         return 0;
     }
@@ -2455,12 +2529,14 @@ static inline int sdv_jit_in_b26_range(void *from, void *to, uint32_t *out_insn)
 }
 
 static void *sdv_jit_alloc_trampoline_near(void *near_addr) {
-    // Reuse current trampoline page if it has space AND sits within ±128 MB of near_addr
-    if (g_jit_tramp_page && g_jit_tramp_off + 16 <= SDV_PAGE_SIZE) {
-        void *cand = g_jit_tramp_page + g_jit_tramp_off;
-        if (!near_addr || sdv_jit_in_b26_range(near_addr, cand, NULL)) {
-            g_jit_tramp_off += 16;
-            return cand;
+    // Reuse ANY existing trampoline page that still has space AND sits within ±128 MB of near_addr
+    for (int i = 0; i < g_jit_tramp_page_count; i++) {
+        if (g_jit_tramp_pages[i].base && g_jit_tramp_pages[i].off + 16 <= SDV_PAGE_SIZE) {
+            void *cand = g_jit_tramp_pages[i].base + g_jit_tramp_pages[i].off;
+            if (!near_addr || sdv_jit_in_b26_range(near_addr, cand, NULL)) {
+                g_jit_tramp_pages[i].off += 16;
+                return cand;
+            }
         }
     }
     int flags = MAP_PRIVATE | MAP_ANON | (g_jit_use_map_jit ? MAP_JIT : 0);
@@ -2499,8 +2575,18 @@ static void *sdv_jit_alloc_trampoline_near(void *near_addr) {
         }
     }
     if (!pg || pg == MAP_FAILED) return NULL;
-    g_jit_tramp_page = (uint8_t *)pg;
-    g_jit_tramp_off  = 16;
+    int idx = g_jit_tramp_page_count;
+    if (idx < SDV_MAX_JIT_TRAMP_PAGES) {
+        g_jit_tramp_page_count++;
+    } else {
+        // Evict the fullest page from tracking (already-allocated slots stay valid forever)
+        idx = 0;
+        for (int i = 1; i < SDV_MAX_JIT_TRAMP_PAGES; i++) {
+            if (g_jit_tramp_pages[i].off > g_jit_tramp_pages[idx].off) idx = i;
+        }
+    }
+    g_jit_tramp_pages[idx].base = (uint8_t *)pg;
+    g_jit_tramp_pages[idx].off  = 16;
     return pg;
 }
 
@@ -2571,13 +2657,12 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
     for (int i = 0; i < g_jit_detour_used; i++) {
         if (g_jit_detours[i].orig_method == orig_method && g_jit_detours[i].orig_code == orig_code) {
             slot = &g_jit_detours[i];
-            break;
         }
         if (g_jit_detours[i].active && g_jit_detours[i].orig_code == orig_code && g_jit_detours[i].orig_method != orig_method) {
             code_collision = &g_jit_detours[i];
         }
     }
-    if (!slot && code_collision) {
+    if (code_collision) {
         snprintf(g_jit_harmony_last_err, sizeof(g_jit_harmony_last_err),
                  "gshared collision: orig_code %p already detoured by method %p (requested %p)",
                  orig_code, code_collision->orig_method, orig_method);
@@ -2586,13 +2671,15 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
         return -6;
     }
     if (!slot) {
-        // Reuse an inactive slot with matching orig_code if available, else allocate a new slot
+        // Reuse an inactive slot with matching orig_code (preserving any proximity trampoline already allocated near orig_code!)
         for (int i = 0; i < g_jit_detour_used; i++) {
             if (!g_jit_detours[i].active && g_jit_detours[i].orig_code == orig_code) {
                 slot = &g_jit_detours[i];
+                void *savedTramp = slot->trampoline;
                 memset(slot, 0, sizeof(*slot));
                 slot->orig_method = orig_method;
                 slot->orig_code   = orig_code;
+                slot->trampoline  = savedTramp;
                 break;
             }
         }
@@ -2617,7 +2704,7 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
     int canDirectB = sdv_jit_in_b26_range(orig_code, repl_code, &directBInsn);
 
     int rc = 0;
-    if (slot->active && slot->trampoline) {
+    if (slot->active && slot->trampoline_active && slot->trampoline) {
         // Re-detouring a trampoline-backed method: atomically update ONLY the 64-bit target pointer at tramp+8!
         rc = sdv_jit_write_code((uint8_t *)slot->trampoline + 8, &replAddr64, 8);
     } else if (slot->active && slot->saved_len == 16) {
@@ -2631,9 +2718,12 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
             slot->saved_len = 4;
         }
         rc = sdv_jit_write_code(orig_code, &directBInsn, 4);
+        if (rc == 0) slot->trampoline_active = 0;
     } else {
-        // Distant target (|repl - orig| >= 128 MB): try a proximity 16-byte trampoline + single 4-byte atomic `B #imm26`!
-        void *tramp = sdv_jit_alloc_trampoline_near(orig_code);
+        // Distant target (|repl - orig| >= 128 MB): reuse slot's proximity trampoline or allocate one near orig_code!
+        void *tramp = (slot->trampoline && sdv_jit_in_b26_range(orig_code, slot->trampoline, NULL))
+            ? slot->trampoline
+            : sdv_jit_alloc_trampoline_near(orig_code);
         uint32_t trampBInsn = 0;
         if (tramp && sdv_jit_in_b26_range(orig_code, tramp, &trampBInsn)) {
             rc = sdv_jit_write_code(tramp, absJump, 16);
@@ -2643,13 +2733,17 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
                     slot->saved_len = 4;
                 }
                 rc = sdv_jit_write_code(orig_code, &trampBInsn, 4);
-                if (rc == 0) slot->trampoline = tramp;
+                if (rc == 0) {
+                    slot->trampoline = tramp;
+                    slot->trampoline_active = 1;
+                }
             }
         } else if (!slot->active && code_size >= 16) {
             // Safe fallback ONLY when Mono confirms code_size >= 16 (never overwrite adjacent functions when code_size < 16!)
             memcpy(slot->saved_bytes, orig_code, 16);
             slot->saved_len = 16;
             rc = sdv_jit_write_code(orig_code, absJump, 16);
+            if (rc == 0) slot->trampoline_active = 0;
         } else {
             snprintf(g_jit_harmony_last_err, sizeof(g_jit_harmony_last_err),
                      "distant target (>128MB) & method too short/unbounded (code_size=%d)", code_size);
@@ -2681,7 +2775,8 @@ int sdv_jit_harmony_undetour(void *orig_method) {
             rc = sdv_jit_write_code(slot->orig_code, slot->saved_bytes, slot->saved_len);
             if (rc == 0) {
                 slot->active = 0;
-                slot->trampoline = NULL;
+                slot->trampoline_active = 0;
+                // Keep slot->trampoline cached on the inactive slot so a later re-detour of orig_code reuses it without leaking!
                 atomic_fetch_sub_explicit(&g_jit_detour_active_count, 1, memory_order_release);
             }
             break;
@@ -2726,8 +2821,8 @@ static void sdv_jit_init_harmony_engine(NSString *docs) {
         regErrFn((void *)sdv_jit_harmony_last_error);
     }
     sdv_jit_harmony_log(enabled
-        ? "[GardenJIT] v3.0.10 5-Tier ARM64 Native Harmony Engine ACTIVE (atomic B #imm26 + proximity trampolines + DMDASM visibility bypass + IL sanitizer armed)."
-        : "[GardenJIT] v3.0.10 Harmony Engine DISABLED by user (Safe Mode).");
+        ? "[GardenJIT] v3.0.11 5-Tier ARM64 Native Harmony Engine ACTIVE (atomic B #imm26 + proximity trampolines + DMDASM visibility bypass + IL sanitizer armed)."
+        : "[GardenJIT] v3.0.11 Harmony Engine DISABLED by user (Safe Mode).");
 }
 
 static void xamarin_setup_impl(void) {

@@ -52,7 +52,7 @@ else:
 
 LLD_DEFAULT = BUILD_TOOLS / "lld23" / "ld64.lld.exe" if IS_WIN else Path(shutil.which("ld64.lld") or "ld64.lld")
 LLD = Path(os.environ.get("GARDEN_IOS_LLD", str(LLD_DEFAULT)))
-SDK = BUILD_TOOLS / "sdkrepo" / "iPhoneOS16.5.sdk"
+SDK = Path(os.environ.get("GARDEN_IOS_SDK", str(BUILD_TOOLS / "sdkrepo" / "iPhoneOS16.5.sdk")))
 ZSIGN_DEFAULT = BUILD_TOOLS / "zsign.exe" if IS_WIN else Path(shutil.which("zsign") or "zsign")
 ZSIGN = Path(os.environ.get("GARDEN_ZSIGN", str(ZSIGN_DEFAULT)))
 SEC_HDR = Path(os.environ.get("GARDEN_BUG_REPORT_HDR", str(TEMP / "sdv_bug_report_local.h")))
@@ -63,11 +63,11 @@ HOST_DLL = CLEAN_UI / "v3-host.dll"
 TCH_DLL = CLEAN_UI / "v3-touch.dll"
 HARM_DLL = CLEAN_UI / "v3-0Harmony.dll"
 MM_DLL = CLEAN_UI / "v3-MonoMod.Common.dll"
-MG_DLL = (CLEAN_UI / "v3-monogame.dll") if (CLEAN_UI / "v3-monogame.dll").is_file() else (CLEAN_UI / "v7-monogame.dll")
+MG_DLL = CLEAN_UI / "v3-monogame.dll"
 LID_DLL = CLEAN_UI / "Lidgren.Network.dll"
-OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v3.0.10")))
+OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v3.0.11")))
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-OUT_IPA = OUT_DIR / "Garden-Launcher-3.0.10-JIT-iOS16-27.ipa"
+OUT_IPA = OUT_DIR / "Garden-Launcher-3.0.11-JIT-iOS16-27.ipa"
 
 # Official StikDebug / StikJIT universal.js protocol for iOS 26 / iOS 27 TXM devices
 JIT_SRC_DIR = Path(__file__).resolve().parent / 'jit'
@@ -345,12 +345,16 @@ def main():
     main_o = WORK / "main_jit.o"
     is_zig_cc = (len(CC_CMD_PREFIX) >= 2 and CC_CMD_PREFIX[1] == "cc")
     sdk_isystem = ["-isystem", str(SDK / "usr" / "include")] if is_zig_cc else []
+    # Zig parses CPU/features itself and rejects Clang's -march=armv8-a+nolse.
+    # Keep ALL native objects on the ARMv8.0 baseline, including Embedded and Vorbis.
+    baseline_isa = ["-mcpu=generic"] if is_zig_cc else ["-march=armv8-a+nolse"]
+    baseline_isa += ["-mno-outline-atomics"]
     cc_cmd = [
         *CC_CMD_PREFIX, "-c", str(main_m),
         "-ObjC", "-fobjc-arc", "-O2", "-Wall", "-Wextra",
         "-Wno-unused-parameter", "-Wno-nullability-completeness",
         "-target", CC_TARGET,
-        "-march=armv8-a+nolse", "-mno-outline-atomics",
+        *baseline_isa,
         "-miphoneos-version-min=16.0",
         "-isysroot", str(SDK),
         *sdk_isystem,
@@ -435,7 +439,7 @@ def main():
         "-isysroot", str(SDK), *sdk_isystem,
         "-iframework", str(SDK / "System" / "Library" / "Frameworks"),
         "-I", str(mod_dir), "-I", str(mod_dir / "vendor"),
-        "-target", CC_TARGET, "-miphoneos-version-min=16.0",
+        "-target", CC_TARGET, *baseline_isa, "-miphoneos-version-min=16.0",
         "-o", str(emb_o),
     ]
     if SEC_HDR.is_file():
@@ -452,7 +456,7 @@ def main():
         "-O2", "-Wno-unused-function", "-Wno-unused-variable", "-Wno-sign-compare",
         "-Wno-implicit-function-declaration", "-Wno-parentheses",
         "-isysroot", str(SDK), *sdk_isystem,
-        "-target", CC_TARGET, "-miphoneos-version-min=16.0",
+        "-target", CC_TARGET, *baseline_isa, "-miphoneos-version-min=16.0",
         "-o", str(stb_o),
     ]
     r3b = subprocess.run(cc_stb, capture_output=True, text=True)
@@ -460,8 +464,21 @@ def main():
         if r3b.stderr: print(r3b.stderr)
         raise RuntimeError(f"stb_vorbis.c JIT compile failed ({r3b.returncode})")
 
+    # Build the checked-in miniz source with this toolchain too. A cached object
+    # from a previous machine can be absent, stale, or target the wrong platform.
+    miniz_o = WORK / "miniz.o"
+    cc_miniz = [
+        *CC_CMD_PREFIX, "-x", "c", "-c", str(mod_dir / "vendor" / "miniz.c"),
+        "-O2", "-isysroot", str(SDK), *sdk_isystem,
+        "-target", CC_TARGET, *baseline_isa, "-miphoneos-version-min=16.0",
+        "-o", str(miniz_o),
+    ]
+    r_miniz = subprocess.run(cc_miniz, capture_output=True, text=True)
+    if r_miniz.returncode != 0:
+        if r_miniz.stderr: print(r_miniz.stderr)
+        raise RuntimeError(f"miniz.c JIT compile failed ({r_miniz.returncode})")
+
     jit_dylib = WORK / "SDVModGarden_jit_v308.dylib"
-    miniz_o = TEMP / "garden_build_v710" / "miniz_ios26.o"
     ld_dy = [
         str(LLD), str(emb_o), str(miniz_o), str(stb_o),
         "-dylib", "-arch", "arm64", "-syslibroot", str(SDK),
@@ -525,7 +542,7 @@ def main():
                 dst = smapi_dir / "smapi-internal" / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(original.read(item.filename))
-        # Deploy real v3.0.10 patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/!
+        # Deploy real v3.0.11 patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/!
         (app / "0Harmony.dll").write_bytes(harm_bytes)
         (app / "MonoMod.Common.dll").write_bytes(mm_bytes)
         (smapi_dir / "smapi-internal" / "0Harmony.dll").write_bytes(harm_bytes)
@@ -541,14 +558,15 @@ def main():
         (fw / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleExecutable=FRAMEWORK, CFBundleName=FRAMEWORK,
             CFBundleIdentifier="dev.stardewmobile.gardenkit.jit",
-            CFBundlePackageType="FMWK", CFBundleVersion="30010", CFBundleShortVersionString="3.0.10",
+            CFBundlePackageType="FMWK", CFBundleVersion="30011", CFBundleShortVersionString="3.0.11",
             MinimumOSVersion="16.0", CFBundleSupportedPlatforms=["iPhoneOS"],
         )))
 
         mc_src = mod_dir / "SDVMobileControls"
         mc_dst = fw / "BundledMods" / "SDVMobileControls"
         mc_dst.mkdir(parents=True, exist_ok=True)
-        (mc_dst / "SDVMobileControls.dll").write_bytes((mc_src / "bin" / "Release" / "net6.0" / "SDVMobileControls.dll").read_bytes())
+        mc_dll = Path(os.environ.get("GARDEN_MOBILE_CONTROLS_DLL", str(mc_src / "bin" / "Release" / "net6.0" / "SDVMobileControls.dll")))
+        (mc_dst / "SDVMobileControls.dll").write_bytes(mc_dll.read_bytes())
         (mc_dst / "manifest.json").write_bytes((mc_src / "manifest.json").read_bytes())
         for asset in ("boot_bg.jpg", "boot_title_main.png", "boot_title_sub.png"):
             ap = mod_dir / asset
@@ -580,7 +598,7 @@ def main():
             UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
             LSEnvironment=ls_env,
-            CFBundleVersion="30010", CFBundleShortVersionString="3.0.10", MinimumOSVersion="16.0",
+            CFBundleVersion="30011", CFBundleShortVersionString="3.0.11", MinimumOSVersion="16.0",
             CFBundleDisplayName="Garden JIT", CFBundleName="Garden JIT",
             CFBundleIdentifier="com.gardenlauncher.sdvios.jit",
             NSLocalNetworkUsageDescription="Garden JIT uses Local Network access to host and join Stardew Valley Co-op sessions over LAN or direct IP.",
@@ -641,9 +659,10 @@ def main():
             assert hashlib.sha256(res.read(APP + "MonoMod.Common.dll")).digest() == hashlib.sha256(mm_bytes).digest()
             assert hashlib.sha256(res.read(APP + f"Frameworks/{FRAMEWORK}.framework/BundledSMAPI/smapi-internal/0Harmony.dll")).digest() == hashlib.sha256(harm_bytes).digest()
             assert hashlib.sha256(res.read(APP + f"Frameworks/{FRAMEWORK}.framework/BundledSMAPI/smapi-internal/MonoMod.Common.dll")).digest() == hashlib.sha256(mm_bytes).digest()
+            assert hashlib.sha256(res.read(APP + f"Frameworks/{FRAMEWORK}.framework/BundledMods/SDVMobileControls/SDVMobileControls.dll")).digest() == hashlib.sha256(mc_dll.read_bytes()).digest()
         os.replace(pending, OUT_IPA)
         sha = hashlib.sha256(OUT_IPA.read_bytes()).hexdigest()
-        print(f"\n=== BUILD & VERIFY UNIVERSAL ARM64 JIT + HARMONY v3.0.10 IPA 100% PASSED ===")
+        print(f"\n=== BUILD & VERIFY UNIVERSAL ARM64 JIT + HARMONY v3.0.11 IPA 100% PASSED ===")
         print(f"File: {OUT_IPA} ({OUT_IPA.stat().st_size/(1024*1024):.2f} MB) | SHA256: {sha}")
 
 

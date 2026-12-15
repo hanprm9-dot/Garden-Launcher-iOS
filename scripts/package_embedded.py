@@ -188,7 +188,7 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
         prepare_binary(fw/FRAMEWORK, sig_capacity=48*1024)
         (fw/"Info.plist").write_bytes(plistlib.dumps(dict(CFBundleExecutable=FRAMEWORK,
             CFBundleName=FRAMEWORK,CFBundleIdentifier="dev.stardewmobile.gardenkit",
-            CFBundlePackageType="FMWK",CFBundleVersion="30010",CFBundleShortVersionString="3.0.10",
+            CFBundlePackageType="FMWK",CFBundleVersion="30011",CFBundleShortVersionString="3.0.11",
             MinimumOSVersion=min_ios,CFBundleSupportedPlatforms=["iPhoneOS"])))
         # Remove stale debug get-task-allow archived-expanded-entitlements.xcent (can conflict with Enterprise/TXM signers on iOS 26/27)
         stale_xcent = app / "archived-expanded-entitlements.xcent"
@@ -196,7 +196,7 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
             stale_xcent.unlink()
         # Bundle open-source SDVMobileControls SMAPI mod inside SDVModGarden.framework/BundledMods/
         mc_src = mod_root / "SDVMobileControls"
-        mc_dll = mc_src / "bin" / "Release" / "net6.0" / "SDVMobileControls.dll"
+        mc_dll = Path(os.environ.get("GARDEN_MOBILE_CONTROLS_DLL", str(mc_src / "bin" / "Release" / "net6.0" / "SDVMobileControls.dll")))
         mc_man = mc_src / "manifest.json"
         if not mc_dll.is_file() or not mc_man.is_file():
             raise FileNotFoundError(f"Missing required SDVMobileControls build output: {mc_dll}")
@@ -214,15 +214,10 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
         mm_bytes = None
         if host_dll:
             (app/"SDViOS.dll").write_bytes(Path(host_dll).read_bytes())
-            wrote_mg = False
-            for mg_name in ("v3-monogame.dll", "v7-monogame.dll", "v6-monogame.dll", "v5-monogame.dll"):
-                mg_candidate = Path(host_dll).parent / mg_name
-                if mg_candidate.is_file():
-                    (app/"MonoGame.Framework.dll").write_bytes(mg_candidate.read_bytes())
-                    wrote_mg = True
-                    break
-            if not wrote_mg:
-                raise FileNotFoundError(f"Missing patched MonoGame.Framework.dll (v3-monogame.dll / v7-monogame.dll) beside {host_dll}")
+            mg_candidate = Path(host_dll).parent / "v3-monogame.dll"
+            if not mg_candidate.is_file():
+                raise FileNotFoundError(f"Missing required v3-monogame.dll beside {host_dll} — run scripts/patch_harmony_v3 first!")
+            (app/"MonoGame.Framework.dll").write_bytes(mg_candidate.read_bytes())
             # Deploy v3.0.1 real patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/
             harm_candidate = Path(host_dll).parent / "v3-0Harmony.dll"
             mm_candidate = Path(host_dll).parent / "v3-MonoMod.Common.dll"
@@ -259,8 +254,8 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
         ls_env["MONO_GC_PARAMS"] = "nursery-size=4m,evacuation-threshold=66"
         info.update(
             MinimumOSVersion=min_ios,
-            CFBundleShortVersionString="3.0.10",
-            CFBundleVersion="30010",
+            CFBundleShortVersionString="3.0.11",
+            CFBundleVersion="30011",
             UIFileSharingEnabled=True,
             LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
@@ -272,6 +267,8 @@ def build(base, library, signer, output, host_dll=None, touch_dll=None, lidgren_
                 "NSAllowsLocalNetworking": True,
             },
         )
+        info.pop("NSPhotoLibraryUsageDescription", None)
+        info.pop("NSPhotoLibraryAddUsageDescription", None)
         if use_scene:
             # iOS 16–27+ build uses the modern UIWindowScene lifecycle (SDVSceneDelegate + UIDesignRequiresCompatibility).
             info["UIApplicationSceneManifest"] = {

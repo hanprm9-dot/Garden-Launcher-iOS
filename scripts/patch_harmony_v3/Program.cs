@@ -559,6 +559,7 @@ namespace PatchHarmonyV3
                 //     InvalidProgramException. Wrap any such illegal sequence with conv.r4/conv.r8 before ldloc and conv.i4 after binop,
                 //     and widen short branches in modified methods so inserted bytes can never overflow sbyte offsets!
                 var fDispClone = dispClass.Fields.First(f => f.Name == "clone");
+                var fDispDef = dispClass.Fields.First(f => f.Name == "def");
                 var tMethodDef = fDispClone.FieldType; // Mono.Cecil.MethodDefinition
                 var tMethodBody = RefIn(cecilScope, "Mono.Cecil.Cil", "MethodBody");
                 var tInstr = RefIn(cecilScope, "Mono.Cecil.Cil", "Instruction");
@@ -599,6 +600,418 @@ namespace PatchHarmonyV3
 
                 FieldReference CecilOp(string fieldName) => new FieldReference(fieldName, tOpCode, tOpCodes);
 
+                // Helper: static bool IsInt32TypeName(string fn)
+                var mIsInt32Name = new MethodDefinition(
+                    "IsInt32TypeName",
+                    MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig,
+                    tBool);
+                mIsInt32Name.Parameters.Add(new ParameterDefinition("fn", ParameterAttributes.None, tString));
+                {
+                    var il = mIsInt32Name.Body.GetILProcessor();
+                    var lblRetTrue = il.Create(OpCodes.Ldc_I4_1);
+                    var lblRetFalse = il.Create(OpCodes.Ldc_I4_0);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Brfalse, lblRetFalse);
+                    foreach (var intTypeName in new[] { "System.Int32", "System.UInt32", "System.Int16", "System.UInt16", "System.SByte", "System.Byte" })
+                    {
+                        il.Emit(OpCodes.Ldarg_0);
+                        il.Emit(OpCodes.Ldstr, intTypeName);
+                        il.Emit(OpCodes.Call, mStrEq);
+                        il.Emit(OpCodes.Brtrue, lblRetTrue);
+                    }
+                    il.Append(lblRetFalse);
+                    il.Emit(OpCodes.Ret);
+                    il.Append(lblRetTrue);
+                    il.Emit(OpCodes.Ret);
+                }
+                dmdCecilType.Methods.Add(mIsInt32Name);
+
+                var tFieldRef = RefIn(cecilScope, "Mono.Cecil", "FieldReference");
+                var tSanMethodRef = RefIn(cecilScope, "Mono.Cecil", "MethodReference");
+                var tParamDef = RefIn(cecilScope, "Mono.Cecil", "ParameterDefinition");
+                var tColParamDef = new GenericInstanceType(tColOpen);
+                tColParamDef.GenericArguments.Add(tParamDef);
+                var mFrGetFieldType = MRef(tFieldRef, "get_FieldType", tTypeRef, true);
+                var mMrGetParams = MRef(tSanMethodRef, "get_Parameters", tColParamDef, true);
+                var mMrGetRetType = MRef(tSanMethodRef, "get_ReturnType", tTypeRef, true);
+                var mMrGetHasThis = MRef(tSanMethodRef, "get_HasThis", tBool, true);
+                var mPdGetParamType = MRef(tParamDef, "get_ParameterType", tTypeRef, true);
+                var mColPdCount = new MethodReference("get_Count", tInt32, tColParamDef) { HasThis = true };
+                var mColPdItem = new MethodReference("get_Item", tColOpen.GenericParameters[0], tColParamDef) { HasThis = true };
+                mColPdItem.Parameters.Add(new ParameterDefinition(tInt32));
+
+                // Helper: static int GetIntOrFloatKind(MethodDefinition method, Instruction ins)
+                // Returns 1=Int32-compatible, 2=Single, 3=Double, 0=Other.
+                var mGetKind = new MethodDefinition(
+                    "GetIntOrFloatKind",
+                    MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig,
+                    tInt32);
+                mGetKind.Parameters.Add(new ParameterDefinition("method", ParameterAttributes.None, tMethodDef));
+                mGetKind.Parameters.Add(new ParameterDefinition("ins", ParameterAttributes.None, tInstr));
+                {
+                    var vOp = new VariableDefinition(tOpCode);
+                    var vCode = new VariableDefinition(tInt32);
+                    var vTr = new VariableDefinition(tTypeRef);
+                    var vVars = new VariableDefinition(tColVarDef);
+                    var vPds = new VariableDefinition(tColParamDef);
+                    var vIdx = new VariableDefinition(tInt32);
+                    var vVd = new VariableDefinition(tVarDef);
+                    var vPd = new VariableDefinition(tParamDef);
+                    var vFn = new VariableDefinition(tString);
+                    foreach (var v in new[] { vOp, vCode, vTr, vVars, vPds, vIdx, vVd, vPd, vFn })
+                        mGetKind.Body.Variables.Add(v);
+                    mGetKind.Body.InitLocals = true;
+
+                    var il = mGetKind.Body.GetILProcessor();
+                    var lblRet0 = il.Create(OpCodes.Ldc_I4_0);
+                    var lblRet1 = il.Create(OpCodes.Ldc_I4_1);
+                    var lblRet2 = il.Create(OpCodes.Ldc_I4_2);
+                    var lblRet3 = il.Create(OpCodes.Ldc_I4_3);
+                    var lblClassifyTr = il.Create(OpCodes.Ldloc, vTr);
+
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Brfalse, lblRet0);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Callvirt, mInsGetOpCode);
+                    il.Emit(OpCodes.Stloc, vOp);
+                    il.Emit(OpCodes.Ldloca, vOp);
+                    il.Emit(OpCodes.Call, mOpGetCode);
+                    il.Emit(OpCodes.Stloc, vCode);
+
+                    // Ldc_I4_M1..Ldc_I4 (21..32) -> 1
+                    var lblNotLdcI4 = il.Create(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, 21);
+                    il.Emit(OpCodes.Blt, lblNotLdcI4);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, 32);
+                    il.Emit(OpCodes.Ble, lblRet1);
+
+                    // Conv_I1(102), Conv_I2(103), Conv_I4(104), Conv_U4(108), Conv_U2(175), Conv_U1(176) -> 1
+                    il.Append(lblNotLdcI4);
+                    foreach (var cv in new[] { 102, 103, 104, 108, 175, 176 })
+                    {
+                        il.Emit(OpCodes.Ldc_I4, cv);
+                        il.Emit(OpCodes.Beq, lblRet1);
+                        il.Emit(OpCodes.Ldloc, vCode);
+                    }
+
+                    // Ldc_R4 (34) -> 2, Ldc_R8 (35) -> 3
+                    il.Emit(OpCodes.Ldc_I4, 34);
+                    il.Emit(OpCodes.Beq, lblRet2);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, 35);
+                    il.Emit(OpCodes.Beq, lblRet3);
+
+                    // Ldloc_0..3 (6..9)
+                    var lblCheckLdlocOp = il.Create(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4_6);
+                    il.Emit(OpCodes.Blt, lblCheckLdlocOp);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, 9);
+                    il.Emit(OpCodes.Bgt, lblCheckLdlocOp);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Callvirt, mMdGetBody);
+                    il.Emit(OpCodes.Callvirt, mBodyGetVars);
+                    il.Emit(OpCodes.Stloc, vVars);
+                    il.Emit(OpCodes.Ldloc, vVars);
+                    il.Emit(OpCodes.Brfalse, lblRet0);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4_6);
+                    il.Emit(OpCodes.Sub);
+                    il.Emit(OpCodes.Stloc, vIdx);
+                    il.Emit(OpCodes.Ldloc, vIdx);
+                    il.Emit(OpCodes.Ldloc, vVars);
+                    il.Emit(OpCodes.Callvirt, mColVarCount);
+                    il.Emit(OpCodes.Bge, lblRet0);
+                    il.Emit(OpCodes.Ldloc, vVars);
+                    il.Emit(OpCodes.Ldloc, vIdx);
+                    il.Emit(OpCodes.Callvirt, mColVarItem);
+                    il.Emit(OpCodes.Callvirt, mVarGetType);
+                    il.Emit(OpCodes.Stloc, vTr);
+                    il.Emit(OpCodes.Br, lblClassifyTr);
+
+                    // Ldloc_S (17) / Ldloc (202)
+                    var lblLdlocOp = il.Create(OpCodes.Ldarg_1);
+                    var lblCheckLdarg03 = il.Create(OpCodes.Ldloc, vCode);
+                    il.Append(lblCheckLdlocOp);
+                    il.Emit(OpCodes.Ldc_I4, 17);
+                    il.Emit(OpCodes.Beq, lblLdlocOp);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, 202);
+                    il.Emit(OpCodes.Bne_Un, lblCheckLdarg03);
+                    il.Append(lblLdlocOp);
+                    il.Emit(OpCodes.Callvirt, mInsGetOperand);
+                    il.Emit(OpCodes.Isinst, tVarDef);
+                    il.Emit(OpCodes.Stloc, vVd);
+                    il.Emit(OpCodes.Ldloc, vVd);
+                    il.Emit(OpCodes.Brfalse, lblRet0);
+                    il.Emit(OpCodes.Ldloc, vVd);
+                    il.Emit(OpCodes.Callvirt, mVarGetType);
+                    il.Emit(OpCodes.Stloc, vTr);
+                    il.Emit(OpCodes.Br, lblClassifyTr);
+
+                    // Ldarg_0..3 (2..5)
+                    var lblCheckLdargOp = il.Create(OpCodes.Ldloc, vCode);
+                    il.Append(lblCheckLdarg03);
+                    il.Emit(OpCodes.Ldc_I4_2);
+                    il.Emit(OpCodes.Blt, lblCheckLdargOp);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4_5);
+                    il.Emit(OpCodes.Bgt, lblCheckLdargOp);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4_2);
+                    il.Emit(OpCodes.Sub);
+                    il.Emit(OpCodes.Stloc, vIdx);
+                    var lblIdxReady = il.Create(OpCodes.Ldloc, vIdx);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Callvirt, mMrGetHasThis);
+                    il.Emit(OpCodes.Brfalse, lblIdxReady);
+                    il.Emit(OpCodes.Ldloc, vIdx);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Sub);
+                    il.Emit(OpCodes.Stloc, vIdx);
+                    il.Append(lblIdxReady);
+                    il.Emit(OpCodes.Ldc_I4_0);
+                    il.Emit(OpCodes.Blt, lblRet0);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Callvirt, mMrGetParams);
+                    il.Emit(OpCodes.Stloc, vPds);
+                    il.Emit(OpCodes.Ldloc, vPds);
+                    il.Emit(OpCodes.Brfalse, lblRet0);
+                    il.Emit(OpCodes.Ldloc, vIdx);
+                    il.Emit(OpCodes.Ldloc, vPds);
+                    il.Emit(OpCodes.Callvirt, mColPdCount);
+                    il.Emit(OpCodes.Bge, lblRet0);
+                    il.Emit(OpCodes.Ldloc, vPds);
+                    il.Emit(OpCodes.Ldloc, vIdx);
+                    il.Emit(OpCodes.Callvirt, mColPdItem);
+                    il.Emit(OpCodes.Callvirt, mPdGetParamType);
+                    il.Emit(OpCodes.Stloc, vTr);
+                    il.Emit(OpCodes.Br, lblClassifyTr);
+
+                    // Ldarg_S (14) / Ldarg (199)
+                    var lblLdargOp = il.Create(OpCodes.Ldarg_1);
+                    il.Append(lblCheckLdargOp);
+                    il.Emit(OpCodes.Ldc_I4, 14);
+                    il.Emit(OpCodes.Beq, lblLdargOp);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, 199);
+                    il.Emit(OpCodes.Bne_Un, lblRet0);
+                    il.Append(lblLdargOp);
+                    il.Emit(OpCodes.Callvirt, mInsGetOperand);
+                    il.Emit(OpCodes.Isinst, tParamDef);
+                    il.Emit(OpCodes.Stloc, vPd);
+                    il.Emit(OpCodes.Ldloc, vPd);
+                    il.Emit(OpCodes.Brfalse, lblRet0);
+                    il.Emit(OpCodes.Ldloc, vPd);
+                    il.Emit(OpCodes.Callvirt, mPdGetParamType);
+                    il.Emit(OpCodes.Stloc, vTr);
+
+                    // Classify vTr.FullName
+                    il.Append(lblClassifyTr);
+                    il.Emit(OpCodes.Brfalse, lblRet0);
+                    il.Emit(OpCodes.Ldloc, vTr);
+                    il.Emit(OpCodes.Callvirt, mTrGetFullName);
+                    il.Emit(OpCodes.Stloc, vFn);
+                    il.Emit(OpCodes.Ldloc, vFn);
+                    il.Emit(OpCodes.Brfalse, lblRet0);
+                    il.Emit(OpCodes.Ldloc, vFn);
+                    il.Emit(OpCodes.Call, mIsInt32Name);
+                    il.Emit(OpCodes.Brtrue, lblRet1);
+                    il.Emit(OpCodes.Ldloc, vFn);
+                    il.Emit(OpCodes.Ldstr, "System.Single");
+                    il.Emit(OpCodes.Call, mStrEq);
+                    il.Emit(OpCodes.Brtrue, lblRet2);
+                    il.Emit(OpCodes.Ldloc, vFn);
+                    il.Emit(OpCodes.Ldstr, "System.Double");
+                    il.Emit(OpCodes.Call, mStrEq);
+                    il.Emit(OpCodes.Brtrue, lblRet3);
+
+                    il.Append(lblRet0);
+                    il.Emit(OpCodes.Ret);
+                    il.Append(lblRet1);
+                    il.Emit(OpCodes.Ret);
+                    il.Append(lblRet2);
+                    il.Emit(OpCodes.Ret);
+                    il.Append(lblRet3);
+                    il.Emit(OpCodes.Ret);
+                }
+                dmdCecilType.Methods.Add(mGetKind);
+
+                // Helper: static bool ConsumerNeedsInt32(MethodDefinition method, Instruction nextIns)
+                var mNeedsI4 = new MethodDefinition(
+                    "ConsumerNeedsInt32",
+                    MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig,
+                    tBool);
+                mNeedsI4.Parameters.Add(new ParameterDefinition("method", ParameterAttributes.None, tMethodDef));
+                mNeedsI4.Parameters.Add(new ParameterDefinition("nextIns", ParameterAttributes.None, tInstr));
+                {
+                    var vOp = new VariableDefinition(tOpCode);
+                    var vCode = new VariableDefinition(tInt32);
+                    var vVars = new VariableDefinition(tColVarDef);
+                    var vVd = new VariableDefinition(tVarDef);
+                    var vFr = new VariableDefinition(tFieldRef);
+                    var vMr = new VariableDefinition(tSanMethodRef);
+                    var vPds = new VariableDefinition(tColParamDef);
+                    var vTr = new VariableDefinition(tTypeRef);
+                    foreach (var v in new[] { vOp, vCode, vVars, vVd, vFr, vMr, vPds, vTr })
+                        mNeedsI4.Body.Variables.Add(v);
+                    mNeedsI4.Body.InitLocals = true;
+
+                    var il = mNeedsI4.Body.GetILProcessor();
+                    var lblRetFalse = il.Create(OpCodes.Ldc_I4_0);
+                    var lblRetTrue = il.Create(OpCodes.Ldc_I4_1);
+                    var lblTestType = il.Create(OpCodes.Ldloc, vTr);
+                    var lblCheckStloc = il.Create(OpCodes.Ldloc, vCode);
+                    var lblCheckStlocOp = il.Create(OpCodes.Ldloc, vCode);
+                    var lblCheckStfld = il.Create(OpCodes.Ldloc, vCode);
+                    var lblCheckCall = il.Create(OpCodes.Ldloc, vCode);
+                    var lblCheckRet = il.Create(OpCodes.Ldloc, vCode);
+
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Brfalse, lblRetFalse);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Callvirt, mInsGetOpCode);
+                    il.Emit(OpCodes.Stloc, vOp);
+                    il.Emit(OpCodes.Ldloca, vOp);
+                    il.Emit(OpCodes.Call, mOpGetCode);
+                    il.Emit(OpCodes.Stloc, vCode);
+
+                    // Use Cecil Code values, which differ from the CLI opcode bytes.
+                    // Only integer array stores consume Int32; floating stores must retain fractions.
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, (int)Code.Stelem_I1);
+                    il.Emit(OpCodes.Blt, lblCheckStloc);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, (int)Code.Stelem_I4);
+                    il.Emit(OpCodes.Ble, lblRetTrue);
+
+                    // Stloc_0..3 (10..13)
+                    il.Append(lblCheckStloc);
+                    il.Emit(OpCodes.Ldc_I4, 10);
+                    il.Emit(OpCodes.Blt, lblCheckStlocOp);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, 13);
+                    il.Emit(OpCodes.Bgt, lblCheckStlocOp);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Callvirt, mMdGetBody);
+                    il.Emit(OpCodes.Callvirt, mBodyGetVars);
+                    il.Emit(OpCodes.Stloc, vVars);
+                    il.Emit(OpCodes.Ldloc, vVars);
+                    il.Emit(OpCodes.Brfalse, lblRetFalse);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, 10);
+                    il.Emit(OpCodes.Sub);
+                    il.Emit(OpCodes.Ldloc, vVars);
+                    il.Emit(OpCodes.Callvirt, mColVarCount);
+                    il.Emit(OpCodes.Bge, lblRetFalse);
+                    il.Emit(OpCodes.Ldloc, vVars);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, 10);
+                    il.Emit(OpCodes.Sub);
+                    il.Emit(OpCodes.Callvirt, mColVarItem);
+                    il.Emit(OpCodes.Callvirt, mVarGetType);
+                    il.Emit(OpCodes.Stloc, vTr);
+                    il.Emit(OpCodes.Br, lblTestType);
+
+                    // Stloc_S (19) or Stloc (204)
+                    var lblStlocOp = il.Create(OpCodes.Ldarg_1);
+                    il.Append(lblCheckStlocOp);
+                    il.Emit(OpCodes.Ldc_I4, 19);
+                    il.Emit(OpCodes.Beq, lblStlocOp);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, 204);
+                    il.Emit(OpCodes.Bne_Un, lblCheckStfld);
+                    il.Append(lblStlocOp);
+                    il.Emit(OpCodes.Callvirt, mInsGetOperand);
+                    il.Emit(OpCodes.Isinst, tVarDef);
+                    il.Emit(OpCodes.Stloc, vVd);
+                    il.Emit(OpCodes.Ldloc, vVd);
+                    il.Emit(OpCodes.Brfalse, lblRetFalse);
+                    il.Emit(OpCodes.Ldloc, vVd);
+                    il.Emit(OpCodes.Callvirt, mVarGetType);
+                    il.Emit(OpCodes.Stloc, vTr);
+                    il.Emit(OpCodes.Br, lblTestType);
+
+                    // Stfld (122) or Stsfld (125)
+                    var lblStfldOp = il.Create(OpCodes.Ldarg_1);
+                    il.Append(lblCheckStfld);
+                    il.Emit(OpCodes.Ldc_I4, 122);
+                    il.Emit(OpCodes.Beq, lblStfldOp);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, 125);
+                    il.Emit(OpCodes.Bne_Un, lblCheckCall);
+                    il.Append(lblStfldOp);
+                    il.Emit(OpCodes.Callvirt, mInsGetOperand);
+                    il.Emit(OpCodes.Isinst, tFieldRef);
+                    il.Emit(OpCodes.Stloc, vFr);
+                    il.Emit(OpCodes.Ldloc, vFr);
+                    il.Emit(OpCodes.Brfalse, lblRetFalse);
+                    il.Emit(OpCodes.Ldloc, vFr);
+                    il.Emit(OpCodes.Callvirt, mFrGetFieldType);
+                    il.Emit(OpCodes.Stloc, vTr);
+                    il.Emit(OpCodes.Br, lblTestType);
+
+                    // Call (39), Callvirt (110), Newobj (114)
+                    var lblCallOp = il.Create(OpCodes.Ldarg_1);
+                    il.Append(lblCheckCall);
+                    il.Emit(OpCodes.Ldc_I4, 39);
+                    il.Emit(OpCodes.Beq, lblCallOp);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, 110);
+                    il.Emit(OpCodes.Beq, lblCallOp);
+                    il.Emit(OpCodes.Ldloc, vCode);
+                    il.Emit(OpCodes.Ldc_I4, 114);
+                    il.Emit(OpCodes.Bne_Un, lblCheckRet);
+                    il.Append(lblCallOp);
+                    il.Emit(OpCodes.Callvirt, mInsGetOperand);
+                    il.Emit(OpCodes.Isinst, tSanMethodRef);
+                    il.Emit(OpCodes.Stloc, vMr);
+                    il.Emit(OpCodes.Ldloc, vMr);
+                    il.Emit(OpCodes.Brfalse, lblRetFalse);
+                    il.Emit(OpCodes.Ldloc, vMr);
+                    il.Emit(OpCodes.Callvirt, mMrGetParams);
+                    il.Emit(OpCodes.Stloc, vPds);
+                    il.Emit(OpCodes.Ldloc, vPds);
+                    il.Emit(OpCodes.Brfalse, lblRetFalse);
+                    il.Emit(OpCodes.Ldloc, vPds);
+                    il.Emit(OpCodes.Callvirt, mColPdCount);
+                    il.Emit(OpCodes.Ldc_I4_0);
+                    il.Emit(OpCodes.Ble, lblRetFalse);
+                    il.Emit(OpCodes.Ldloc, vPds);
+                    il.Emit(OpCodes.Ldloc, vPds);
+                    il.Emit(OpCodes.Callvirt, mColPdCount);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Sub);
+                    il.Emit(OpCodes.Callvirt, mColPdItem);
+                    il.Emit(OpCodes.Callvirt, mPdGetParamType);
+                    il.Emit(OpCodes.Stloc, vTr);
+                    il.Emit(OpCodes.Br, lblTestType);
+
+                    // Ret (41)
+                    il.Append(lblCheckRet);
+                    il.Emit(OpCodes.Ldc_I4, 41);
+                    il.Emit(OpCodes.Bne_Un, lblRetFalse);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Callvirt, mMrGetRetType);
+                    il.Emit(OpCodes.Stloc, vTr);
+
+                    il.Append(lblTestType);
+                    il.Emit(OpCodes.Brfalse, lblRetFalse);
+                    il.Emit(OpCodes.Ldloc, vTr);
+                    il.Emit(OpCodes.Callvirt, mTrGetFullName);
+                    il.Emit(OpCodes.Call, mIsInt32Name);
+                    il.Emit(OpCodes.Ret);
+
+                    il.Append(lblRetFalse);
+                    il.Emit(OpCodes.Ret);
+                    il.Append(lblRetTrue);
+                    il.Emit(OpCodes.Ret);
+                }
+                dmdCecilType.Methods.Add(mNeedsI4);
+
                 var mSan = new MethodDefinition(
                     "SanitizeMonoCompatIL",
                     MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig,
@@ -619,7 +1032,10 @@ namespace PatchHarmonyV3
                     var vIsSingle = new VariableDefinition(tBool);
                     var vJ = new VariableDefinition(tInt32);
                     var vInstJ = new VariableDefinition(tInstr);
-                    foreach (var v in new[] { vBody, vIns, vVars, vMod, vI, vOp, vCode, vCur, vVd, vVt, vFn, vIsSingle, vJ, vInstJ })
+                    var vKPrev = new VariableDefinition(tInt32);
+                    var vKCur = new VariableDefinition(tInt32);
+                    var vInsPos = new VariableDefinition(tInt32);
+                    foreach (var v in new[] { vBody, vIns, vVars, vMod, vI, vOp, vCode, vCur, vVd, vVt, vFn, vIsSingle, vJ, vInstJ, vKPrev, vKCur, vInsPos })
                         mSan.Body.Variables.Add(v);
                     mSan.Body.InitLocals = true;
 
@@ -636,6 +1052,22 @@ namespace PatchHarmonyV3
                         il.Emit(OpCodes.Ldloca, vOp);
                         il.Emit(OpCodes.Call, mOpGetCode);
                         il.Emit(OpCodes.Stloc, vCode);
+                    }
+
+                    // Helper to branch to skipLbl unless vCode is Add(87), Sub(88), Mul(89), Div(90), or Rem(92)
+                    void EmitBranchIfNotArithBinOp(Instruction skipLbl)
+                    {
+                        var lblOk = il.Create(OpCodes.Nop);
+                        il.Emit(OpCodes.Ldloc, vCode);
+                        il.Emit(OpCodes.Ldc_I4, 92); // Rem
+                        il.Emit(OpCodes.Beq, lblOk);
+                        il.Emit(OpCodes.Ldloc, vCode);
+                        il.Emit(OpCodes.Ldc_I4, 87);
+                        il.Emit(OpCodes.Blt, skipLbl);
+                        il.Emit(OpCodes.Ldloc, vCode);
+                        il.Emit(OpCodes.Ldc_I4, 90);
+                        il.Emit(OpCodes.Bgt, skipLbl);
+                        il.Append(lblOk);
                     }
 
                     var tryStart = il.Create(OpCodes.Ldarg_0);
@@ -658,7 +1090,7 @@ namespace PatchHarmonyV3
                     il.Emit(OpCodes.Brfalse, lblLeaveEnd);
                     il.Emit(OpCodes.Ldloc, vIns);
                     il.Emit(OpCodes.Callvirt, mColInsCount);
-                    il.Emit(OpCodes.Ldc_I4_4);
+                    il.Emit(OpCodes.Ldc_I4_3);
                     il.Emit(OpCodes.Blt, lblLeaveEnd);
 
                     il.Emit(OpCodes.Ldloc, vBody);
@@ -667,134 +1099,7 @@ namespace PatchHarmonyV3
                     il.Emit(OpCodes.Ldc_I4_0);
                     il.Emit(OpCodes.Stloc, vMod);
 
-                    // for (int i = 2; i < ins.Count - 1; i++)
-                    var lblLoopCond = il.Create(OpCodes.Ldloc, vI);
-                    var lblLoopBody = il.Create(OpCodes.Ldloc, vIns);
-                    var lblLoopInc = il.Create(OpCodes.Ldloc, vI);
-                    var lblAfterLoop = il.Create(OpCodes.Ldloc, vMod);
-
-                    il.Emit(OpCodes.Ldc_I4_2);
-                    il.Emit(OpCodes.Stloc, vI);
-                    il.Emit(OpCodes.Br, lblLoopCond);
-
-                    // Check ins[i - 1].OpCode.Code in [87..90] (Add, Sub, Mul, Div)
-                    il.Append(lblLoopBody);
-                    il.Emit(OpCodes.Ldloc, vI);
-                    il.Emit(OpCodes.Ldc_I4_1);
-                    il.Emit(OpCodes.Sub);
-                    il.Emit(OpCodes.Callvirt, mColInsItem);
-                    EmitLoadCodeFromInstOnStack();
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 87);
-                    il.Emit(OpCodes.Blt, lblLoopInc);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 90);
-                    il.Emit(OpCodes.Bgt, lblLoopInc);
-
-                    // Check ins[i - 2].OpCode.Code in [21..32] (Ldc_I4_M1 .. Ldc_I4)
-                    il.Emit(OpCodes.Ldloc, vIns);
-                    il.Emit(OpCodes.Ldloc, vI);
-                    il.Emit(OpCodes.Ldc_I4_2);
-                    il.Emit(OpCodes.Sub);
-                    il.Emit(OpCodes.Callvirt, mColInsItem);
-                    EmitLoadCodeFromInstOnStack();
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 21);
-                    il.Emit(OpCodes.Blt, lblLoopInc);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 32);
-                    il.Emit(OpCodes.Bgt, lblLoopInc);
-
-                    // Check ins[i + 1].OpCode.Code in [87..90] (Add, Sub, Mul, Div)
-                    il.Emit(OpCodes.Ldloc, vIns);
-                    il.Emit(OpCodes.Ldloc, vI);
-                    il.Emit(OpCodes.Ldc_I4_1);
-                    il.Emit(OpCodes.Add);
-                    il.Emit(OpCodes.Callvirt, mColInsItem);
-                    EmitLoadCodeFromInstOnStack();
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 87);
-                    il.Emit(OpCodes.Blt, lblLoopInc);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 90);
-                    il.Emit(OpCodes.Bgt, lblLoopInc);
-
-                    // Resolve VariableDefinition from ins[i] (Ldloc_0..3 = 6..9, Ldloc_S = 17, Ldloc = 202)
-                    il.Emit(OpCodes.Ldloc, vIns);
-                    il.Emit(OpCodes.Ldloc, vI);
-                    il.Emit(OpCodes.Callvirt, mColInsItem);
-                    il.Emit(OpCodes.Stloc, vCur);
-                    il.Emit(OpCodes.Ldloc, vCur);
-                    EmitLoadCodeFromInstOnStack();
-                    il.Emit(OpCodes.Ldnull);
-                    il.Emit(OpCodes.Stloc, vVd);
-
-                    var lblCheckLdlocOp = il.Create(OpCodes.Ldloc, vCode);
-                    var lblHaveVd = il.Create(OpCodes.Ldloc, vVd);
-                    var lblLdlocOperand = il.Create(OpCodes.Ldloc, vCur);
-
-                    // If code in [6..9]: idx = code - 6; if (vars != null && idx < vars.Count) vd = vars[idx];
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4_6);
-                    il.Emit(OpCodes.Blt, lblCheckLdlocOp);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 9);
-                    il.Emit(OpCodes.Bgt, lblCheckLdlocOp);
-                    il.Emit(OpCodes.Ldloc, vVars);
-                    il.Emit(OpCodes.Brfalse, lblLoopInc);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4_6);
-                    il.Emit(OpCodes.Sub);
-                    il.Emit(OpCodes.Ldloc, vVars);
-                    il.Emit(OpCodes.Callvirt, mColVarCount);
-                    il.Emit(OpCodes.Bge, lblLoopInc);
-                    il.Emit(OpCodes.Ldloc, vVars);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4_6);
-                    il.Emit(OpCodes.Sub);
-                    il.Emit(OpCodes.Callvirt, mColVarItem);
-                    il.Emit(OpCodes.Stloc, vVd);
-                    il.Emit(OpCodes.Br, lblHaveVd);
-
-                    // Else if code == 17 (Ldloc_S) || code == 202 (Ldloc): vd = cur.Operand as VariableDefinition
-                    il.Append(lblCheckLdlocOp);
-                    il.Emit(OpCodes.Ldc_I4, 17);
-                    il.Emit(OpCodes.Beq, lblLdlocOperand);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 202);
-                    il.Emit(OpCodes.Bne_Un, lblLoopInc);
-                    il.Append(lblLdlocOperand);
-                    il.Emit(OpCodes.Callvirt, mInsGetOperand);
-                    il.Emit(OpCodes.Isinst, tVarDef);
-                    il.Emit(OpCodes.Stloc, vVd);
-
-                    // Check vd != null && vd.VariableType.FullName is "System.Single" or "System.Double"
-                    il.Append(lblHaveVd);
-                    il.Emit(OpCodes.Brfalse, lblLoopInc);
-                    il.Emit(OpCodes.Ldloc, vVd);
-                    il.Emit(OpCodes.Callvirt, mVarGetType);
-                    il.Emit(OpCodes.Stloc, vVt);
-                    il.Emit(OpCodes.Ldloc, vVt);
-                    il.Emit(OpCodes.Brfalse, lblLoopInc);
-                    il.Emit(OpCodes.Ldloc, vVt);
-                    il.Emit(OpCodes.Callvirt, mTrGetFullName);
-                    il.Emit(OpCodes.Stloc, vFn);
-                    il.Emit(OpCodes.Ldloc, vFn);
-                    il.Emit(OpCodes.Brfalse, lblLoopInc);
-
-                    var lblDoPatch = il.Create(OpCodes.Ldloc, vIns);
-                    il.Emit(OpCodes.Ldloc, vFn);
-                    il.Emit(OpCodes.Ldstr, "System.Single");
-                    il.Emit(OpCodes.Call, mStrEq);
-                    il.Emit(OpCodes.Stloc, vIsSingle);
-                    il.Emit(OpCodes.Ldloc, vIsSingle);
-                    il.Emit(OpCodes.Brtrue, lblDoPatch);
-                    il.Emit(OpCodes.Ldloc, vFn);
-                    il.Emit(OpCodes.Ldstr, "System.Double");
-                    il.Emit(OpCodes.Call, mStrEq);
-                    il.Emit(OpCodes.Brfalse, lblLoopInc);
-
-                    // ins.Insert(i, convIns); RetargetInserted(body, origIns, convIns);
+                    // RetargetInserted(body, oldTarget, newTarget)
                     var tInstrArr = new ArrayType(tInstr);
                     var tExHandler = RefIn(cecilScope, "Mono.Cecil.Cil", "ExceptionHandler");
                     var tColExHandler = new GenericInstanceType(tColOpen);
@@ -968,14 +1273,67 @@ namespace PatchHarmonyV3
                     mSan.Body.Variables.Add(vConvIns);
                     mSan.Body.Variables.Add(vOrigIns);
 
+                    // Pass 1: 4-instruction `intLoad ; add/sub/mul/div/rem ; floatLoad ; add/sub/mul/div/rem`
+                    // (e.g. SpaceCore NPC.draw `ldc.i4* ; mul ; ldloc <float> ; mul`)
+                    var lblLoopCond = il.Create(OpCodes.Ldloc, vI);
+                    var lblLoopBody = il.Create(OpCodes.Ldloc, vIns);
+                    var lblLoopInc = il.Create(OpCodes.Ldloc, vI);
+                    var lblAfterLoop = il.Create(OpCodes.Ldloc, vMod);
+
+                    il.Emit(OpCodes.Ldc_I4_2);
+                    il.Emit(OpCodes.Stloc, vI);
+                    il.Emit(OpCodes.Br, lblLoopCond);
+
+                    // Check ins[i - 1] is Add/Sub/Mul/Div/Rem
+                    il.Append(lblLoopBody);
+                    il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Sub);
+                    il.Emit(OpCodes.Callvirt, mColInsItem);
+                    EmitLoadCodeFromInstOnStack();
+                    EmitBranchIfNotArithBinOp(lblLoopInc);
+
+                    // Check ins[i - 2] is int32-compatible load
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Ldloc, vIns);
+                    il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Ldc_I4_2);
+                    il.Emit(OpCodes.Sub);
+                    il.Emit(OpCodes.Callvirt, mColInsItem);
+                    il.Emit(OpCodes.Call, mGetKind);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Bne_Un, lblLoopInc);
+
+                    // Check ins[i + 1] is Add/Sub/Mul/Div/Rem
+                    il.Emit(OpCodes.Ldloc, vIns);
+                    il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Callvirt, mColInsItem);
+                    EmitLoadCodeFromInstOnStack();
+                    EmitBranchIfNotArithBinOp(lblLoopInc);
+
+                    // Check ins[i] is Single(2) or Double(3) load
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Ldloc, vIns);
+                    il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Callvirt, mColInsItem);
+                    il.Emit(OpCodes.Call, mGetKind);
+                    il.Emit(OpCodes.Stloc, vKCur);
+                    il.Emit(OpCodes.Ldloc, vKCur);
+                    il.Emit(OpCodes.Ldc_I4_2);
+                    il.Emit(OpCodes.Blt, lblLoopInc);
+
+                    // Insert Conv_R4 (kCur==2) or Conv_R8 (kCur==3) before ins[i] + RetargetInserted
                     var lblUseR8 = il.Create(OpCodes.Ldsfld, CecilOp("Conv_R8"));
                     var lblCreateConvF = il.Create(OpCodes.Call, mInsCreate);
-                    il.Append(lblDoPatch);
+                    il.Emit(OpCodes.Ldloc, vIns);
                     il.Emit(OpCodes.Ldloc, vI);
                     il.Emit(OpCodes.Callvirt, mColInsItem);
                     il.Emit(OpCodes.Stloc, vOrigIns);
-                    il.Emit(OpCodes.Ldloc, vIsSingle);
-                    il.Emit(OpCodes.Brfalse, lblUseR8);
+                    il.Emit(OpCodes.Ldloc, vKCur);
+                    il.Emit(OpCodes.Ldc_I4_2);
+                    il.Emit(OpCodes.Bne_Un, lblUseR8);
                     il.Emit(OpCodes.Ldsfld, CecilOp("Conv_R4"));
                     il.Emit(OpCodes.Br, lblCreateConvF);
                     il.Append(lblUseR8);
@@ -990,197 +1348,23 @@ namespace PatchHarmonyV3
                     il.Emit(OpCodes.Ldloc, vConvIns);
                     il.Emit(OpCodes.Call, mRetarget);
 
-                    // Bug H14 fix: Inspect consumer instruction at ins[i + 3] (after inserting Conv_R4/R8 at i).
-                    // Default needI4 = FALSE so chained float/double math/comparisons are NEVER truncated to Int32!
-                    // Only emit Conv_I4 when ins[i + 3] provably consumes an integer type (Int32/UInt32/Int16/UInt16/SByte/Byte or Stelem_I1/I2/I4).
-                    var tFieldRef = RefIn(cecilScope, "Mono.Cecil", "FieldReference");
-                    var tSanMethodRef = RefIn(cecilScope, "Mono.Cecil", "MethodReference");
-                    var tParamDef = RefIn(cecilScope, "Mono.Cecil", "ParameterDefinition");
-                    var tColParamDef = new GenericInstanceType(tColOpen);
-                    tColParamDef.GenericArguments.Add(tParamDef);
-                    var mFrGetFieldType = MRef(tFieldRef, "get_FieldType", tTypeRef, true);
-                    var mMrGetParams = MRef(tSanMethodRef, "get_Parameters", tColParamDef, true);
-                    var mMrGetRetType = MRef(tSanMethodRef, "get_ReturnType", tTypeRef, true);
-                    var mPdGetParamType = MRef(tParamDef, "get_ParameterType", tTypeRef, true);
-                    var mColPdCount = new MethodReference("get_Count", tInt32, tColParamDef) { HasThis = true };
-                    var mColPdItem = new MethodReference("get_Item", tColOpen.GenericParameters[0], tColParamDef) { HasThis = true };
-                    mColPdItem.Parameters.Add(new ParameterDefinition(tInt32));
-                    var vNext = new VariableDefinition(tInstr);
-                    var vNeedI4 = new VariableDefinition(tBool);
-                    var vNextFr = new VariableDefinition(tFieldRef);
-                    var vNextMr = new VariableDefinition(tSanMethodRef);
-                    var vNextPds = new VariableDefinition(tColParamDef);
-                    var vNextType = new VariableDefinition(tTypeRef);
-                    foreach (var nv in new[] { vNext, vNeedI4, vNextFr, vNextMr, vNextPds, vNextType })
-                        mSan.Body.Variables.Add(nv);
-
-                    var lblCheckNeedI4 = il.Create(OpCodes.Ldloc, vNeedI4);
+                    // Emit Conv_I4 at i + 3 only when consumer ins[i + 3] provably expects Int32
                     var lblSkipConvI4 = il.Create(OpCodes.Ldloc, vI);
-                    var lblCheckStloc = il.Create(OpCodes.Ldloc, vCode);
-                    var lblCheckStlocOp = il.Create(OpCodes.Ldloc, vCode);
-                    var lblCheckStfld = il.Create(OpCodes.Ldloc, vCode);
-                    var lblCheckCall = il.Create(OpCodes.Ldloc, vCode);
-                    var lblCheckRet = il.Create(OpCodes.Ldloc, vCode);
-                    var lblTestNextType = il.Create(OpCodes.Ldloc, vNextType);
-                    var lblSetNeedI4 = il.Create(OpCodes.Ldc_I4_1);
-
-                    // needI4 = false; if (i + 3 >= ins.Count) goto checkNeedI4;
-                    il.Emit(OpCodes.Ldc_I4_0);
-                    il.Emit(OpCodes.Stloc, vNeedI4);
                     il.Emit(OpCodes.Ldloc, vI);
                     il.Emit(OpCodes.Ldc_I4_3);
                     il.Emit(OpCodes.Add);
                     il.Emit(OpCodes.Ldloc, vIns);
                     il.Emit(OpCodes.Callvirt, mColInsCount);
-                    il.Emit(OpCodes.Bge, lblCheckNeedI4);
-
-                    // vNext = ins[i + 3]; vCode = (int)vNext.OpCode.Code;
+                    il.Emit(OpCodes.Bge, lblSkipConvI4);
+                    il.Emit(OpCodes.Ldarg_0);
                     il.Emit(OpCodes.Ldloc, vIns);
                     il.Emit(OpCodes.Ldloc, vI);
                     il.Emit(OpCodes.Ldc_I4_3);
                     il.Emit(OpCodes.Add);
                     il.Emit(OpCodes.Callvirt, mColInsItem);
-                    il.Emit(OpCodes.Stloc, vNext);
-                    il.Emit(OpCodes.Ldloc, vNext);
-                    EmitLoadCodeFromInstOnStack();
-
-                    // Stelem_I1 (156), Stelem_I2 (157), Stelem_I4 (158) -> needI4 = true
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 156);
-                    il.Emit(OpCodes.Blt, lblCheckStloc);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 158);
-                    il.Emit(OpCodes.Ble, lblSetNeedI4);
-
-                    // Stloc_0..3 (10..13) -> inspect vars[vCode - 10].VariableType
-                    il.Append(lblCheckStloc);
-                    il.Emit(OpCodes.Ldc_I4, 10);
-                    il.Emit(OpCodes.Blt, lblCheckStlocOp);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 13);
-                    il.Emit(OpCodes.Bgt, lblCheckStlocOp);
-                    il.Emit(OpCodes.Ldloc, vVars);
-                    il.Emit(OpCodes.Brfalse, lblCheckNeedI4);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 10);
-                    il.Emit(OpCodes.Sub);
-                    il.Emit(OpCodes.Ldloc, vVars);
-                    il.Emit(OpCodes.Callvirt, mColVarCount);
-                    il.Emit(OpCodes.Bge, lblCheckNeedI4);
-                    il.Emit(OpCodes.Ldloc, vVars);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 10);
-                    il.Emit(OpCodes.Sub);
-                    il.Emit(OpCodes.Callvirt, mColVarItem);
-                    il.Emit(OpCodes.Callvirt, mVarGetType);
-                    il.Emit(OpCodes.Stloc, vNextType);
-                    il.Emit(OpCodes.Br, lblTestNextType);
-
-                    // Stloc_S (19) or Stloc (204) -> inspect (vNext.Operand as VariableDefinition).VariableType
-                    il.Append(lblCheckStlocOp);
-                    il.Emit(OpCodes.Ldc_I4, 19);
-                    var lblStlocOperand = il.Create(OpCodes.Ldloc, vNext);
-                    il.Emit(OpCodes.Beq, lblStlocOperand);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 204);
-                    il.Emit(OpCodes.Bne_Un, lblCheckStfld);
-                    il.Append(lblStlocOperand);
-                    il.Emit(OpCodes.Callvirt, mInsGetOperand);
-                    il.Emit(OpCodes.Isinst, tVarDef);
-                    il.Emit(OpCodes.Stloc, vVd);
-                    il.Emit(OpCodes.Ldloc, vVd);
-                    il.Emit(OpCodes.Brfalse, lblCheckNeedI4);
-                    il.Emit(OpCodes.Ldloc, vVd);
-                    il.Emit(OpCodes.Callvirt, mVarGetType);
-                    il.Emit(OpCodes.Stloc, vNextType);
-                    il.Emit(OpCodes.Br, lblTestNextType);
-
-                    // Stfld (122) or Stsfld (125) -> inspect (vNext.Operand as FieldReference).FieldType
-                    il.Append(lblCheckStfld);
-                    il.Emit(OpCodes.Ldc_I4, 122);
-                    var lblStfldOperand = il.Create(OpCodes.Ldloc, vNext);
-                    il.Emit(OpCodes.Beq, lblStfldOperand);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 125);
-                    il.Emit(OpCodes.Bne_Un, lblCheckCall);
-                    il.Append(lblStfldOperand);
-                    il.Emit(OpCodes.Callvirt, mInsGetOperand);
-                    il.Emit(OpCodes.Isinst, tFieldRef);
-                    il.Emit(OpCodes.Stloc, vNextFr);
-                    il.Emit(OpCodes.Ldloc, vNextFr);
-                    il.Emit(OpCodes.Brfalse, lblCheckNeedI4);
-                    il.Emit(OpCodes.Ldloc, vNextFr);
-                    il.Emit(OpCodes.Callvirt, mFrGetFieldType);
-                    il.Emit(OpCodes.Stloc, vNextType);
-                    il.Emit(OpCodes.Br, lblTestNextType);
-
-                    // Call (39), Callvirt (110), Newobj (114) -> inspect last ParameterType
-                    il.Append(lblCheckCall);
-                    il.Emit(OpCodes.Ldc_I4, 39);
-                    var lblCallOperand = il.Create(OpCodes.Ldloc, vNext);
-                    il.Emit(OpCodes.Beq, lblCallOperand);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 110);
-                    il.Emit(OpCodes.Beq, lblCallOperand);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 114);
-                    il.Emit(OpCodes.Bne_Un, lblCheckRet);
-                    il.Append(lblCallOperand);
-                    il.Emit(OpCodes.Callvirt, mInsGetOperand);
-                    il.Emit(OpCodes.Isinst, tSanMethodRef);
-                    il.Emit(OpCodes.Stloc, vNextMr);
-                    il.Emit(OpCodes.Ldloc, vNextMr);
-                    il.Emit(OpCodes.Brfalse, lblCheckNeedI4);
-                    il.Emit(OpCodes.Ldloc, vNextMr);
-                    il.Emit(OpCodes.Callvirt, mMrGetParams);
-                    il.Emit(OpCodes.Stloc, vNextPds);
-                    il.Emit(OpCodes.Ldloc, vNextPds);
-                    il.Emit(OpCodes.Brfalse, lblCheckNeedI4);
-                    il.Emit(OpCodes.Ldloc, vNextPds);
-                    il.Emit(OpCodes.Callvirt, mColPdCount);
-                    il.Emit(OpCodes.Ldc_I4_0);
-                    il.Emit(OpCodes.Ble, lblCheckNeedI4);
-                    il.Emit(OpCodes.Ldloc, vNextPds);
-                    il.Emit(OpCodes.Ldloc, vNextPds);
-                    il.Emit(OpCodes.Callvirt, mColPdCount);
-                    il.Emit(OpCodes.Ldc_I4_1);
-                    il.Emit(OpCodes.Sub);
-                    il.Emit(OpCodes.Callvirt, mColPdItem);
-                    il.Emit(OpCodes.Callvirt, mPdGetParamType);
-                    il.Emit(OpCodes.Stloc, vNextType);
-                    il.Emit(OpCodes.Br, lblTestNextType);
-
-                    // Ret (41) -> inspect method.ReturnType
-                    il.Append(lblCheckRet);
-                    il.Emit(OpCodes.Ldc_I4, 41);
-                    il.Emit(OpCodes.Bne_Un, lblCheckNeedI4);
-                    il.Emit(OpCodes.Ldarg_0);
-                    il.Emit(OpCodes.Callvirt, mMrGetRetType);
-                    il.Emit(OpCodes.Stloc, vNextType);
-
-                    // If vNextType.FullName is Int32/UInt32/Int16/UInt16/SByte/Byte -> needI4 = true
-                    il.Append(lblTestNextType);
-                    il.Emit(OpCodes.Brfalse, lblCheckNeedI4);
-                    il.Emit(OpCodes.Ldloc, vNextType);
-                    il.Emit(OpCodes.Callvirt, mTrGetFullName);
-                    il.Emit(OpCodes.Stloc, vFn);
-                    il.Emit(OpCodes.Ldloc, vFn);
-                    il.Emit(OpCodes.Brfalse, lblCheckNeedI4);
-                    foreach (var intTypeName in new[] { "System.Int32", "System.UInt32", "System.Int16", "System.UInt16", "System.SByte", "System.Byte" })
-                    {
-                        il.Emit(OpCodes.Ldloc, vFn);
-                        il.Emit(OpCodes.Ldstr, intTypeName);
-                        il.Emit(OpCodes.Call, mStrEq);
-                        il.Emit(OpCodes.Brtrue, lblSetNeedI4);
-                    }
-                    il.Emit(OpCodes.Br, lblCheckNeedI4);
-
-                    il.Append(lblSetNeedI4);
-                    il.Emit(OpCodes.Stloc, vNeedI4);
-
-                    // Emit Conv_I4 only when needI4 == true
-                    il.Append(lblCheckNeedI4);
+                    il.Emit(OpCodes.Call, mNeedsI4);
                     il.Emit(OpCodes.Brfalse, lblSkipConvI4);
+
                     il.Emit(OpCodes.Ldloc, vIns);
                     il.Emit(OpCodes.Ldloc, vI);
                     il.Emit(OpCodes.Ldc_I4_3);
@@ -1196,7 +1380,6 @@ namespace PatchHarmonyV3
                     il.Emit(OpCodes.Stloc, vMod);
                     il.Emit(OpCodes.Br, lblLoopInc);
 
-                    // Skipped Conv_I4 (only inserted Conv_R4/R8): i += 2; modified = true;
                     il.Append(lblSkipConvI4);
                     il.Emit(OpCodes.Ldc_I4_2);
                     il.Emit(OpCodes.Add);
@@ -1204,13 +1387,11 @@ namespace PatchHarmonyV3
                     il.Emit(OpCodes.Ldc_I4_1);
                     il.Emit(OpCodes.Stloc, vMod);
 
-                    // i++
                     il.Append(lblLoopInc);
                     il.Emit(OpCodes.Ldc_I4_1);
                     il.Emit(OpCodes.Add);
                     il.Emit(OpCodes.Stloc, vI);
 
-                    // i < ins.Count - 1
                     il.Append(lblLoopCond);
                     il.Emit(OpCodes.Ldloc, vIns);
                     il.Emit(OpCodes.Callvirt, mColInsCount);
@@ -1218,8 +1399,9 @@ namespace PatchHarmonyV3
                     il.Emit(OpCodes.Sub);
                     il.Emit(OpCodes.Blt, lblLoopBody);
 
-                    // Pass 2 (v3.0.7): Fix 3-instruction mixed `ldc.i4* ; ldc.r4/ldc.r8 ; add/sub/mul/div`
-                    // Insert Conv_R4 (for Ldc_R4 = 34) or Conv_R8 (for Ldc_R8 = 35) right before ins[i] so Mono Interpreter never rejects STACK_I4 op STACK_R4/R8!
+                    // Pass 2 (v3.0.11 generalized): Fix ALL 3-instruction mixed int/float arithmetic sequences
+                    // (`intLoad ; floatLoad ; add/sub/mul/div/rem` AND reversed `floatLoad ; intLoad ; add/sub/mul/div/rem`),
+                    // covering ldc.i4*, conv.i*/u*, ldloc<int/float>, ldarg<int/float>, ldc.r4/r8 + ConsumerNeedsInt32!
                     var lblLitCond = il.Create(OpCodes.Ldloc, vI);
                     var lblLitBody = il.Create(OpCodes.Ldloc, vIns);
                     var lblLitInc = il.Create(OpCodes.Ldloc, vI);
@@ -1227,60 +1409,71 @@ namespace PatchHarmonyV3
                     il.Emit(OpCodes.Stloc, vI);
                     il.Emit(OpCodes.Br, lblLitCond);
 
-                    // Check ins[i] is Ldc_R4 (34) or Ldc_R8 (35)
+                    // Check ins[i + 1] is Add/Sub/Mul/Div/Rem
                     il.Append(lblLitBody);
-                    il.Emit(OpCodes.Ldloc, vI);
-                    il.Emit(OpCodes.Callvirt, mColInsItem);
-                    EmitLoadCodeFromInstOnStack();
-                    var lblLitIsR8 = il.Create(OpCodes.Ldc_I4_0);
-                    var lblLitCheckPrev = il.Create(OpCodes.Ldloc, vIns);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 34);
-                    var lblLitNotR4 = il.Create(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Bne_Un, lblLitNotR4);
-                    il.Emit(OpCodes.Ldc_I4_1);
-                    il.Emit(OpCodes.Stloc, vIsSingle);
-                    il.Emit(OpCodes.Br, lblLitCheckPrev);
-
-                    il.Append(lblLitNotR4);
-                    il.Emit(OpCodes.Ldc_I4, 35);
-                    il.Emit(OpCodes.Bne_Un, lblLitInc);
-                    il.Append(lblLitIsR8);
-                    il.Emit(OpCodes.Stloc, vIsSingle);
-
-                    // Check ins[i - 1] in [21..32] (Ldc_I4_M1..Ldc_I4)
-                    il.Append(lblLitCheckPrev);
-                    il.Emit(OpCodes.Ldloc, vI);
-                    il.Emit(OpCodes.Ldc_I4_1);
-                    il.Emit(OpCodes.Sub);
-                    il.Emit(OpCodes.Callvirt, mColInsItem);
-                    EmitLoadCodeFromInstOnStack();
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 21);
-                    il.Emit(OpCodes.Blt, lblLitInc);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 32);
-                    il.Emit(OpCodes.Bgt, lblLitInc);
-
-                    // Check ins[i + 1] in [87..90] (Add, Sub, Mul, Div)
-                    il.Emit(OpCodes.Ldloc, vIns);
                     il.Emit(OpCodes.Ldloc, vI);
                     il.Emit(OpCodes.Ldc_I4_1);
                     il.Emit(OpCodes.Add);
                     il.Emit(OpCodes.Callvirt, mColInsItem);
                     EmitLoadCodeFromInstOnStack();
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 87);
-                    il.Emit(OpCodes.Blt, lblLitInc);
-                    il.Emit(OpCodes.Ldloc, vCode);
-                    il.Emit(OpCodes.Ldc_I4, 90);
-                    il.Emit(OpCodes.Bgt, lblLitInc);
+                    EmitBranchIfNotArithBinOp(lblLitInc);
 
-                    // origIns = ins[i]; convIns = Create(Conv_R4/R8); ins.Insert(i, convIns); RetargetInserted(body, origIns, convIns);
-                    var lblLitUseR8 = il.Create(OpCodes.Ldsfld, CecilOp("Conv_R8"));
-                    var lblLitCreate = il.Create(OpCodes.Call, mInsCreate);
+                    // kPrev = GetIntOrFloatKind(method, ins[i - 1]); kCur = GetIntOrFloatKind(method, ins[i]);
+                    il.Emit(OpCodes.Ldarg_0);
                     il.Emit(OpCodes.Ldloc, vIns);
                     il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Sub);
+                    il.Emit(OpCodes.Callvirt, mColInsItem);
+                    il.Emit(OpCodes.Call, mGetKind);
+                    il.Emit(OpCodes.Stloc, vKPrev);
+
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Ldloc, vIns);
+                    il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Callvirt, mColInsItem);
+                    il.Emit(OpCodes.Call, mGetKind);
+                    il.Emit(OpCodes.Stloc, vKCur);
+
+                    var lblCheckCaseB = il.Create(OpCodes.Ldloc, vKCur);
+                    var lblDoPass2Insert = il.Create(OpCodes.Ldloc, vIns);
+
+                    // Case A: kPrev == 1 (int) && kCur >= 2 (Single=2 / Double=3) -> insert at i
+                    il.Emit(OpCodes.Ldloc, vKPrev);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Bne_Un, lblCheckCaseB);
+                    il.Emit(OpCodes.Ldloc, vKCur);
+                    il.Emit(OpCodes.Ldc_I4_2);
+                    il.Emit(OpCodes.Blt, lblLitInc);
+                    il.Emit(OpCodes.Ldloc, vKCur);
+                    il.Emit(OpCodes.Ldc_I4_2);
+                    il.Emit(OpCodes.Ceq);
+                    il.Emit(OpCodes.Stloc, vIsSingle);
+                    il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Stloc, vInsPos);
+                    il.Emit(OpCodes.Br, lblDoPass2Insert);
+
+                    // Case B: kCur == 1 (int) && kPrev >= 2 (Single=2 / Double=3) -> insert at i + 1 (right before binop)
+                    il.Append(lblCheckCaseB);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Bne_Un, lblLitInc);
+                    il.Emit(OpCodes.Ldloc, vKPrev);
+                    il.Emit(OpCodes.Ldc_I4_2);
+                    il.Emit(OpCodes.Blt, lblLitInc);
+                    il.Emit(OpCodes.Ldloc, vKPrev);
+                    il.Emit(OpCodes.Ldc_I4_2);
+                    il.Emit(OpCodes.Ceq);
+                    il.Emit(OpCodes.Stloc, vIsSingle);
+                    il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Stloc, vInsPos);
+
+                    // origIns = ins[vInsPos]; convIns = Create(Conv_R4/R8); ins.Insert(vInsPos, convIns); RetargetInserted(body, origIns, convIns);
+                    var lblLitUseR8 = il.Create(OpCodes.Ldsfld, CecilOp("Conv_R8"));
+                    var lblLitCreate = il.Create(OpCodes.Call, mInsCreate);
+                    il.Append(lblDoPass2Insert);
+                    il.Emit(OpCodes.Ldloc, vInsPos);
                     il.Emit(OpCodes.Callvirt, mColInsItem);
                     il.Emit(OpCodes.Stloc, vOrigIns);
                     il.Emit(OpCodes.Ldloc, vIsSingle);
@@ -1291,15 +1484,48 @@ namespace PatchHarmonyV3
                     il.Append(lblLitCreate);
                     il.Emit(OpCodes.Stloc, vConvIns);
                     il.Emit(OpCodes.Ldloc, vIns);
-                    il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Ldloc, vInsPos);
                     il.Emit(OpCodes.Ldloc, vConvIns);
                     il.Emit(OpCodes.Callvirt, mColInsInsert);
                     il.Emit(OpCodes.Ldloc, vBody);
                     il.Emit(OpCodes.Ldloc, vOrigIns);
                     il.Emit(OpCodes.Ldloc, vConvIns);
                     il.Emit(OpCodes.Call, mRetarget);
+
+                    // Emit Conv_I4 at i + 3 only when consumer ins[i + 3] provably expects Int32
+                    var lblLitSkipConvI4 = il.Create(OpCodes.Ldloc, vI);
                     il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Ldc_I4_3);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Ldloc, vIns);
+                    il.Emit(OpCodes.Callvirt, mColInsCount);
+                    il.Emit(OpCodes.Bge, lblLitSkipConvI4);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Ldloc, vIns);
+                    il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Ldc_I4_3);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Callvirt, mColInsItem);
+                    il.Emit(OpCodes.Call, mNeedsI4);
+                    il.Emit(OpCodes.Brfalse, lblLitSkipConvI4);
+
+                    il.Emit(OpCodes.Ldloc, vIns);
+                    il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Ldc_I4_3);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Ldsfld, CecilOp("Conv_I4"));
+                    il.Emit(OpCodes.Call, mInsCreate);
+                    il.Emit(OpCodes.Callvirt, mColInsInsert);
+                    il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Ldc_I4_3);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Stloc, vI);
                     il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Stloc, vMod);
+                    il.Emit(OpCodes.Br, lblLitInc);
+
+                    il.Append(lblLitSkipConvI4);
+                    il.Emit(OpCodes.Ldc_I4_2);
                     il.Emit(OpCodes.Add);
                     il.Emit(OpCodes.Stloc, vI);
                     il.Emit(OpCodes.Ldc_I4_1);
@@ -1386,18 +1612,287 @@ namespace PatchHarmonyV3
                 }
                 dmdCecilType.Methods.Add(mSan);
 
-                // Hook SanitizeMonoCompatIL(V_0.clone) right at `ldstr "MONOMOD_DMD_DUMP"` in _Generate!
+                // 1i. Universal 0% JIT DMD Visibility Helper: DMDCecilGenerator.AllowDmdAccesses(MethodDefinition method)
+                //     Covers ALL DynamicMethodDefinitions (AccessTools.FieldRefAccess, MethodDelegate, FastAccess,
+                //     MethodInvoker, ReversePatch, PatchFunctions.UpdateWrapper, etc.) by calling native
+                //     sdv_harmony_allow_method / sdv_harmony_allow_field on every non-public method/field operand!
+                //     On ARM64 JIT both P/Invokes return immediately; on non-iOS Linux tests EntryPointNotFoundException
+                //     disables native calls cleanly on first miss with zero runtime overhead afterwards.
+                var mmInternalRef = mod.ModuleReferences.FirstOrDefault(r => r.Name == "__Internal");
+                if (mmInternalRef == null)
+                {
+                    mmInternalRef = new ModuleReference("__Internal");
+                    mod.ModuleReferences.Add(mmInternalRef);
+                }
+                var tIntPtr = mod.TypeSystem.IntPtr;
+                var tFieldInfo = RefIn(coreScope, "System.Reflection", "FieldInfo");
+                var tRuntimeMethodHandle = RefIn(coreScope, "System", "RuntimeMethodHandle", true);
+                var tRuntimeFieldHandle = RefIn(coreScope, "System", "RuntimeFieldHandle", true);
+                var tMemberRef = RefIn(cecilScope, "Mono.Cecil", "MemberReference");
+                var tMetaScope = RefIn(cecilScope, "Mono.Cecil", "IMetadataScope");
+                var mMemGetDeclType = MRef(tMemberRef, "get_DeclaringType", tTypeRef, true);
+                var mTrGetScope = MRef(tTypeRef, "get_Scope", tMetaScope, true);
+                var mMdGetModule = MRef(tMemberRef, "get_Module", tModDef, true);
+                var mFiGetIsPublic = MRef(tFieldInfo, "get_IsPublic", tBool, true);
+                var mFiGetHandle = MRef(tFieldInfo, "get_FieldHandle", tRuntimeFieldHandle, true);
+                var mRfhGetVal = MRef(tRuntimeFieldHandle, "get_Value", tIntPtr, true);
+                var mMbGetIsPublic = MRef(tMethodBase, "get_IsPublic", tBool, true);
+                var mMbGetContainsGP = MRef(tMethodBase, "get_ContainsGenericParameters", tBool, true);
+                var mMbGetHandle = MRef(tMethodBase, "get_MethodHandle", tRuntimeMethodHandle, true);
+                var mRmhGetVal = MRef(tRuntimeMethodHandle, "get_Value", tIntPtr, true);
+                var mIntPtrZero = MRef(tIntPtr, "op_Equality", tBool, false, tIntPtr, tIntPtr);
+                var fIntPtrZero = new FieldReference("Zero", tIntPtr, tIntPtr);
+
+                var reflHelperType = mod.GetType("MonoMod.Utils.ReflectionHelper")
+                    ?? throw new Exception("Missing MonoMod.Utils.ReflectionHelper");
+                var mResolveFieldRef = reflHelperType.Methods.First(m =>
+                    m.Name == "ResolveReflection" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.Name == "FieldReference");
+                var mResolveMethodRef = reflHelperType.Methods.First(m =>
+                    m.Name == "ResolveReflection" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.Name == "MethodReference");
+
+                var fAllowDisabled = new FieldDefinition("_allowNativeDisabled", FieldAttributes.Private | FieldAttributes.Static, tBool);
+                dmdCecilType.Fields.Add(fAllowDisabled);
+
+                var pAllowMethod = new MethodDefinition(
+                    "NativeAllowMethod",
+                    MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.PInvokeImpl | MethodAttributes.HideBySig,
+                    tVoid)
+                {
+                    ImplAttributes = MethodImplAttributes.PreserveSig,
+                    PInvokeInfo = new PInvokeInfo(PInvokeAttributes.CallConvCdecl, "sdv_harmony_allow_method", mmInternalRef),
+                };
+                pAllowMethod.Parameters.Add(new ParameterDefinition("monoMethod", ParameterAttributes.None, tIntPtr));
+                dmdCecilType.Methods.Add(pAllowMethod);
+
+                var pAllowField = new MethodDefinition(
+                    "NativeAllowField",
+                    MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.PInvokeImpl | MethodAttributes.HideBySig,
+                    tVoid)
+                {
+                    ImplAttributes = MethodImplAttributes.PreserveSig,
+                    PInvokeInfo = new PInvokeInfo(PInvokeAttributes.CallConvCdecl, "sdv_harmony_allow_field", mmInternalRef),
+                };
+                pAllowField.Parameters.Add(new ParameterDefinition("monoField", ParameterAttributes.None, tIntPtr));
+                dmdCecilType.Methods.Add(pAllowField);
+
+                // SafeAllow(IntPtr handle, bool isField): calls __Internal P/Invoke inside try/catch(Exception)
+                // so missing native symbol on non-iOS hosts sets _allowNativeDisabled = true cleanly with zero extra TypeRefs.
+                var mSafeAllow = new MethodDefinition(
+                    "SafeAllowNative",
+                    MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig,
+                    tVoid);
+                mSafeAllow.Parameters.Add(new ParameterDefinition("handle", ParameterAttributes.None, tIntPtr));
+                mSafeAllow.Parameters.Add(new ParameterDefinition("isField", ParameterAttributes.None, tBool));
+                {
+                    var sil = mSafeAllow.Body.GetILProcessor();
+                    var sRet = sil.Create(OpCodes.Ret);
+                    sil.Emit(OpCodes.Ldsfld, fAllowDisabled);
+                    sil.Emit(OpCodes.Brtrue, sRet);
+                    sil.Emit(OpCodes.Ldarg_0);
+                    sil.Emit(OpCodes.Ldsfld, fIntPtrZero);
+                    sil.Emit(OpCodes.Call, mIntPtrZero);
+                    sil.Emit(OpCodes.Brtrue, sRet);
+
+                    var sTry = sil.Create(OpCodes.Ldarg_1);
+                    var sMethod = sil.Create(OpCodes.Ldarg_0);
+                    var sCatch = sil.Create(OpCodes.Pop);
+                    sil.Append(sTry);
+                    sil.Emit(OpCodes.Brfalse, sMethod);
+                    sil.Emit(OpCodes.Ldarg_0);
+                    sil.Emit(OpCodes.Call, pAllowField);
+                    sil.Emit(OpCodes.Leave, sRet);
+                    sil.Append(sMethod);
+                    sil.Emit(OpCodes.Call, pAllowMethod);
+                    sil.Emit(OpCodes.Leave, sRet);
+                    sil.Append(sCatch);
+                    sil.Emit(OpCodes.Ldc_I4_1);
+                    sil.Emit(OpCodes.Stsfld, fAllowDisabled);
+                    sil.Emit(OpCodes.Leave, sRet);
+                    sil.Append(sRet);
+
+                    mSafeAllow.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+                    {
+                        CatchType = tException,
+                        TryStart = sTry,
+                        TryEnd = sCatch,
+                        HandlerStart = sCatch,
+                        HandlerEnd = sRet,
+                    });
+                }
+                dmdCecilType.Methods.Add(mSafeAllow);
+
+                var mAllowDmd = new MethodDefinition(
+                    "AllowDmdAccesses",
+                    MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig,
+                    tVoid);
+                mAllowDmd.Parameters.Add(new ParameterDefinition("method", ParameterAttributes.None, tMethodDef));
+                {
+                    var vModDef = new VariableDefinition(tModDef);
+                    var vIns = new VariableDefinition(tColInstr);
+                    var vI = new VariableDefinition(tInt32);
+                    var vOp = new VariableDefinition(tObject);
+                    var vFr = new VariableDefinition(tFieldRef);
+                    var vMr = new VariableDefinition(tSanMethodRef);
+                    var vDeclTr = new VariableDefinition(tTypeRef);
+                    var vFi = new VariableDefinition(tFieldInfo);
+                    var vMb = new VariableDefinition(tMethodBase);
+                    var vRfh = new VariableDefinition(tRuntimeFieldHandle);
+                    var vRmh = new VariableDefinition(tRuntimeMethodHandle);
+                    foreach (var v in new[] { vModDef, vIns, vI, vOp, vFr, vMr, vDeclTr, vFi, vMb, vRfh, vRmh })
+                        mAllowDmd.Body.Variables.Add(v);
+                    mAllowDmd.Body.InitLocals = true;
+
+                    var il = mAllowDmd.Body.GetILProcessor();
+                    var endRet = il.Create(OpCodes.Ret);
+
+                    il.Emit(OpCodes.Ldsfld, fAllowDisabled);
+                    il.Emit(OpCodes.Brtrue, endRet);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Brfalse, endRet);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Callvirt, mMdHasBody);
+                    il.Emit(OpCodes.Brfalse, endRet);
+
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Callvirt, mMdGetModule);
+                    il.Emit(OpCodes.Stloc, vModDef);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Callvirt, mMdGetBody);
+                    il.Emit(OpCodes.Callvirt, mBodyGetIns);
+                    il.Emit(OpCodes.Stloc, vIns);
+                    il.Emit(OpCodes.Ldloc, vIns);
+                    il.Emit(OpCodes.Brfalse, endRet);
+
+                    var lblCond = il.Create(OpCodes.Ldsfld, fAllowDisabled);
+                    var lblBody = il.Create(OpCodes.Ldloc, vIns);
+                    var lblInc = il.Create(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Ldc_I4_0);
+                    il.Emit(OpCodes.Stloc, vI);
+                    il.Emit(OpCodes.Br, lblCond);
+
+                    il.Append(lblBody);
+                    il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Callvirt, mColInsItem);
+                    il.Emit(OpCodes.Callvirt, mInsGetOperand);
+                    il.Emit(OpCodes.Stloc, vOp);
+                    il.Emit(OpCodes.Ldloc, vOp);
+                    il.Emit(OpCodes.Brfalse, lblInc);
+
+                    // Per-operand try { FieldReference | MethodReference } catch (Exception) {}
+                    var opTryStart = il.Create(OpCodes.Ldloc, vOp);
+                    var lblCheckMr = il.Create(OpCodes.Ldloc, vOp);
+                    var lblLeaveInc = il.Create(OpCodes.Leave, lblInc);
+                    var catchGen = il.Create(OpCodes.Pop);
+
+                    il.Append(opTryStart);
+                    il.Emit(OpCodes.Isinst, tFieldRef);
+                    il.Emit(OpCodes.Stloc, vFr);
+                    il.Emit(OpCodes.Ldloc, vFr);
+                    il.Emit(OpCodes.Brfalse, lblCheckMr);
+                    il.Emit(OpCodes.Ldloc, vFr);
+                    il.Emit(OpCodes.Callvirt, mMemGetDeclType);
+                    il.Emit(OpCodes.Stloc, vDeclTr);
+                    il.Emit(OpCodes.Ldloc, vDeclTr);
+                    il.Emit(OpCodes.Brfalse, lblLeaveInc);
+                    il.Emit(OpCodes.Ldloc, vDeclTr);
+                    il.Emit(OpCodes.Callvirt, mTrGetScope);
+                    il.Emit(OpCodes.Ldloc, vModDef);
+                    il.Emit(OpCodes.Beq, lblLeaveInc);
+                    il.Emit(OpCodes.Ldloc, vFr);
+                    il.Emit(OpCodes.Call, mResolveFieldRef);
+                    il.Emit(OpCodes.Stloc, vFi);
+                    il.Emit(OpCodes.Ldloc, vFi);
+                    il.Emit(OpCodes.Brfalse, lblLeaveInc);
+                    il.Emit(OpCodes.Ldloc, vFi);
+                    il.Emit(OpCodes.Callvirt, mFiGetIsPublic);
+                    il.Emit(OpCodes.Brtrue, lblLeaveInc);
+                    il.Emit(OpCodes.Ldloc, vFi);
+                    il.Emit(OpCodes.Callvirt, mFiGetHandle);
+                    il.Emit(OpCodes.Stloc, vRfh);
+                    il.Emit(OpCodes.Ldloca, vRfh);
+                    il.Emit(OpCodes.Call, mRfhGetVal);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Call, mSafeAllow);
+                    il.Emit(OpCodes.Leave, lblInc);
+
+                    il.Append(lblCheckMr);
+                    il.Emit(OpCodes.Isinst, tSanMethodRef);
+                    il.Emit(OpCodes.Stloc, vMr);
+                    il.Emit(OpCodes.Ldloc, vMr);
+                    il.Emit(OpCodes.Brfalse, lblLeaveInc);
+                    il.Emit(OpCodes.Ldloc, vMr);
+                    il.Emit(OpCodes.Callvirt, mMemGetDeclType);
+                    il.Emit(OpCodes.Stloc, vDeclTr);
+                    il.Emit(OpCodes.Ldloc, vDeclTr);
+                    il.Emit(OpCodes.Brfalse, lblLeaveInc);
+                    il.Emit(OpCodes.Ldloc, vDeclTr);
+                    il.Emit(OpCodes.Callvirt, mTrGetScope);
+                    il.Emit(OpCodes.Ldloc, vModDef);
+                    il.Emit(OpCodes.Beq, lblLeaveInc);
+                    il.Emit(OpCodes.Ldloc, vMr);
+                    il.Emit(OpCodes.Call, mResolveMethodRef);
+                    il.Emit(OpCodes.Stloc, vMb);
+                    il.Emit(OpCodes.Ldloc, vMb);
+                    il.Emit(OpCodes.Brfalse, lblLeaveInc);
+                    il.Emit(OpCodes.Ldloc, vMb);
+                    il.Emit(OpCodes.Callvirt, mMbGetIsPublic);
+                    il.Emit(OpCodes.Brtrue, lblLeaveInc);
+                    il.Emit(OpCodes.Ldloc, vMb);
+                    il.Emit(OpCodes.Callvirt, mMbGetContainsGP);
+                    il.Emit(OpCodes.Brtrue, lblLeaveInc);
+                    il.Emit(OpCodes.Ldloc, vMb);
+                    il.Emit(OpCodes.Callvirt, mMbGetHandle);
+                    il.Emit(OpCodes.Stloc, vRmh);
+                    il.Emit(OpCodes.Ldloca, vRmh);
+                    il.Emit(OpCodes.Call, mRmhGetVal);
+                    il.Emit(OpCodes.Ldc_I4_0);
+                    il.Emit(OpCodes.Call, mSafeAllow);
+                    il.Append(lblLeaveInc);
+
+                    il.Append(catchGen);
+                    il.Emit(OpCodes.Leave, lblInc);
+
+                    il.Append(lblInc);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Stloc, vI);
+
+                    il.Append(lblCond);
+                    il.Emit(OpCodes.Brtrue, endRet);
+                    il.Emit(OpCodes.Ldloc, vI);
+                    il.Emit(OpCodes.Ldloc, vIns);
+                    il.Emit(OpCodes.Callvirt, mColInsCount);
+                    il.Emit(OpCodes.Blt, lblBody);
+                    il.Append(endRet);
+
+                    mAllowDmd.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+                    {
+                        CatchType = tException,
+                        TryStart = opTryStart,
+                        TryEnd = catchGen,
+                        HandlerStart = catchGen,
+                        HandlerEnd = lblInc,
+                    });
+                }
+                dmdCecilType.Methods.Add(mAllowDmd);
+
+                // Hook SanitizeMonoCompatIL(V_0.clone) AND AllowDmdAccesses(V_0.def) right at `ldstr "MONOMOD_DMD_DUMP"` in _Generate!
+                // Note: V_0.def retains DynamicMethodDefinition's CecilSourcedModule metadata so ReflectionHelper.ResolveReflection
+                // resolves every imported FieldReference/MethodReference cleanly (whereas V_0.clone's bare AssemblyNameReferences NRE)!
                 // Mutate the existing ldstr instruction in-place to `ldloc.0` so ALL branches targeting it
-                // (notably `brfalse.s` when !def.HasThis) automatically execute SanitizeMonoCompatIL!
+                // (notably `brfalse.s` when !def.HasThis) automatically execute both helpers!
                 var dumpLdstr = genMethod.Body.Instructions.FirstOrDefault(i =>
                     i.OpCode == OpCodes.Ldstr && (string)i.Operand == "MONOMOD_DMD_DUMP")
                     ?? throw new Exception("Could not find ldstr \"MONOMOD_DMD_DUMP\" in DMDCecilGenerator._Generate");
                 dumpLdstr.OpCode = OpCodes.Ldloc_0;
                 dumpLdstr.Operand = null;
                 gil.InsertAfter(dumpLdstr, gil.Create(OpCodes.Ldstr, "MONOMOD_DMD_DUMP"));
+                gil.InsertAfter(dumpLdstr, gil.Create(OpCodes.Call, mAllowDmd));
+                gil.InsertAfter(dumpLdstr, gil.Create(OpCodes.Ldfld, fDispDef));
+                gil.InsertAfter(dumpLdstr, gil.Create(OpCodes.Ldloc_0));
                 gil.InsertAfter(dumpLdstr, gil.Create(OpCodes.Call, mSan));
                 gil.InsertAfter(dumpLdstr, gil.Create(OpCodes.Ldfld, fDispClone));
-                Console.WriteLine("  - Injected DMDCecilGenerator.SanitizeMonoCompatIL (fixes SpaceCore NPC.draw int32*float32 ECMA-335 IL for Mono JIT & 0% JIT).");
+                Console.WriteLine("  - Injected DMDCecilGenerator.SanitizeMonoCompatIL (generalized int/float + Rem + consumer check) & AllowDmdAccesses(V_0.def) (universal 0% JIT DMD visibility).");
             }
 
             asm.Write(outPath);
@@ -2151,7 +2646,10 @@ namespace PatchHarmonyV3
                 var ciType = mod.GetType("HarmonyLib.CodeInstruction") ?? throw new Exception("Missing HarmonyLib.CodeInstruction");
                 var fCiOpcode = ciType.Fields.First(f => f.Name == "opcode");
                 var fCiOperand = ciType.Fields.First(f => f.Name == "operand");
+                var fCiBlocks = ciType.Fields.First(f => f.Name == "blocks");
                 var mCiCtor2 = ciType.Methods.First(m => m.Name == ".ctor" && m.Parameters.Count == 2);
+                var ebType = mod.GetType("HarmonyLib.ExceptionBlock") ?? throw new Exception("Missing HarmonyLib.ExceptionBlock");
+                var fEbBlockType = ebType.Fields.First(f => f.Name == "blockType");
 
                 var tSreOpCode = fCiOpcode.FieldType; // System.Reflection.Emit.OpCode (struct, exact scope)
                 var primScope = tSreOpCode.Scope;
@@ -2169,6 +2667,15 @@ namespace PatchHarmonyV3
                 var mListCiCtor = new MethodReference(".ctor", tVoid, tListCi) { HasThis = true };
                 var mListCiAdd = new MethodReference("Add", tVoid, tListCi) { HasThis = true };
                 mListCiAdd.Parameters.Add(new ParameterDefinition(tListOpen.GenericParameters[0]));
+
+                var tListEb = fCiBlocks.FieldType;
+                var mListEbCount = new MethodReference("get_Count", tInt32, tListEb) { HasThis = true };
+                var mListEbItem = new MethodReference("get_Item", ((GenericInstanceType)tListEb).ElementType.GenericParameters[0], tListEb) { HasThis = true };
+                mListEbItem.Parameters.Add(new ParameterDefinition(tInt32));
+                var mListEbAdd = new MethodReference("Add", tVoid, tListEb) { HasThis = true };
+                mListEbAdd.Parameters.Add(new ParameterDefinition(((GenericInstanceType)tListEb).ElementType.GenericParameters[0]));
+                var mListEbRemoveAt = new MethodReference("RemoveAt", tVoid, tListEb) { HasThis = true };
+                mListEbRemoveAt.Parameters.Add(new ParameterDefinition(tInt32));
 
                 var tIEnumCi = mrMethod.ReturnType;
                 var tIEnumeratorCi = mrNested.Fields.First(f => f.FieldType.Name.StartsWith("IEnumerator")).FieldType;
@@ -2221,7 +2728,12 @@ namespace PatchHarmonyV3
                     var vEnum = new VariableDefinition(tIEnumeratorCi);
                     var vIns = new VariableDefinition(ciType);
                     var vK = new VariableDefinition(tInt32);
-                    foreach (var v in new[] { vUseNoop, vFromPop, vToPop, vFromMi, vToMi, vVoidType, vPs, vMb, vIlBytes, vLen, vResult, vEnum, vIns, vK })
+                    var vLastPop = new VariableDefinition(ciType);
+                    var vBlocks = new VariableDefinition(tListEb);
+                    var vLastBlocks = new VariableDefinition(tListEb);
+                    var vB = new VariableDefinition(tInt32);
+                    var vEb = new VariableDefinition(ebType);
+                    foreach (var v in new[] { vUseNoop, vFromPop, vToPop, vFromMi, vToMi, vVoidType, vPs, vMb, vIlBytes, vLen, vResult, vEnum, vIns, vK, vLastPop, vBlocks, vLastBlocks, vB, vEb })
                         mSafeRepl.Body.Variables.Add(v);
                     mSafeRepl.Body.InitLocals = true;
 
@@ -2429,7 +2941,9 @@ namespace PatchHarmonyV3
 
                     // Safe no-op replacement:
                     // if (fromPop <= 0) { ins.opcode = OpCodes.Nop; ins.operand = null; result.Add(ins); }
-                    // else { ins.opcode = OpCodes.Pop; ins.operand = null; result.Add(ins); for (k=1; k<fromPop; k++) result.Add(new CodeInstruction(OpCodes.Pop, null)); }
+                    // else { ins.opcode = OpCodes.Pop; ins.operand = null; result.Add(ins);
+                    //        for (k=1; k<fromPop; k++) { lastPop = new CodeInstruction(OpCodes.Pop, null); result.Add(lastPop); }
+                    //        move EndExceptionBlock entries from ins.blocks -> lastPop.blocks so EH ranges cover ALL Pops! }
                     var lblHasPops = il.Create(OpCodes.Ldloc, vIns);
                     il.Emit(OpCodes.Ldloc, vFromPop);
                     il.Emit(OpCodes.Ldc_I4_0);
@@ -2454,15 +2968,19 @@ namespace PatchHarmonyV3
                     il.Emit(OpCodes.Callvirt, mListCiAdd);
 
                     var lblPopCond = il.Create(OpCodes.Ldloc, vK);
-                    var lblPopBody = il.Create(OpCodes.Ldloc, vResult);
+                    var lblPopBody = il.Create(OpCodes.Ldsfld, fOpPop);
+                    il.Emit(OpCodes.Ldnull);
+                    il.Emit(OpCodes.Stloc, vLastPop);
                     il.Emit(OpCodes.Ldc_I4_1);
                     il.Emit(OpCodes.Stloc, vK);
                     il.Emit(OpCodes.Br, lblPopCond);
 
                     il.Append(lblPopBody);
-                    il.Emit(OpCodes.Ldsfld, fOpPop);
                     il.Emit(OpCodes.Ldnull);
                     il.Emit(OpCodes.Newobj, mCiCtor2);
+                    il.Emit(OpCodes.Stloc, vLastPop);
+                    il.Emit(OpCodes.Ldloc, vResult);
+                    il.Emit(OpCodes.Ldloc, vLastPop);
                     il.Emit(OpCodes.Callvirt, mListCiAdd);
                     il.Emit(OpCodes.Ldloc, vK);
                     il.Emit(OpCodes.Ldc_I4_1);
@@ -2472,6 +2990,56 @@ namespace PatchHarmonyV3
                     il.Append(lblPopCond);
                     il.Emit(OpCodes.Ldloc, vFromPop);
                     il.Emit(OpCodes.Blt, lblPopBody);
+
+                    // If vLastPop != null && vIns.blocks != null && vLastPop.blocks != null:
+                    // move all EndExceptionBlock (5) entries from vIns.blocks -> vLastPop.blocks in original order
+                    il.Emit(OpCodes.Ldloc, vLastPop);
+                    il.Emit(OpCodes.Brfalse, lblEnumCond);
+                    il.Emit(OpCodes.Ldloc, vIns);
+                    il.Emit(OpCodes.Ldfld, fCiBlocks);
+                    il.Emit(OpCodes.Stloc, vBlocks);
+                    il.Emit(OpCodes.Ldloc, vBlocks);
+                    il.Emit(OpCodes.Brfalse, lblEnumCond);
+                    il.Emit(OpCodes.Ldloc, vLastPop);
+                    il.Emit(OpCodes.Ldfld, fCiBlocks);
+                    il.Emit(OpCodes.Stloc, vLastBlocks);
+                    il.Emit(OpCodes.Ldloc, vLastBlocks);
+                    il.Emit(OpCodes.Brfalse, lblEnumCond);
+                    il.Emit(OpCodes.Ldc_I4_0);
+                    il.Emit(OpCodes.Stloc, vB);
+
+                    var lblEbCond = il.Create(OpCodes.Ldloc, vB);
+                    var lblEbBody = il.Create(OpCodes.Ldloc, vBlocks);
+                    var lblEbInc = il.Create(OpCodes.Ldloc, vB);
+                    il.Emit(OpCodes.Br, lblEbCond);
+
+                    il.Append(lblEbBody);
+                    il.Emit(OpCodes.Ldloc, vB);
+                    il.Emit(OpCodes.Callvirt, mListEbItem);
+                    il.Emit(OpCodes.Stloc, vEb);
+                    il.Emit(OpCodes.Ldloc, vEb);
+                    il.Emit(OpCodes.Brfalse, lblEbInc);
+                    il.Emit(OpCodes.Ldloc, vEb);
+                    il.Emit(OpCodes.Ldfld, fEbBlockType);
+                    il.Emit(OpCodes.Ldc_I4_5); // ExceptionBlockType.EndExceptionBlock == 5
+                    il.Emit(OpCodes.Bne_Un, lblEbInc);
+                    il.Emit(OpCodes.Ldloc, vLastBlocks);
+                    il.Emit(OpCodes.Ldloc, vEb);
+                    il.Emit(OpCodes.Callvirt, mListEbAdd);
+                    il.Emit(OpCodes.Ldloc, vBlocks);
+                    il.Emit(OpCodes.Ldloc, vB);
+                    il.Emit(OpCodes.Callvirt, mListEbRemoveAt);
+                    il.Emit(OpCodes.Br, lblEbCond);
+
+                    il.Append(lblEbInc);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Stloc, vB);
+
+                    il.Append(lblEbCond);
+                    il.Emit(OpCodes.Ldloc, vBlocks);
+                    il.Emit(OpCodes.Callvirt, mListEbCount);
+                    il.Emit(OpCodes.Blt, lblEbBody);
                     il.Emit(OpCodes.Br, lblEnumCond);
 
                     // Normal upstream MethodReplacer behavior:
@@ -3136,6 +3704,13 @@ namespace PatchHarmonyV3
                 var mAsmGetType = CoreRef(tAsm, "GetType", tType, true, tString);
                 var mTypeGetField = CoreRef(tType, "GetField", tFieldInfo, true, tString, tBindingFlags);
                 var mTypeGetProp = CoreRef(tType, "GetProperty", tPropInfo, true, tString, tBindingFlags);
+                var mTypeGetProp1 = CoreRef(tType, "GetProperty", tPropInfo, true, tString);
+                var mTypeGetBase = CoreRef(tType, "get_BaseType", tType, true);
+                var mObjArr = new ArrayType(tObject);
+                var tMemberInfo = new TypeReference("System.Reflection", "MemberInfo", mod, coreScope, false);
+                var mMiGetCustomAttrs = CoreRef(tMemberInfo, "GetCustomAttributes", mObjArr, true, tBool);
+                var mMiGetName = CoreRef(tMemberInfo, "get_Name", tString, true);
+                var mObjGetType = CoreRef(tObject, "GetType", tType, true);
                 var mFieldGetVal = CoreRef(tFieldInfo, "GetValue", tObject, true, tObject);
                 var mPropGetVal = CoreRef(tPropInfo, "GetValue", tObject, true, tObject);
                 var mGetEnum = CoreRef(tIEnum, "GetEnumerator", tIEnumerator, true);
@@ -3143,6 +3718,13 @@ namespace PatchHarmonyV3
                 var mGetCur = CoreRef(tIEnumerator, "get_Current", tObject, true);
                 var mObjEquals = CoreRef(tObject, "Equals", tBool, false, tObject, tObject);
                 var mDispose = CoreRef(tIDisposable, "Dispose", tVoid, true);
+
+                var fScInit = new FieldDefinition("_scModTypesInit", FieldAttributes.Private | FieldAttributes.Static, tBool);
+                var fScField = new FieldDefinition("_scModTypesField", FieldAttributes.Private | FieldAttributes.Static, tFieldInfo);
+                var fScProp = new FieldDefinition("_scModTypesProp", FieldAttributes.Private | FieldAttributes.Static, tPropInfo);
+                qsm.Fields.Add(fScInit);
+                qsm.Fields.Add(fScField);
+                qsm.Fields.Add(fScProp);
 
                 var mIsReg = new MethodDefinition(
                     "IsMonsterRegisteredForSave",
@@ -3160,7 +3742,12 @@ namespace PatchHarmonyV3
                     var vPrp = new VariableDefinition(tPropInfo);
                     var vEn = new VariableDefinition(tIEnumerator);
                     var vDisp = new VariableDefinition(tIDisposable);
-                    foreach (var v in new[] { vRes, vAsms, vI, vScAsm, vScType, vRaw, vFld, vPrp, vEn, vDisp })
+                    var vBase = new VariableDefinition(tType);
+                    var vAttrs = new VariableDefinition(mObjArr);
+                    var vA = new VariableDefinition(tInt32);
+                    var vAttr = new VariableDefinition(tObject);
+                    var vAttrType = new VariableDefinition(tType);
+                    foreach (var v in new[] { vRes, vAsms, vI, vScAsm, vScType, vRaw, vFld, vPrp, vEn, vDisp, vBase, vAttrs, vA, vAttr, vAttrType })
                         mIsReg.Body.Variables.Add(v);
                     mIsReg.Body.InitLocals = true;
 
@@ -3173,7 +3760,86 @@ namespace PatchHarmonyV3
                     il.Append(tryStart);
                     il.Emit(OpCodes.Brfalse, lblLeaveEnd);
 
-                    // Find loaded SpaceCore assembly
+                    // 1. Generic [XmlInclude(typeof(monsterType))] check along monsterType's base chain (non-SpaceCore mods)
+                    var lblCheckScCache = il.Create(OpCodes.Ldsfld, fScInit);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Callvirt, mTypeGetBase);
+                    il.Emit(OpCodes.Stloc, vBase);
+
+                    var lblBaseCond = il.Create(OpCodes.Ldloc, vBase);
+                    var lblBaseBody = il.Create(OpCodes.Ldloc, vBase);
+                    var lblBaseNext = il.Create(OpCodes.Ldloc, vBase);
+                    il.Emit(OpCodes.Br, lblBaseCond);
+
+                    il.Append(lblBaseBody);
+                    il.Emit(OpCodes.Ldc_I4_0);
+                    il.Emit(OpCodes.Callvirt, mMiGetCustomAttrs);
+                    il.Emit(OpCodes.Stloc, vAttrs);
+                    il.Emit(OpCodes.Ldloc, vAttrs);
+                    il.Emit(OpCodes.Brfalse, lblBaseNext);
+                    il.Emit(OpCodes.Ldc_I4_0);
+                    il.Emit(OpCodes.Stloc, vA);
+
+                    var lblAttrCond = il.Create(OpCodes.Ldloc, vA);
+                    var lblAttrBody = il.Create(OpCodes.Ldloc, vAttrs);
+                    var lblAttrInc = il.Create(OpCodes.Ldloc, vA);
+                    il.Emit(OpCodes.Br, lblAttrCond);
+
+                    il.Append(lblAttrBody);
+                    il.Emit(OpCodes.Ldloc, vA);
+                    il.Emit(OpCodes.Ldelem_Ref);
+                    il.Emit(OpCodes.Stloc, vAttr);
+                    il.Emit(OpCodes.Ldloc, vAttr);
+                    il.Emit(OpCodes.Brfalse, lblAttrInc);
+                    il.Emit(OpCodes.Ldloc, vAttr);
+                    il.Emit(OpCodes.Callvirt, mObjGetType);
+                    il.Emit(OpCodes.Stloc, vAttrType);
+                    il.Emit(OpCodes.Ldloc, vAttrType);
+                    il.Emit(OpCodes.Callvirt, mMiGetName);
+                    il.Emit(OpCodes.Ldstr, "XmlIncludeAttribute");
+                    il.Emit(OpCodes.Call, mStrEq);
+                    il.Emit(OpCodes.Brfalse, lblAttrInc);
+                    il.Emit(OpCodes.Ldloc, vAttrType);
+                    il.Emit(OpCodes.Ldstr, "Type");
+                    il.Emit(OpCodes.Callvirt, mTypeGetProp1);
+                    il.Emit(OpCodes.Stloc, vPrp);
+                    il.Emit(OpCodes.Ldloc, vPrp);
+                    il.Emit(OpCodes.Brfalse, lblAttrInc);
+                    il.Emit(OpCodes.Ldloc, vPrp);
+                    il.Emit(OpCodes.Ldloc, vAttr);
+                    il.Emit(OpCodes.Callvirt, mPropGetVal);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Call, mObjEquals);
+                    il.Emit(OpCodes.Brfalse, lblAttrInc);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Stloc, vRes);
+                    il.Emit(OpCodes.Leave, endRet);
+
+                    il.Append(lblAttrInc);
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Stloc, vA);
+
+                    il.Append(lblAttrCond);
+                    il.Emit(OpCodes.Ldloc, vAttrs);
+                    il.Emit(OpCodes.Ldlen);
+                    il.Emit(OpCodes.Conv_I4);
+                    il.Emit(OpCodes.Blt, lblAttrBody);
+
+                    il.Append(lblBaseNext);
+                    il.Emit(OpCodes.Callvirt, mTypeGetBase);
+                    il.Emit(OpCodes.Stloc, vBase);
+
+                    il.Append(lblBaseCond);
+                    il.Emit(OpCodes.Brtrue, lblBaseBody);
+
+                    // 2. Cached SpaceCore.SpaceCore.ModTypes reflection lookup (AppDomain.GetAssemblies runs AT MOST ONCE!)
+                    var lblReadCached = il.Create(OpCodes.Ldsfld, fScField);
+                    il.Append(lblCheckScCache);
+                    il.Emit(OpCodes.Brtrue, lblReadCached);
+
+                    il.Emit(OpCodes.Ldc_I4_1);
+                    il.Emit(OpCodes.Stsfld, fScInit);
                     il.Emit(OpCodes.Call, mCurDom);
                     il.Emit(OpCodes.Callvirt, mGetAsms);
                     il.Emit(OpCodes.Stloc, vAsms);
@@ -3212,25 +3878,33 @@ namespace PatchHarmonyV3
                     il.Emit(OpCodes.Blt, lblAsmBody);
 
                     il.Append(lblAfterAsm);
-                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+                    il.Emit(OpCodes.Brfalse, lblReadCached);
 
-                    // scType = scAsm.GetType("SpaceCore.SpaceCore")
                     il.Emit(OpCodes.Ldloc, vScAsm);
                     il.Emit(OpCodes.Ldstr, "SpaceCore.SpaceCore");
                     il.Emit(OpCodes.Callvirt, mAsmGetType);
                     il.Emit(OpCodes.Stloc, vScType);
                     il.Emit(OpCodes.Ldloc, vScType);
-                    il.Emit(OpCodes.Brfalse, lblLeaveEnd);
+                    il.Emit(OpCodes.Brfalse, lblReadCached);
 
-                    // raw = scType.GetField("ModTypes", 56)?.GetValue(null) ?? scType.GetProperty("ModTypes", 56)?.GetValue(null)
-                    var lblHaveRaw = il.Create(OpCodes.Ldloc, vRaw);
                     il.Emit(OpCodes.Ldloc, vScType);
                     il.Emit(OpCodes.Ldstr, "ModTypes");
                     il.Emit(OpCodes.Ldc_I4, 56);
                     il.Emit(OpCodes.Callvirt, mTypeGetField);
+                    il.Emit(OpCodes.Stsfld, fScField);
+
+                    il.Emit(OpCodes.Ldloc, vScType);
+                    il.Emit(OpCodes.Ldstr, "ModTypes");
+                    il.Emit(OpCodes.Ldc_I4, 56);
+                    il.Emit(OpCodes.Callvirt, mTypeGetProp);
+                    il.Emit(OpCodes.Stsfld, fScProp);
+
+                    // Read value from cached FieldInfo or PropertyInfo
+                    var lblHaveRaw = il.Create(OpCodes.Ldloc, vRaw);
+                    var lblTryProp = il.Create(OpCodes.Ldsfld, fScProp);
+                    il.Append(lblReadCached);
                     il.Emit(OpCodes.Stloc, vFld);
                     il.Emit(OpCodes.Ldloc, vFld);
-                    var lblTryProp = il.Create(OpCodes.Ldloc, vScType);
                     il.Emit(OpCodes.Brfalse, lblTryProp);
                     il.Emit(OpCodes.Ldloc, vFld);
                     il.Emit(OpCodes.Ldnull);
@@ -3240,9 +3914,6 @@ namespace PatchHarmonyV3
                     il.Emit(OpCodes.Brtrue, lblHaveRaw);
 
                     il.Append(lblTryProp);
-                    il.Emit(OpCodes.Ldstr, "ModTypes");
-                    il.Emit(OpCodes.Ldc_I4, 56);
-                    il.Emit(OpCodes.Callvirt, mTypeGetProp);
                     il.Emit(OpCodes.Stloc, vPrp);
                     il.Emit(OpCodes.Ldloc, vPrp);
                     il.Emit(OpCodes.Brfalse, lblLeaveEnd);
@@ -3326,14 +3997,16 @@ namespace PatchHarmonyV3
                 {
                     var getTypeIns = mSanMon.Body.Instructions.First(i =>
                         i.OpCode == OpCodes.Callvirt && i.Operand is MethodReference mr && mr.Name == "GetType");
-                    var ldNpc = getTypeIns.Previous; // ldloc.s V_6
+                    var ldNpc = getTypeIns.Previous;
                     var afterBr = assemNeq.Next.Next;
                     var sil = mSanMon.Body.GetILProcessor();
-                    sil.InsertBefore(afterBr, sil.Create(ldNpc.OpCode, (VariableDefinition)ldNpc.Operand));
+                    sil.InsertBefore(afterBr, ldNpc.Operand is VariableDefinition vdNpc
+                        ? sil.Create(ldNpc.OpCode, vdNpc)
+                        : sil.Create(ldNpc.OpCode));
                     sil.InsertBefore(afterBr, sil.Create(OpCodes.Callvirt, (MethodReference)getTypeIns.Operand));
                     sil.InsertBefore(afterBr, sil.Create(OpCodes.Call, mIsReg));
                     sil.InsertBefore(afterBr, sil.Create(OpCodes.Brtrue, skipTarget));
-                    Console.WriteLine("  - Patched QuickSaveManager.SanitizeNonVanillaMonsters to preserve SpaceCore-registered custom monsters (Bug #6).");
+                    Console.WriteLine("  - Patched QuickSaveManager.SanitizeNonVanillaMonsters (XmlInclude + cached SpaceCore.ModTypes).");
                 }
             }
 
@@ -3682,6 +4355,8 @@ namespace PatchHarmonyV3
 
             var mOggCtor = tOgg.Methods.First(m => m.Name == ".ctor" && m.Parameters.Count == 1 && m.HasBody);
             var mSeiPlatformPlay = tSei.Methods.First(m => m.Name == "PlatformPlay" && m.HasBody);
+            var mSeiPlatformResume = tSei.Methods.First(m => m.Name == "PlatformResume" && m.HasBody);
+            var mSeiStop1 = tSei.Methods.First(m => m.Name == "Stop" && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.Boolean");
             var fSeiEffect = tSei.Fields.First(f => f.Name == "_effect");
             var mSeiGetIsDisposed = tSei.Methods.First(m => m.Name == "get_IsDisposed" && m.Parameters.Count == 0);
             var mSeiGetState = tSei.Methods.First(m => m.Name == "get_State" && m.Parameters.Count == 0);
@@ -3708,6 +4383,7 @@ namespace PatchHarmonyV3
             var tException = new TypeReference("System", "Exception", mod, coreScope, false);
             var tArgNullEx = new TypeReference("System", "ArgumentNullException", mod, coreScope, false);
             var tTimeSpan = new TypeReference("System", "TimeSpan", mod, coreScope, true);
+            var tWeakRef = new TypeReference("System", "WeakReference", mod, coreScope, false);
             var tStream = mSeCtorStream.Parameters[0].ParameterType;
             var tMemStream = new TypeReference("System.IO", "MemoryStream", mod, coreScope, false);
             var tMarshal = new TypeReference("System.Runtime.InteropServices", "Marshal", mod, interopScope, false);
@@ -3727,12 +4403,17 @@ namespace PatchHarmonyV3
             tListSe.GenericArguments.Add(tSe);
             var tListSei = new GenericInstanceType(tListOpen);
             tListSei.GenericArguments.Add(tSei);
+            var tListWr = new GenericInstanceType(tListOpen);
+            tListWr.GenericArguments.Add(tWeakRef);
 
             var mObjCtor = new MethodReference(".ctor", tVoid, tObject) { HasThis = true };
             var mArgNullCtor = new MethodReference(".ctor", tVoid, tArgNullEx) { HasThis = true };
             mArgNullCtor.Parameters.Add(new ParameterDefinition(tString));
             var mTimeSpanFromSec = new MethodReference("FromSeconds", tTimeSpan, tTimeSpan) { HasThis = false };
             mTimeSpanFromSec.Parameters.Add(new ParameterDefinition(tDouble));
+            var mWrCtor = new MethodReference(".ctor", tVoid, tWeakRef) { HasThis = true };
+            mWrCtor.Parameters.Add(new ParameterDefinition(tObject));
+            var mWrGetTarget = new MethodReference("get_Target", tObject, tWeakRef) { HasThis = true };
 
             var mMsCtor0 = new MethodReference(".ctor", tVoid, tMemStream) { HasThis = true };
             var mMsCtorBytes = new MethodReference(".ctor", tVoid, tMemStream) { HasThis = true };
@@ -3773,6 +4454,15 @@ namespace PatchHarmonyV3
             var mListSeiItem = new MethodReference("get_Item", tListOpen.GenericParameters[0], tListSei) { HasThis = true };
             mListSeiItem.Parameters.Add(new ParameterDefinition(tInt32));
 
+            var mListWrCtor = new MethodReference(".ctor", tVoid, tListWr) { HasThis = true };
+            var mListWrAdd = new MethodReference("Add", tVoid, tListWr) { HasThis = true };
+            mListWrAdd.Parameters.Add(new ParameterDefinition(tListOpen.GenericParameters[0]));
+            var mListWrRemoveAt = new MethodReference("RemoveAt", tVoid, tListWr) { HasThis = true };
+            mListWrRemoveAt.Parameters.Add(new ParameterDefinition(tInt32));
+            var mListWrCount = new MethodReference("get_Count", tInt32, tListWr) { HasThis = true };
+            var mListWrItem = new MethodReference("get_Item", tListOpen.GenericParameters[0], tListWr) { HasThis = true };
+            mListWrItem.Parameters.Add(new ParameterDefinition(tInt32));
+
             var mIntPtrNeq = new MethodReference("op_Inequality", tBool, tIntPtr) { HasThis = false };
             mIntPtrNeq.Parameters.Add(new ParameterDefinition(tIntPtr));
             mIntPtrNeq.Parameters.Add(new ParameterDefinition(tIntPtr));
@@ -3801,9 +4491,11 @@ namespace PatchHarmonyV3
             var fLock = new FieldDefinition("_lock", FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly, tObject);
             var fLazyPaths = new FieldDefinition("_lazyPaths", FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly, tCwtSeStr);
             var fLoadedLru = new FieldDefinition("_loadedLru", FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly, tListSe);
+            var fActiveInsts = new FieldDefinition("_activeInstances", FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly, tListWr);
             decType.Fields.Add(fLock);
             decType.Fields.Add(fLazyPaths);
             decType.Fields.Add(fLoadedLru);
+            decType.Fields.Add(fActiveInsts);
 
             var cctor = new MethodDefinition(
                 ".cctor",
@@ -3817,6 +4509,8 @@ namespace PatchHarmonyV3
                 cil.Emit(OpCodes.Stsfld, fLazyPaths);
                 cil.Emit(OpCodes.Newobj, mListCtor);
                 cil.Emit(OpCodes.Stsfld, fLoadedLru);
+                cil.Emit(OpCodes.Newobj, mListWrCtor);
+                cil.Emit(OpCodes.Stsfld, fActiveInsts);
                 cil.Emit(OpCodes.Ret);
             }
             decType.Methods.Add(cctor);
@@ -4047,14 +4741,15 @@ namespace PatchHarmonyV3
                 var vList = new VariableDefinition(tListSei);
                 var vK = new VariableDefinition(tInt32);
                 var vInst = new VariableDefinition(tSei);
-                foreach (var v in new[] { vAct, vList, vK, vInst })
+                var vWr = new VariableDefinition(tWeakRef);
+                foreach (var v in new[] { vAct, vList, vK, vInst, vWr })
                     mIsEffectActive.Body.Variables.Add(v);
                 mIsEffectActive.Body.InitLocals = true;
 
                 var il = mIsEffectActive.Body.GetILProcessor();
                 var endRet = il.Create(OpCodes.Ldloc, vAct);
                 var outerCatch = il.Create(OpCodes.Pop);
-                var afterLock = il.Create(OpCodes.Leave, endRet);
+                var afterLock = il.Create(OpCodes.Ldloc, vAct);
 
                 il.Emit(OpCodes.Ldarg_0);
                 il.Emit(OpCodes.Brfalse, endRet);
@@ -4114,7 +4809,65 @@ namespace PatchHarmonyV3
                 il.Emit(OpCodes.Call, mMonExit);
                 il.Emit(OpCodes.Endfinally);
 
+                // Also scan tracked unpooled SoundEffectInstances (created via SoundEffect.CreateInstance())!
+                // Caller already holds _lock; prune dead/disposed/stopped entries in reverse order.
+                var lblLeaveOuter = il.Create(OpCodes.Leave, endRet);
                 il.Append(afterLock);
+                il.Emit(OpCodes.Brtrue, lblLeaveOuter);
+
+                il.Emit(OpCodes.Ldsfld, fActiveInsts);
+                il.Emit(OpCodes.Callvirt, mListWrCount);
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Sub);
+                il.Emit(OpCodes.Stloc, vK);
+
+                var lblUnpCond = il.Create(OpCodes.Ldloc, vK);
+                var lblUnpBody = il.Create(OpCodes.Ldsfld, fActiveInsts);
+                var lblUnpDec = il.Create(OpCodes.Ldloc, vK);
+                var lblUnpPrune = il.Create(OpCodes.Ldsfld, fActiveInsts);
+                il.Emit(OpCodes.Br, lblUnpCond);
+
+                il.Append(lblUnpBody);
+                il.Emit(OpCodes.Ldloc, vK);
+                il.Emit(OpCodes.Callvirt, mListWrItem);
+                il.Emit(OpCodes.Stloc, vWr);
+                il.Emit(OpCodes.Ldloc, vWr);
+                il.Emit(OpCodes.Brfalse, lblUnpPrune);
+                il.Emit(OpCodes.Ldloc, vWr);
+                il.Emit(OpCodes.Callvirt, mWrGetTarget);
+                il.Emit(OpCodes.Isinst, tSei);
+                il.Emit(OpCodes.Stloc, vInst);
+                il.Emit(OpCodes.Ldloc, vInst);
+                il.Emit(OpCodes.Brfalse, lblUnpPrune);
+                il.Emit(OpCodes.Ldloc, vInst);
+                il.Emit(OpCodes.Callvirt, mSeiGetIsDisposed);
+                il.Emit(OpCodes.Brtrue, lblUnpPrune);
+                il.Emit(OpCodes.Ldloc, vInst);
+                il.Emit(OpCodes.Callvirt, mSeiGetState);
+                il.Emit(OpCodes.Ldc_I4_2); // SoundState.Stopped == 2
+                il.Emit(OpCodes.Beq, lblUnpPrune);
+                il.Emit(OpCodes.Ldloc, vInst);
+                il.Emit(OpCodes.Ldfld, fSeiEffect);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Bne_Un, lblUnpDec);
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Stloc, vAct);
+                il.Emit(OpCodes.Leave, endRet);
+
+                il.Append(lblUnpPrune);
+                il.Emit(OpCodes.Ldloc, vK);
+                il.Emit(OpCodes.Callvirt, mListWrRemoveAt);
+
+                il.Append(lblUnpDec);
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Sub);
+                il.Emit(OpCodes.Stloc, vK);
+
+                il.Append(lblUnpCond);
+                il.Emit(OpCodes.Ldc_I4_0);
+                il.Emit(OpCodes.Bge, lblUnpBody);
+                il.Append(lblLeaveOuter);
+
                 il.Append(outerCatch);
                 il.Emit(OpCodes.Leave, endRet);
                 il.Append(endRet);
@@ -4137,6 +4890,106 @@ namespace PatchHarmonyV3
                 });
             }
             decType.Methods.Add(mIsEffectActive);
+
+            // Helper: StopTrackedInstances(SoundEffect se) — called under _lock before emergency buffer eviction
+            // so unpooled OpenAL sources bound to `se` are cleanly stopped & unbound before AL buffer disposal.
+            var mStopTracked = new MethodDefinition(
+                "StopTrackedInstances",
+                MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig,
+                tVoid);
+            mStopTracked.Parameters.Add(new ParameterDefinition("se", ParameterAttributes.None, tSe));
+            {
+                var vK = new VariableDefinition(tInt32);
+                var vWr = new VariableDefinition(tWeakRef);
+                var vInst = new VariableDefinition(tSei);
+                foreach (var v in new[] { vK, vWr, vInst })
+                    mStopTracked.Body.Variables.Add(v);
+                mStopTracked.Body.InitLocals = true;
+
+                var il = mStopTracked.Body.GetILProcessor();
+                var endRet = il.Create(OpCodes.Ret);
+                var outerCatch = il.Create(OpCodes.Pop);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Brfalse, endRet);
+
+                var outerTry = il.Create(OpCodes.Ldsfld, fActiveInsts);
+                il.Append(outerTry);
+                il.Emit(OpCodes.Callvirt, mListWrCount);
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Sub);
+                il.Emit(OpCodes.Stloc, vK);
+
+                var lblCond = il.Create(OpCodes.Ldloc, vK);
+                var lblBody = il.Create(OpCodes.Ldsfld, fActiveInsts);
+                var lblDec = il.Create(OpCodes.Ldloc, vK);
+                var lblPrune = il.Create(OpCodes.Ldsfld, fActiveInsts);
+                il.Emit(OpCodes.Br, lblCond);
+
+                il.Append(lblBody);
+                il.Emit(OpCodes.Ldloc, vK);
+                il.Emit(OpCodes.Callvirt, mListWrItem);
+                il.Emit(OpCodes.Stloc, vWr);
+                il.Emit(OpCodes.Ldloc, vWr);
+                il.Emit(OpCodes.Brfalse, lblPrune);
+                il.Emit(OpCodes.Ldloc, vWr);
+                il.Emit(OpCodes.Callvirt, mWrGetTarget);
+                il.Emit(OpCodes.Isinst, tSei);
+                il.Emit(OpCodes.Stloc, vInst);
+                il.Emit(OpCodes.Ldloc, vInst);
+                il.Emit(OpCodes.Brfalse, lblPrune);
+                il.Emit(OpCodes.Ldloc, vInst);
+                il.Emit(OpCodes.Callvirt, mSeiGetIsDisposed);
+                il.Emit(OpCodes.Brtrue, lblPrune);
+                il.Emit(OpCodes.Ldloc, vInst);
+                il.Emit(OpCodes.Ldfld, fSeiEffect);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Bne_Un, lblDec);
+
+                var stopTry = il.Create(OpCodes.Ldloc, vInst);
+                var stopCatch = il.Create(OpCodes.Pop);
+                il.Append(stopTry);
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Callvirt, mSeiStop1);
+                il.Emit(OpCodes.Leave, lblPrune);
+                il.Append(stopCatch);
+                il.Emit(OpCodes.Leave, lblPrune);
+
+                il.Append(lblPrune);
+                il.Emit(OpCodes.Ldloc, vK);
+                il.Emit(OpCodes.Callvirt, mListWrRemoveAt);
+
+                il.Append(lblDec);
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Sub);
+                il.Emit(OpCodes.Stloc, vK);
+
+                il.Append(lblCond);
+                il.Emit(OpCodes.Ldc_I4_0);
+                il.Emit(OpCodes.Bge, lblBody);
+                il.Emit(OpCodes.Leave, endRet);
+
+                il.Append(outerCatch);
+                il.Emit(OpCodes.Leave, endRet);
+                il.Append(endRet);
+
+                mStopTracked.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+                {
+                    CatchType = tException,
+                    TryStart = stopTry,
+                    TryEnd = stopCatch,
+                    HandlerStart = stopCatch,
+                    HandlerEnd = lblPrune,
+                });
+                mStopTracked.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+                {
+                    CatchType = tException,
+                    TryStart = outerTry,
+                    TryEnd = outerCatch,
+                    HandlerStart = outerCatch,
+                    HandlerEnd = endRet,
+                });
+            }
+            decType.Methods.Add(mStopTracked);
 
             var mRegLazy = new MethodDefinition(
                 "RegisterLazy",
@@ -4474,9 +5327,11 @@ namespace PatchHarmonyV3
                 il.Emit(OpCodes.Ldarg_0);
                 il.Emit(OpCodes.Beq, lblEvictCond);
 
-                // v3.0.8: Stop any pooled OpenAL instances still bound to vEv before deleting its native AL buffer!
+                // v3.0.8/v3.0.11: Stop BOTH pooled AND tracked unpooled OpenAL instances bound to vEv before deleting its native AL buffer!
                 il.Emit(OpCodes.Ldloc, vEv);
                 il.Emit(OpCodes.Call, mPoolStop);
+                il.Emit(OpCodes.Ldloc, vEv);
+                il.Emit(OpCodes.Call, mStopTracked);
 
                 il.Emit(OpCodes.Ldloc, vEv);
                 il.Emit(OpCodes.Ldfld, fSeSoundBuffer);
@@ -4530,6 +5385,139 @@ namespace PatchHarmonyV3
                 });
             }
             decType.Methods.Add(mEnsureLoaded);
+
+            // TrackAndEnsureLoaded(SoundEffectInstance inst): ensures lazy OGG PCM is decoded & registers
+            // weak reference to `inst` so unpooled CreateInstance() OGG playback is protected from LRU eviction!
+            var mTrackAndEnsure = new MethodDefinition(
+                "TrackAndEnsureLoaded",
+                MethodAttributes.Assembly | MethodAttributes.Static | MethodAttributes.HideBySig,
+                tVoid);
+            mTrackAndEnsure.Parameters.Add(new ParameterDefinition("inst", ParameterAttributes.None, tSei));
+            {
+                var vSe = new VariableDefinition(tSe);
+                var vFound = new VariableDefinition(tBool);
+                var vK = new VariableDefinition(tInt32);
+                var vWr = new VariableDefinition(tWeakRef);
+                var vCur = new VariableDefinition(tSei);
+                foreach (var v in new[] { vSe, vFound, vK, vWr, vCur })
+                    mTrackAndEnsure.Body.Variables.Add(v);
+                mTrackAndEnsure.Body.InitLocals = true;
+
+                var il = mTrackAndEnsure.Body.GetILProcessor();
+                var endRet = il.Create(OpCodes.Ret);
+
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Brfalse, endRet);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Ldfld, fSeiEffect);
+                il.Emit(OpCodes.Stloc, vSe);
+                il.Emit(OpCodes.Ldloc, vSe);
+                il.Emit(OpCodes.Isinst, tOgg);
+                il.Emit(OpCodes.Brfalse, endRet);
+
+                il.Emit(OpCodes.Ldloc, vSe);
+                il.Emit(OpCodes.Call, mEnsureLoaded);
+
+                var outerCatch = il.Create(OpCodes.Pop);
+                var afterLock = il.Create(OpCodes.Leave, endRet);
+                var outerTry = il.Create(OpCodes.Ldsfld, fLock);
+                il.Append(outerTry);
+                il.Emit(OpCodes.Call, mMonEnter);
+
+                var lockTry = il.Create(OpCodes.Ldc_I4_0);
+                il.Append(lockTry);
+                il.Emit(OpCodes.Stloc, vFound);
+                il.Emit(OpCodes.Ldsfld, fActiveInsts);
+                il.Emit(OpCodes.Callvirt, mListWrCount);
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Sub);
+                il.Emit(OpCodes.Stloc, vK);
+
+                var lblCond = il.Create(OpCodes.Ldloc, vK);
+                var lblBody = il.Create(OpCodes.Ldsfld, fActiveInsts);
+                var lblDec = il.Create(OpCodes.Ldloc, vK);
+                var lblPrune = il.Create(OpCodes.Ldsfld, fActiveInsts);
+                il.Emit(OpCodes.Br, lblCond);
+
+                il.Append(lblBody);
+                il.Emit(OpCodes.Ldloc, vK);
+                il.Emit(OpCodes.Callvirt, mListWrItem);
+                il.Emit(OpCodes.Stloc, vWr);
+                il.Emit(OpCodes.Ldloc, vWr);
+                il.Emit(OpCodes.Brfalse, lblPrune);
+                il.Emit(OpCodes.Ldloc, vWr);
+                il.Emit(OpCodes.Callvirt, mWrGetTarget);
+                il.Emit(OpCodes.Isinst, tSei);
+                il.Emit(OpCodes.Stloc, vCur);
+                il.Emit(OpCodes.Ldloc, vCur);
+                il.Emit(OpCodes.Brfalse, lblPrune);
+                // Keep `inst` itself even when its State is still Stopped right before PlatformPlay!
+                var lblCheckOther = il.Create(OpCodes.Ldloc, vCur);
+                il.Emit(OpCodes.Ldloc, vCur);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Bne_Un, lblCheckOther);
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Stloc, vFound);
+                il.Emit(OpCodes.Br, lblDec);
+
+                il.Append(lblCheckOther);
+                il.Emit(OpCodes.Callvirt, mSeiGetIsDisposed);
+                il.Emit(OpCodes.Brtrue, lblPrune);
+                il.Emit(OpCodes.Ldloc, vCur);
+                il.Emit(OpCodes.Callvirt, mSeiGetState);
+                il.Emit(OpCodes.Ldc_I4_2); // SoundState.Stopped == 2
+                il.Emit(OpCodes.Beq, lblPrune);
+                il.Emit(OpCodes.Br, lblDec);
+
+                il.Append(lblPrune);
+                il.Emit(OpCodes.Ldloc, vK);
+                il.Emit(OpCodes.Callvirt, mListWrRemoveAt);
+
+                il.Append(lblDec);
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Sub);
+                il.Emit(OpCodes.Stloc, vK);
+
+                il.Append(lblCond);
+                il.Emit(OpCodes.Ldc_I4_0);
+                il.Emit(OpCodes.Bge, lblBody);
+
+                var lblLeaveLock = il.Create(OpCodes.Leave, afterLock);
+                il.Emit(OpCodes.Ldloc, vFound);
+                il.Emit(OpCodes.Brtrue, lblLeaveLock);
+                il.Emit(OpCodes.Ldsfld, fActiveInsts);
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Newobj, mWrCtor);
+                il.Emit(OpCodes.Callvirt, mListWrAdd);
+                il.Append(lblLeaveLock);
+
+                var finStart = il.Create(OpCodes.Ldsfld, fLock);
+                il.Append(finStart);
+                il.Emit(OpCodes.Call, mMonExit);
+                il.Emit(OpCodes.Endfinally);
+
+                il.Append(afterLock);
+                il.Append(outerCatch);
+                il.Emit(OpCodes.Leave, endRet);
+                il.Append(endRet);
+
+                mTrackAndEnsure.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Finally)
+                {
+                    TryStart = lockTry,
+                    TryEnd = finStart,
+                    HandlerStart = finStart,
+                    HandlerEnd = afterLock,
+                });
+                mTrackAndEnsure.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+                {
+                    CatchType = tException,
+                    TryStart = outerTry,
+                    TryEnd = outerCatch,
+                    HandlerStart = outerCatch,
+                    HandlerEnd = endRet,
+                });
+            }
+            decType.Methods.Add(mTrackAndEnsure);
 
             var mDecodeStream = new MethodDefinition(
                 "DecodeFromStream",
@@ -4663,14 +5651,19 @@ namespace PatchHarmonyV3
                 il.Emit(OpCodes.Ret);
             }
 
-            // 5b. Wire SoundEffectInstance.PlatformPlay() -> GardenOggDecoder.EnsureLoaded(this._effect)
-            //     CRITICAL v3.0.8: Insert at IL_0000 (BEFORE ReserveSource()!) so OpenAL sources can NEVER leak on error!
+            // 5b. Wire SoundEffectInstance.PlatformPlay() & PlatformResume() -> GardenOggDecoder.TrackAndEnsureLoaded(this)
+            //     CRITICAL v3.0.8/v3.0.11: Insert at IL_0000 (BEFORE ReserveSource()!) so OpenAL sources never leak
+            //     AND unpooled CreateInstance() OGG playback + paused resumes are 100% protected from LRU eviction!
             {
                 var pFirst = mSeiPlatformPlay.Body.Instructions[0];
                 var pil = mSeiPlatformPlay.Body.GetILProcessor();
                 pil.InsertBefore(pFirst, pil.Create(OpCodes.Ldarg_0));
-                pil.InsertBefore(pFirst, pil.Create(OpCodes.Ldfld, fSeiEffect));
-                pil.InsertBefore(pFirst, pil.Create(OpCodes.Call, mEnsureLoaded));
+                pil.InsertBefore(pFirst, pil.Create(OpCodes.Call, mTrackAndEnsure));
+
+                var rFirst = mSeiPlatformResume.Body.Instructions[0];
+                var ril = mSeiPlatformResume.Body.GetILProcessor();
+                ril.InsertBefore(rFirst, ril.Create(OpCodes.Ldarg_0));
+                ril.InsertBefore(rFirst, ril.Create(OpCodes.Call, mTrackAndEnsure));
             }
 
             // 5c. Wire SoundEffect.PlatformDispose(bool) -> GardenOggDecoder.Unregister(this)
@@ -4984,13 +5977,16 @@ namespace PatchHarmonyV3
                 for (int idx = 0; idx < pIns.Count; idx++)
                 {
                     string op = pIns[idx].Operand?.ToString() ?? "";
-                    if (ensureIdx < 0 && op.Contains("GardenOggDecoder::EnsureLoaded")) ensureIdx = idx;
+                    if (ensureIdx < 0 && op.Contains("GardenOggDecoder::TrackAndEnsureLoaded")) ensureIdx = idx;
                     if (reserveIdx < 0 && op.Contains("OpenALSoundController::ReserveSource")) reserveIdx = idx;
                 }
                 if (ensureIdx < 0)
-                    throw new Exception("FAIL: v3-monogame.dll SoundEffectInstance.PlatformPlay not wired to GardenOggDecoder.EnsureLoaded!");
+                    throw new Exception("FAIL: v3-monogame.dll SoundEffectInstance.PlatformPlay not wired to GardenOggDecoder.TrackAndEnsureLoaded!");
                 if (reserveIdx >= 0 && ensureIdx > reserveIdx)
-                    throw new Exception($"FAIL: EnsureLoaded (idx={ensureIdx}) must run BEFORE ReserveSource (idx={reserveIdx}) in PlatformPlay!");
+                    throw new Exception($"FAIL: TrackAndEnsureLoaded (idx={ensureIdx}) must run BEFORE ReserveSource (idx={reserveIdx}) in PlatformPlay!");
+                var resumeM = sei.Methods.First(m => m.Name == "PlatformResume");
+                if (!resumeM.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenOggDecoder::TrackAndEnsureLoaded") == true))
+                    throw new Exception("FAIL: v3-monogame.dll SoundEffectInstance.PlatformResume not wired to GardenOggDecoder.TrackAndEnsureLoaded!");
 
                 var se = mg.MainModule.GetType("Microsoft.Xna.Framework.Audio.SoundEffect");
                 var fDur = se.Fields.First(f => f.Name == "_duration");
@@ -5009,6 +6005,8 @@ namespace PatchHarmonyV3
                 var mEnsure = dec.Methods.First(m => m.Name == "EnsureLoaded");
                 if (!mEnsure.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("SoundEffectInstancePool::StopPooledInstances") == true))
                     throw new Exception("FAIL: v3-monogame.dll GardenOggDecoder.EnsureLoaded missing StopPooledInstances before LRU eviction!");
+                if (!mEnsure.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenOggDecoder::StopTrackedInstances") == true))
+                    throw new Exception("FAIL: v3-monogame.dll GardenOggDecoder.EnsureLoaded missing StopTrackedInstances before LRU eviction!");
                 if (!mEnsure.Body.Instructions.Any(i => i.Operand?.ToString()?.Contains("GardenOggDecoder::IsEffectActive") == true))
                     throw new Exception("FAIL: v3-monogame.dll GardenOggDecoder.EnsureLoaded missing IsEffectActive check (H13)!");
                 var decPinvokes = dec.Methods.Where(m => m.IsPInvokeImpl).Select(m => m.PInvokeInfo.EntryPoint).ToHashSet();

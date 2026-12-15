@@ -3606,7 +3606,8 @@ static BOOL sdvIsSystemOverlayWindow(UIWindow *w) {
     if (!ready && elapsed >= 6.0 && [self engineLogShowsRenderedFrames]) {
         ready = YES;
     }
-    if (ready || elapsed >= 90.0) {
+    NSTimeInterval bootTimeoutSec = (modsCnt + packsCnt >= 30) ? 180.0 : ((modsCnt + packsCnt >= 15) ? 120.0 : 90.0);
+    if (ready || elapsed >= bootTimeoutSec) {
         self.bootFinishing = YES;
         gSdvBootDone = 1;
         self.bootDisplayPct = 1.0;
@@ -4694,9 +4695,21 @@ static void *sdvNormalizeDecodedOggPcm(short *pcm, int frames, int ch, int sr, i
         ch = 2;
     }
 
-    // iOS Jetsam RAM guard: long BGM tracks (>15s) downsample to ~22kHz Mono (~2.5 MB/min vs ~10.5 MB/min stereo 44kHz)
+    // iOS Jetsam RAM guard: on low-RAM devices (<5.5 GB), downsample long BGM tracks (>15s) to ~22kHz Mono
+    // (~2.5 MB/min vs ~10.5 MB/min stereo 44kHz). On 6+ GB devices, preserve full stereo up to 48 kHz!
     double durSec = (double)frames / (double)sr;
-    if (durSec > 15.0 && (ch == 2 || sr > 24000)) {
+    static uint64_t sPhysMem = 0;
+    if (sPhysMem == 0) {
+#ifdef __APPLE__
+        size_t sz = sizeof(sPhysMem);
+        if (sysctlbyname("hw.memsize", &sPhysMem, &sz, NULL, 0) != 0 || sPhysMem == 0)
+            sPhysMem = 4096ULL * 1024 * 1024;
+#else
+        sPhysMem = 4096ULL * 1024 * 1024;
+#endif
+    }
+    int lowRamDevice = (sPhysMem < 5500ULL * 1024 * 1024);
+    if (lowRamDevice && durSec > 15.0 && (ch == 2 || sr > 24000)) {
         int decimate = (sr > 24000) ? 2 : 1;
         while (sr / decimate > 48000 && frames / (decimate * 2) >= 2) {
             decimate *= 2;
@@ -5023,7 +5036,6 @@ __attribute__((constructor)) static void startGardenControls(void) {
                 NSArray<NSString *> *markerNames = @[
                     @"StardewModdingAPI.crash.marker",
                     @"StardewModdingAPI.update.marker",
-                    @"StardewModdingAPI.crash.marker",
                     @"SMAPI-crash.marker",
                     @"SMAPI-update.marker"
                 ];

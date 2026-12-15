@@ -132,41 +132,6 @@ namespace SDVMobileControls
             return copied;
         }
 
-        private static void CleanStaleTargetEntries(string snapDir, string targetDir)
-        {
-            try
-            {
-                foreach (string f in Directory.GetFiles(targetDir))
-                {
-                    string fn = Path.GetFileName(f);
-                    if (fn.EndsWith("_old", StringComparison.OrdinalIgnoreCase) ||
-                        fn.EndsWith("_svbak", StringComparison.OrdinalIgnoreCase) ||
-                        fn.StartsWith(".", StringComparison.Ordinal))
-                        continue;
-                    if (!File.Exists(Path.Combine(snapDir, fn)))
-                    {
-                        try { File.Delete(f); } catch { }
-                    }
-                }
-                foreach (string sub in Directory.GetDirectories(targetDir))
-                {
-                    string dn = Path.GetFileName(sub);
-                    if (string.IsNullOrEmpty(dn) || dn.StartsWith(".", StringComparison.Ordinal))
-                        continue;
-                    string snapSub = Path.Combine(snapDir, dn);
-                    if (!Directory.Exists(snapSub))
-                    {
-                        try { Directory.Delete(sub, recursive: true); } catch { }
-                    }
-                    else
-                    {
-                        CleanStaleTargetEntries(snapSub, sub);
-                    }
-                }
-            }
-            catch { }
-        }
-
         public IReadOnlyList<SaveSlotInfo> GetSlotsForCurrentSave(bool forceRefresh = false)
         {
             string folder = GetCurrentSaveFolderName();
@@ -188,6 +153,8 @@ namespace SDVMobileControls
                 Array.Sort(dirs, (a, b) => string.CompareOrdinal(Path.GetFileName(b), Path.GetFileName(a)));
                 foreach (string d in dirs)
                 {
+                    if (Path.GetFileName(d).StartsWith(".", StringComparison.Ordinal))
+                        continue; // Staging/recovery generations are not playable slots.
                     string metaPath = Path.Combine(d, "meta.txt");
                     if (!File.Exists(metaPath))
                         continue;
@@ -270,69 +237,20 @@ namespace SDVMobileControls
 
                 string charDir = Path.Combine(_slotsRoot, SanitizeName(meta.SaveFolderName));
                 string slotDir = Path.Combine(charDir, meta.SlotId);
-                string filesDir = Path.Combine(slotDir, "save_files");
-                string stagingDir = Path.Combine(slotDir, "save_files.staging");
-                string oldDir = Path.Combine(slotDir, "save_files.old");
+                int copied = 0;
+                SaveSlotSnapshot.Publish(slotDir, pendingDir =>
+                {
+                    string pendingFiles = Path.Combine(pendingDir, "save_files");
+                    copied = CopyDirectoryRecursive(saveDir, pendingFiles, skipTempOld: true);
+                    if (copied == 0 || !SaveSlotSnapshot.IsValidSaveDirectory(pendingFiles, meta.SaveFolderName))
+                        throw new IOException("Staging snapshot incomplete for '" + meta.SlotId + "'; preserving prior slot");
 
-                Directory.CreateDirectory(slotDir);
-                if (Directory.Exists(stagingDir))
-                {
-                    try { Directory.Delete(stagingDir, recursive: true); } catch { }
-                }
-                Directory.CreateDirectory(stagingDir);
-
-                int copied = CopyDirectoryRecursive(saveDir, stagingDir, skipTempOld: true);
-                if (copied == 0 || !ValidateSaveSnapshotDir(stagingDir, meta.SaveFolderName))
-                {
-                    try { Directory.Delete(stagingDir, recursive: true); } catch { }
-                    _monitor?.Log($"[SaveSlots] Staging snapshot incomplete for '{meta.SlotId}' (copied={copied}); preserving prior slot.", LogLevel.Warn);
-                    return false;
-                }
-
-                // Atomic directory swap: save_files -> save_files.old, staging -> save_files, then remove save_files.old
-                if (Directory.Exists(oldDir))
-                {
-                    try { Directory.Delete(oldDir, recursive: true); } catch { }
-                }
-                bool movedOld = false;
-                try
-                {
-                    if (Directory.Exists(filesDir))
-                    {
-                        Directory.Move(filesDir, oldDir);
-                        movedOld = true;
-                    }
-                    Directory.Move(stagingDir, filesDir);
-                }
-                catch
-                {
-                    if (movedOld && !Directory.Exists(filesDir) && Directory.Exists(oldDir))
-                    {
-                        try { Directory.Move(oldDir, filesDir); } catch { }
-                    }
-                    try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, recursive: true); } catch { }
-                    throw;
-                }
-                if (Directory.Exists(oldDir))
-                {
-                    try { Directory.Delete(oldDir, recursive: true); } catch { }
-                }
-
-                if (!string.IsNullOrEmpty(qsPath) && File.Exists(qsPath))
-                {
-                    string qsDst = Path.Combine(slotDir, "quicksave.json");
-                    string qsTmp = qsDst + ".tmp";
-                    File.Copy(qsPath, qsTmp, overwrite: true);
-                    if (File.Exists(qsDst)) File.Delete(qsDst);
-                    File.Move(qsTmp, qsDst);
-                }
+                    if (!string.IsNullOrEmpty(qsPath) && File.Exists(qsPath))
+                        File.Copy(qsPath, Path.Combine(pendingDir, "quicksave.json"));
+                    WriteMeta(Path.Combine(pendingDir, "meta.txt"), meta);
+                });
 
                 meta.SlotDir = slotDir;
-                string metaDst = Path.Combine(slotDir, "meta.txt");
-                string metaTmp = metaDst + ".tmp";
-                WriteMeta(metaTmp, meta);
-                if (File.Exists(metaDst)) File.Delete(metaDst);
-                File.Move(metaTmp, metaDst);
 
                 PruneOldSlots(charDir, maxKeep: 20);
                 GetSlotsForCurrentSave(forceRefresh: true);
@@ -346,30 +264,6 @@ namespace SDVMobileControls
                 _monitor?.Log($"[SaveSlots] Failed to finalize snapshot: {ex.Message}", LogLevel.Warn);
                 return false;
             }
-        }
-
-        private static bool ValidateSaveSnapshotDir(string dir, string saveFolderName)
-        {
-            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
-                return false;
-            string sgi = Path.Combine(dir, "SaveGameInfo");
-            if (!File.Exists(sgi) || new FileInfo(sgi).Length <= 0)
-                return false;
-            if (!string.IsNullOrEmpty(saveFolderName))
-            {
-                string mainXml = Path.Combine(dir, saveFolderName);
-                if (File.Exists(mainXml) && new FileInfo(mainXml).Length > 0)
-                    return true;
-            }
-            // Fallback: verify at least one non-empty non-SaveGameInfo save XML exists
-            foreach (string f in Directory.GetFiles(dir))
-            {
-                string name = Path.GetFileName(f);
-                if (string.Equals(name, "SaveGameInfo", StringComparison.OrdinalIgnoreCase)) continue;
-                if (name.EndsWith("_old", StringComparison.OrdinalIgnoreCase) || name.EndsWith("_STARDEWVALLEYTMP", StringComparison.OrdinalIgnoreCase)) continue;
-                if (new FileInfo(f).Length > 0) return true;
-            }
-            return false;
         }
 
         public bool RestoreAndLoadSlot(SaveSlotInfo slot, PadBridge bridge, out string message)
@@ -388,7 +282,6 @@ namespace SDVMobileControls
                 return false;
             }
 
-            string restoreBakDir = null;
             string targetSaveDir = Constants.CurrentSavePath;
             try
             {
@@ -398,74 +291,42 @@ namespace SDVMobileControls
                     message = GardenLang.L("MISSING SAVE FILES", "THIEU FILE BAN LUU");
                     return false;
                 }
-
-                // H22e fix: Validate SaveGameInfo + main XML (>0 bytes) BEFORE touching the live save directory!
-                if (!ValidateSaveSnapshotDir(filesDir, slot.SaveFolderName))
+                string currentFolder = Path.GetFileName(targetSaveDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (!string.Equals(slot.SaveFolderName, currentFolder, StringComparison.Ordinal)
+                    || !SaveSlotSnapshot.IsValidSaveDirectory(filesDir, currentFolder))
                 {
-                    message = GardenLang.L("CORRUPT SAVE SNAPSHOT", "BAN LUU BI HONG");
+                    message = GardenLang.L("CORRUPT OR MISMATCHED SAVE SNAPSHOT", "BAN LUU BI HONG HOAC KHAC NHAN VAT");
                     return false;
                 }
 
                 string snapQs = Path.Combine(slot.SlotDir, "quicksave.json");
                 string liveQs = bridge.GetQuickSaveStateFilePath(slot.SaveFolderName);
-                bool hasSnapQs = File.Exists(snapQs);
-                if (!hasSnapQs && string.IsNullOrEmpty(liveQs))
+                if (string.IsNullOrEmpty(liveQs))
                 {
-                    message = GardenLang.L("MISSING QUICKSAVE STATE", "THIEU TRANG THAI LUU NHANH");
+                    message = GardenLang.L("MISSING QUICKSAVE STATE PATH", "THIEU DUONG DAN LUU NHANH");
                     return false;
                 }
 
-                // Back up live save directory before mutating so any mid-copy I/O failure rolls back cleanly!
-                string cleanTarget = targetSaveDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                restoreBakDir = cleanTarget + ".sdv_restore_bak";
-                if (Directory.Exists(restoreBakDir))
-                {
-                    try { Directory.Delete(restoreBakDir, recursive: true); } catch { }
-                }
-                Directory.CreateDirectory(restoreBakDir);
-                CopyDirectoryRecursive(targetSaveDir, restoreBakDir, skipTempOld: false);
-
-                // 1. Copy snapshot save XMLs & mod subdirectories recursively, and clean stale later-day entries
-                CopyDirectoryRecursive(filesDir, targetSaveDir, skipTempOld: false);
-                CleanStaleTargetEntries(filesDir, targetSaveDir);
-
-                // 2. Restore snapshot quicksave.json (or synthesize clean morning/slot state and NEVER leave a stale newer liveQs!)
-                if (!string.IsNullOrEmpty(liveQs))
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(liveQs));
-                    if (hasSnapQs)
+                string loadMessage = message;
+                bool loaded = SaveRestoreTransaction.Run(filesDir, targetSaveDir, liveQs,
+                    stagedState =>
                     {
-                        File.Copy(snapQs, liveQs, overwrite: true);
-                    }
-                    else
-                    {
-                        string escFolder = (slot.SaveFolderName ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
-                        string escTime = (slot.FormatGameTime() ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
-                        string synthJson = $"{{\"SaveFolderName\":\"{escFolder}\",\"TimeOfDay\":{Math.Max(600, slot.TimeOfDay)},\"Health\":{Math.Max(1, slot.Health)},\"Stamina\":{Math.Max(1, slot.Stamina)},\"MineLevel\":{slot.MineLevel},\"TimestampText\":\"{escTime}\"}}";
-                        File.WriteAllText(liveQs, synthJson, Encoding.UTF8);
-                    }
-                    bridge.InvalidateQuickSaveCache();
-                }
-
-                // Clean up rollback backup once files are safely in place
-                try { if (Directory.Exists(restoreBakDir)) Directory.Delete(restoreBakDir, recursive: true); } catch { }
-                restoreBakDir = null;
-
-                // 3. Trigger QuickSaveManager.QuickLoad() for seamless clean reload!
-                return bridge.TryQuickLoad(out message);
+                        if (File.Exists(snapQs)) File.Copy(snapQs, stagedState);
+                        else
+                        {
+                            string escFolder = (slot.SaveFolderName ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+                            string escTime = (slot.FormatGameTime() ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+                            string synthJson = $"{{\"SaveFolderName\":\"{escFolder}\",\"TimeOfDay\":{Math.Max(600, slot.TimeOfDay)},\"Health\":{Math.Max(1, slot.Health)},\"Stamina\":{Math.Max(1, slot.Stamina)},\"MineLevel\":{slot.MineLevel},\"TimestampText\":\"{escTime}\"}}";
+                            File.WriteAllText(stagedState, synthJson, Encoding.UTF8);
+                        }
+                    },
+                    () => bridge.TryQuickLoad(out loadMessage),
+                    () => bridge.InvalidateQuickSaveCache());
+                message = loadMessage;
+                return loaded;
             }
             catch (Exception ex)
             {
-                if (!string.IsNullOrEmpty(restoreBakDir) && Directory.Exists(restoreBakDir) && !string.IsNullOrEmpty(targetSaveDir))
-                {
-                    try
-                    {
-                        CopyDirectoryRecursive(restoreBakDir, targetSaveDir, skipTempOld: false);
-                        CleanStaleTargetEntries(restoreBakDir, targetSaveDir);
-                        Directory.Delete(restoreBakDir, recursive: true);
-                    }
-                    catch { }
-                }
                 message = GardenLang.L("LOAD ERROR: ", "LOI TAI: ") + ex.Message;
                 _monitor?.Log($"[SaveSlots] RestoreAndLoadSlot error: {ex}", LogLevel.Warn);
                 return false;
@@ -498,7 +359,9 @@ namespace SDVMobileControls
                 var manualDirs = new List<string>(allDirs.Length);
                 for (int i = 0; i < allDirs.Length; i++)
                 {
-                    if (!string.Equals(Path.GetFileName(allDirs[i]), AutoSaveSlotId, StringComparison.OrdinalIgnoreCase))
+                    string name = Path.GetFileName(allDirs[i]);
+                    if (!name.StartsWith(".", StringComparison.Ordinal) &&
+                        !string.Equals(name, AutoSaveSlotId, StringComparison.OrdinalIgnoreCase))
                         manualDirs.Add(allDirs[i]);
                 }
                 if (manualDirs.Count <= maxKeep) return;

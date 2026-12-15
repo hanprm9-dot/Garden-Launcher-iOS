@@ -59,9 +59,6 @@ namespace SDVMobileControls
         private static int _fishingTraceCount;
         private static int _lastBobberPhysicsTick = -1;
         private static int _stuckReelingTicks;
-        private static int _shaderDiagSaveTicks;
-        private static bool _shaderDiagWaitingSave;
-        private static bool _shaderDiagRanOutdoor;
         private static string _bootDocsDir;
         private static bool _bootGameLaunched;
         private static bool _bootReadySignaled;
@@ -90,9 +87,7 @@ namespace SDVMobileControls
         internal static bool SynthesizingTapAction;
         private static readonly List<HUDMessage> _stashedHudMessages = new List<HUDMessage>(8);
         private static bool _hudMessagesStashed;
-        private static bool _mineFloorRelocateSuppressed;
         private static bool _mineFloorPendingHudDraw;
-        private static FieldInfo _soundBankSoundsField;
         private static FieldInfo _game1HooksField;
         private static FieldInfo _inputCurrentMouseStateField;
         private static FieldInfo _inputCurrentGamepadStateField;
@@ -104,7 +99,13 @@ namespace SDVMobileControls
         private static readonly HashSet<Type> BoundQuickSaveTypes = new HashSet<Type>();
         private static bool _gardenHooksInstalled;
         private static Dictionary<string, string> _vanillaBaseMailCache;
-        private static bool _vanillaBaseMailLoaded;
+        private static LocalizedContentManager.LanguageCode _vanillaBaseMailLang = (LocalizedContentManager.LanguageCode)(-1);
+        private static bool _harmonyGetPatchInfoResolved;
+        private static MethodInfo _harmonyGetPatchInfoMethod;
+        private static PropertyInfo _harmonyPatchesOwnersProp;
+        private static readonly Dictionary<MethodBase, (long tickMs, bool patched)> _externalHarmonyPatchCache = new Dictionary<MethodBase, (long, bool)>();
+        private static readonly MethodInfo BobberBarUpdateMethod =
+            typeof(BobberBar).GetMethod("update", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(GameTime) }, null);
         private static readonly List<string> _lastMailboxSnapshot = new List<string>(8);
         private static int _lastMailboxDayKey = -1;
         private static bool _mfmResolved;
@@ -449,40 +450,73 @@ namespace SDVMobileControls
             catch { return false; }
         }
 
-        private static bool _fishingModChecked;
-        private static bool _hasFishingMechanicsMod;
-
-        private bool HasFishingMechanicsMod()
+        private static bool IsInternalHarmonyOwner(string owner)
         {
-            if (_fishingModChecked)
-                return _hasFishingMechanicsMod;
-            if (!_bootGameLaunched)
+            if (string.IsNullOrEmpty(owner))
+                return true;
+            return string.Equals(owner, "GardenLauncher.MobileControls.Patches", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(owner, "GardenLauncher.ExternalInput.Patches", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(owner, "GardenLauncher.SDVMobileControls", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(owner, "GardenLauncher.ExternalInput", StringComparison.OrdinalIgnoreCase) ||
+                   owner.StartsWith("SDViOSTouchControls", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(owner, "SMAPI", StringComparison.OrdinalIgnoreCase) ||
+                   owner.StartsWith("SMAPI.", StringComparison.OrdinalIgnoreCase) ||
+                   owner.StartsWith("Pathoschild.SMAPI", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool HasExternalHarmonyPatches(MethodBase method)
+        {
+            if (method == null)
                 return false;
-            _fishingModChecked = true;
+            long nowMs = Environment.TickCount64;
+            if (_externalHarmonyPatchCache.TryGetValue(method, out var cached) && (nowMs - cached.tickMs) < 2000L)
+                return cached.patched;
+
+            bool patched = false;
             try
             {
-                foreach (IModInfo mod in Helper.ModRegistry.GetAll())
+                if (!_harmonyGetPatchInfoResolved)
                 {
-                    string uid = mod?.Manifest?.UniqueID;
-                    if (string.IsNullOrEmpty(uid))
-                        continue;
-                    if (uid.IndexOf("autofish", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        uid.IndexOf("skipfishing", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        uid.IndexOf("easierfishing", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        uid.IndexOf("easyfishing", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        uid.IndexOf("fishingassistant", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        uid.IndexOf("fishingmadeeasy", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        uid.IndexOf("instantfish", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        uid.IndexOf("fishingoverhaul", StringComparison.OrdinalIgnoreCase) >= 0)
+                    foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
                     {
-                        _hasFishingMechanicsMod = true;
-                        _monitor?.Log($"[SDVMobileControls] Detected fishing mod '{uid}' — disabling mobile BobberBar physics damping for compatibility.", LogLevel.Info);
-                        break;
+                        try
+                        {
+                            Type ht = asm.GetType("HarmonyLib.Harmony", throwOnError: false);
+                            if (ht != null)
+                            {
+                                _harmonyGetPatchInfoMethod = ht.GetMethod("GetPatchInfo", BindingFlags.Static | BindingFlags.Public, null, new[] { typeof(MethodBase) }, null);
+                                Type pt = asm.GetType("HarmonyLib.Patches", throwOnError: false);
+                                _harmonyPatchesOwnersProp = pt?.GetProperty("Owners", BindingFlags.Instance | BindingFlags.Public);
+                                if (_harmonyGetPatchInfoMethod != null && _harmonyPatchesOwnersProp != null)
+                                {
+                                    _harmonyGetPatchInfoResolved = true;
+                                    break;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                if (_harmonyGetPatchInfoMethod != null && _harmonyPatchesOwnersProp != null)
+                {
+                    object patchInfo = _harmonyGetPatchInfoMethod.Invoke(null, new object[] { method });
+                    if (patchInfo != null && _harmonyPatchesOwnersProp.GetValue(patchInfo) is IEnumerable<string> owners)
+                    {
+                        foreach (string owner in owners)
+                        {
+                            if (!IsInternalHarmonyOwner(owner))
+                            {
+                                patched = true;
+                                break;
+                            }
+                        }
                     }
                 }
             }
-            catch { }
-            return _hasFishingMechanicsMod;
+            catch { patched = false; }
+
+            _externalHarmonyPatchCache[method] = (nowMs, patched);
+            return patched;
         }
 
         private static string ResolveBootDocsDir(string modDir)
@@ -571,6 +605,7 @@ namespace SDVMobileControls
         private void OnGameLaunched(object sender, GameLaunchedEventArgs e)
         {
             _bootGameLaunched = true;
+            _externalHarmonyPatchCache.Clear();
             string launchedStage = GardenLang.L("Running GameLaunched — almost ready…", "Kích hoạt GameLaunched — chuẩn bị vào game…");
             WriteBootStage("90|" + launchedStage);
             ReportNativeBoot(90, launchedStage,
@@ -579,7 +614,6 @@ namespace SDVMobileControls
             BindAllLoadedTouchVirtualPads("GameLaunched");
             EnsureGardenModHooksInstalled("GameLaunched");
             InstallMobileHarmonyPatches("GameLaunched");
-            HasFishingMechanicsMod();
             TryRegisterGameDisplayLinkWithNative();
             try
             {
@@ -587,7 +621,7 @@ namespace SDVMobileControls
                 int hMode = _fnHarmonyGetMode != null ? _fnHarmonyGetMode() : 0;
                 int hCnt = _fnHarmonyGetCount != null ? _fnHarmonyGetCount() : 0;
                 string hDesc = hMode == 2 ? "ARM64 Native JIT Detour" : (hMode == 1 ? "0% JIT Mono Interpreter Detour" : "Safe Mode (Disabled)");
-                _monitor?.Log($"[GardenHarmony v3.0.10] Active Engine: {hDesc} ({hCnt} active detours).", LogLevel.Info);
+                _monitor?.Log($"[GardenHarmony v3.0.11] Active Engine: {hDesc} ({hCnt} active detours).", LogLevel.Info);
             }
             catch { }
             try { RamOptimizer?.OnGameLaunched(); } catch { }
@@ -597,7 +631,7 @@ namespace SDVMobileControls
         {
             if (e?.NewMenu is LoadGameMenu || (e?.NewMenu is TitleMenu && TitleMenu.subMenu is LoadGameMenu))
             {
-                TrySyncSpaceCoreSerializers("LoadGameMenu", allowBlockingWait: true);
+                TrySyncSpaceCoreSerializers("LoadGameMenu", allowBlockingWait: false);
             }
         }
 
@@ -766,6 +800,7 @@ namespace SDVMobileControls
 
         private void OnSaveLoaded(object sender, SaveLoadedEventArgs e)
         {
+            _externalHarmonyPatchCache.Clear();
             try { RamOptimizer?.OnSaveLoaded(); } catch { }
             // Stagger portrait sync past bed wake-up fade so the player can walk immediately without hitching!
             SchedulePortraitSync(reloadAll: true, delayTicks: 35, reason: "SaveLoaded");
@@ -796,14 +831,14 @@ namespace SDVMobileControls
             }
             catch { }
             if (!_audioDiagRanWorld) _audioDiagRanWorld = true;
-            _shaderDiagWaitingSave = false;
-            _shaderDiagRanOutdoor = true;
         }
 
         private void OnDayStarted(object sender, DayStartedEventArgs e)
         {
             try { RamOptimizer?.OnDayStarted(); } catch { }
-            SchedulePortraitSync(reloadAll: true, delayTicks: 35, reason: "DayStarted");
+            // Only bulk-refresh seasonal portraits on season transitions (day 1); mid-season updates are handled via AssetsInvalidated/OnWarped!
+            if (Game1.dayOfMonth == 1)
+                SchedulePortraitSync(reloadAll: true, delayTicks: 35, reason: "SeasonStart");
             ResetMailboxWatchdogSnapshot();
         }
 
@@ -820,7 +855,6 @@ namespace SDVMobileControls
             _lastMailboxDayKey = -1;
             _stuckReelingTicks = 0;
             _mineFloorPendingHudDraw = false;
-            RestoreMineFloorRelocateIfNeeded();
             RestoreStashedHudMessagesIfNeeded();
             if (_registeredDisplayLinkPtr == IntPtr.Zero)
                 TryRegisterGameDisplayLinkWithNative();
@@ -849,19 +883,29 @@ namespace SDVMobileControls
 
         private static Dictionary<string, string> GetVanillaBaseMailDictionary()
         {
-            if (_vanillaBaseMailLoaded)
+            LocalizedContentManager.LanguageCode curLang = LocalizedContentManager.CurrentLanguageCode;
+            if (_vanillaBaseMailCache != null && _vanillaBaseMailLang == curLang)
                 return _vanillaBaseMailCache;
-            _vanillaBaseMailLoaded = true;
+            _vanillaBaseMailLang = curLang;
+            _vanillaBaseMailCache = null;
             try
             {
                 var sp = Game1.content?.ServiceProvider;
                 string root = Game1.content?.RootDirectory;
                 if (sp != null && !string.IsNullOrEmpty(root))
                 {
-                    // Plain MonoGame ContentManager reads unmodified Content/Data/mail.xnb directly from disk,
+                    // Plain MonoGame ContentManager reads unmodified localized Content/Data/mail.<lang>.xnb (or Data/mail.xnb) directly from disk,
                     // bypassing Content Patcher "Action": "Load" replacements from outdated 1.5 translation mods!
                     using var rawCm = new ContentManager(sp, root);
-                    var rawDict = rawCm.Load<Dictionary<string, string>>("Data\\mail");
+                    Dictionary<string, string> rawDict = null;
+                    string langStr = LocalizedContentManager.CurrentLanguageString;
+                    if (!string.IsNullOrEmpty(langStr) && !string.Equals(langStr, "en", StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { rawDict = rawCm.Load<Dictionary<string, string>>("Data\\mail." + langStr); }
+                        catch { rawDict = null; }
+                    }
+                    if (rawDict == null || rawDict.Count == 0)
+                        rawDict = rawCm.Load<Dictionary<string, string>>("Data\\mail");
                     if (rawDict != null && rawDict.Count > 0)
                         _vanillaBaseMailCache = new Dictionary<string, string>(rawDict, StringComparer.OrdinalIgnoreCase);
                 }
@@ -886,12 +930,23 @@ namespace SDVMobileControls
                     if (dict == null)
                         return;
 
+                    // Only restore missing keys when a legacy 1.5 full-file replacement wiped 15+ vanilla 1.6 mail entries;
+                    // preserve intentional single-key removals by overhaul mods while always healing blank/null values!
+                    bool restoreMissingKeys = dict.Count < baseMail.Count - 15;
                     int restored = 0;
                     foreach (var kv in baseMail)
                     {
                         if (string.IsNullOrEmpty(kv.Key) || string.IsNullOrEmpty(kv.Value))
                             continue;
-                        if (!dict.TryGetValue(kv.Key, out string existing) || string.IsNullOrWhiteSpace(existing))
+                        if (dict.TryGetValue(kv.Key, out string existing))
+                        {
+                            if (string.IsNullOrWhiteSpace(existing))
+                            {
+                                dict[kv.Key] = kv.Value;
+                                restored++;
+                            }
+                        }
+                        else if (restoreMissingKeys)
                         {
                             dict[kv.Key] = kv.Value;
                             restored++;
@@ -899,7 +954,7 @@ namespace SDVMobileControls
                     }
                     if (restored > 0)
                     {
-                        _monitor?.Log($"[MailGuard] Restored {restored} missing Stardew 1.6 entries into '{e.Name}' (prevents empty/auto-claimed mailbox from legacy 1.5 translation packs).", LogLevel.Info);
+                        _monitor?.Log($"[MailGuard] Restored {restored} missing/empty Stardew 1.6 entries into '{e.Name}' (prevents broken mailbox from legacy 1.5 translation packs).", LogLevel.Info);
                     }
                 }
                 catch { }
@@ -1051,11 +1106,6 @@ namespace SDVMobileControls
             {
                 try { RamOptimizer?.OnWarped(e.NewLocation); } catch { }
                 try { RamOptimizer?.RefreshLocationPortraits(e.NewLocation); } catch { }
-                if (!_shaderDiagRanOutdoor && e.NewLocation != null && e.NewLocation.IsOutdoors)
-                {
-                    _shaderDiagRanOutdoor = true;
-                    RunShaderDiagnostic("FirstOutdoorWarp:" + e.NewLocation.Name);
-                }
             }
         }
 
@@ -1086,23 +1136,8 @@ namespace SDVMobileControls
             }
         }
 
-        private static void RestoreMineFloorRelocateIfNeeded()
-        {
-            if (!_mineFloorRelocateSuppressed)
-                return;
-            _mineFloorRelocateSuppressed = false;
-            try
-            {
-                if (Game1.game1 != null)
-                    Game1.game1.takingMapScreenshot = false;
-            }
-            catch { }
-        }
-
         private void OnRenderedWorldRestoreMineFloor(object sender, RenderedWorldEventArgs e)
         {
-            // Belt-and-suspenders restore in case a mod threw during drawAboveAlwaysFrontLayer
-            RestoreMineFloorRelocateIfNeeded();
             try { Engine?.DrawWorldOverlays(e.SpriteBatch); } catch { }
         }
 
@@ -1111,13 +1146,10 @@ namespace SDVMobileControls
             if (e == null || Engine == null)
                 return;
 
-            // Bug #7: NEVER set Game1.game1.takingMapScreenshot = true in World_AlwaysFront (breaks UI Info Suite 2,
-            // Range Highlight, Automate, Dynamic Reflections!) and NEVER clear Game1.hudMessages in RenderingStep(HUD)!
-            // Both Mine/Volcano floor relocation and HUDMessage relocation are handled cleanly via targeted Harmony patches
-            // (PrefixMineFloorDraw / PostfixMineFloorDraw and PrefixHudMessageDraw) when Harmony Engine is active.
+            // Bug #7 + v3.0.11: Mine/Volcano floor relocation uses a non-destructive IL transpiler
+            // (TranspilerMineFloorDraw -> ShouldSkipVanillaMineFloorText) and NEVER mutates takingMapScreenshot!
             if (e.Step == RenderSteps.HUD)
             {
-                RestoreMineFloorRelocateIfNeeded();
                 // Bug #38 Safe Mode fallback: ensure DayTimeMoneyBox safe-area shift is applied before HUD draw
                 try { Engine.ApplySafeAreaToDayTimeMoneyBox(null, force: true); } catch { }
             }
@@ -1127,8 +1159,6 @@ namespace SDVMobileControls
         {
             if (e == null || e.Step != RenderSteps.HUD)
                 return;
-
-            RestoreMineFloorRelocateIfNeeded();
 
             // Zero-Harmony cursor hide + Mobile placement box anchoring (runs every frame right BEFORE DrawOverlays -> Game1.drawMouseCursor()!)
             try { Engine?.ApplyMobileCursorAndPlacementState(ExternalInput != null && ExternalInput.IsExternalMouseActive); } catch { }
@@ -1207,7 +1237,6 @@ namespace SDVMobileControls
 
         private void OnUpdateTicking(object sender, UpdateTickingEventArgs e)
         {
-            RestoreMineFloorRelocateIfNeeded();
             try { Engine?.MaintainTargetedToolSwing(); } catch { }
             try
             {
@@ -1244,7 +1273,6 @@ namespace SDVMobileControls
 
         private void OnUpdateTicked(object sender, UpdateTickedEventArgs e)
         {
-            RestoreMineFloorRelocateIfNeeded();
             _mineFloorPendingHudDraw = false;
             RestoreStashedHudMessagesIfNeeded();
             if (_registeredDisplayLinkPtr == IntPtr.Zero || (++_displayLinkCheckTicks >= 180))
@@ -1317,11 +1345,6 @@ namespace SDVMobileControls
             {
                 _audioDiagRanLaunch = true;
                 RunAudioDiagnosticAndRepair("GameLaunched+2s");
-            }
-            if (_shaderDiagWaitingSave && Context.IsWorldReady && ++_shaderDiagSaveTicks >= 180)
-            {
-                _shaderDiagWaitingSave = false;
-                RunShaderDiagnostic("SaveLoaded+3s");
             }
             if (BoundPadTypes.Count >= 2 && _monoGamePadHookBound && _gardenHooksInstalled)
                 return;
@@ -1959,15 +1982,17 @@ namespace SDVMobileControls
 
                 object harmony = Activator.CreateInstance(harmonyType, new object[] { "GardenLauncher.MobileControls.Patches" });
                 int paramCount = patchMethod.GetParameters().Length;
+                Type codeInstructionType = harmonyType.Assembly.GetType("HarmonyLib.CodeInstruction", throwOnError: false);
                 const BindingFlags instAny = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
                 const BindingFlags statNonPub = BindingFlags.Static | BindingFlags.NonPublic;
 
-                void ApplyPatch(MethodBase original, string prefixName, string postfixName, string finalizerName = null)
+                void ApplyPatch(MethodBase original, string prefixName, string postfixName, string finalizerName = null, MethodInfo transpilerMethod = null)
                 {
                     if (original == null)
                         return;
                     object hmPref = null;
                     object hmPost = null;
+                    object hmTrans = null;
                     object hmFin = null;
                     if (prefixName != null)
                     {
@@ -1979,30 +2004,36 @@ namespace SDVMobileControls
                         MethodInfo pm = typeof(ModEntry).GetMethod(postfixName, statNonPub);
                         if (pm != null) hmPost = Activator.CreateInstance(harmonyMethodType, new object[] { pm });
                     }
+                    if (transpilerMethod != null && paramCount >= 4)
+                    {
+                        hmTrans = Activator.CreateInstance(harmonyMethodType, new object[] { transpilerMethod });
+                    }
                     if (finalizerName != null && paramCount >= 5)
                     {
                         MethodInfo pm = typeof(ModEntry).GetMethod(finalizerName, statNonPub);
                         if (pm != null) hmFin = Activator.CreateInstance(harmonyMethodType, new object[] { pm });
                     }
-                    if (hmPref == null && hmPost == null && hmFin == null)
+                    if (hmPref == null && hmPost == null && hmTrans == null && hmFin == null)
                         return;
                     object[] invokeArgs = new object[paramCount];
                     invokeArgs[0] = original;
                     invokeArgs[1] = hmPref;
                     invokeArgs[2] = hmPost;
+                    if (paramCount >= 4)
+                        invokeArgs[3] = hmTrans;
                     if (paramCount >= 5)
                         invokeArgs[4] = hmFin;
                     patchMethod.Invoke(harmony, invokeArgs);
                 }
 
                 int applied = 0;
-                void TryApply(string label, MethodBase original, string prefixName, string postfixName, string finalizerName = null)
+                void TryApply(string label, MethodBase original, string prefixName, string postfixName, string finalizerName = null, MethodInfo transpilerMethod = null)
                 {
                     if (original == null)
                         return;
                     try
                     {
-                        ApplyPatch(original, prefixName, postfixName, finalizerName);
+                        ApplyPatch(original, prefixName, postfixName, finalizerName, transpilerMethod);
                         applied++;
                     }
                     catch (Exception pex)
@@ -2039,8 +2070,8 @@ namespace SDVMobileControls
                     null);
                 TryApply("Game1.didPlayerJustRightClick", mRightClick, null, nameof(PostfixDidPlayerJustRightClick));
 
-                // 6-8. Bug #7: Targeted Harmony HUDMessage relocation & MineShaft/VolcanoDungeon floor relocation
-                // (Eliminates clearing Game1.hudMessages in RenderingStep(HUD) and setting takingMapScreenshot=true in World_AlwaysFront!)
+                // 6-8. Bug #7 + v3.0.11: Targeted Harmony HUDMessage relocation & non-destructive Mine/Volcano floor transpiler
+                // (NEVER mutates Game1.game1.takingMapScreenshot — keeps Skull Cavern Elevator, Range Highlight, UIIS2 & SVE intact!)
                 bool realHarmony = IsRealHarmonyEngineActive();
                 if (realHarmony)
                 {
@@ -2052,21 +2083,52 @@ namespace SDVMobileControls
                         null);
                     TryApply("HUDMessage.draw", mHudMsgDraw, nameof(PrefixHudMessageDraw), null);
 
-                    MethodInfo mMineDraw = typeof(MineShaft).GetMethod(
-                        "drawAboveAlwaysFrontLayer",
-                        instAny,
-                        null,
-                        new[] { typeof(SpriteBatch) },
-                        null);
-                    TryApply("MineShaft.drawAboveAlwaysFrontLayer", mMineDraw, nameof(PrefixMineFloorDraw), nameof(PostfixMineFloorDraw), nameof(FinalizerMineFloorDraw));
+                    MethodInfo mineFloorTranspiler = null;
+                    if (codeInstructionType != null)
+                    {
+                        try
+                        {
+                            mineFloorTranspiler = typeof(ModEntry)
+                                .GetMethod(nameof(TranspilerMineFloorDraw), statNonPub)
+                                ?.MakeGenericMethod(codeInstructionType);
+                        }
+                        catch { mineFloorTranspiler = null; }
+                    }
+                    if (mineFloorTranspiler != null)
+                    {
+                        MethodInfo mMineDraw = typeof(MineShaft).GetMethod(
+                            "drawAboveAlwaysFrontLayer",
+                            instAny,
+                            null,
+                            new[] { typeof(SpriteBatch) },
+                            null);
+                        TryApply("MineShaft.drawAboveAlwaysFrontLayer", mMineDraw, null, null, null, mineFloorTranspiler);
 
-                    MethodInfo mVolcDraw = typeof(VolcanoDungeon).GetMethod(
-                        "drawAboveAlwaysFrontLayer",
-                        instAny,
-                        null,
-                        new[] { typeof(SpriteBatch) },
-                        null);
-                    TryApply("VolcanoDungeon.drawAboveAlwaysFrontLayer", mVolcDraw, nameof(PrefixMineFloorDraw), nameof(PostfixMineFloorDraw), nameof(FinalizerMineFloorDraw));
+                        MethodInfo mVolcDraw = typeof(VolcanoDungeon).GetMethod(
+                            "drawAboveAlwaysFrontLayer",
+                            instAny,
+                            null,
+                            new[] { typeof(SpriteBatch) },
+                            null);
+                        TryApply("VolcanoDungeon.drawAboveAlwaysFrontLayer", mVolcDraw, null, null, null, mineFloorTranspiler);
+                    }
+
+                    // Preserve touch-synthesized MouseState.ScrollWheelValue through SDViOSTouchControls.TouchVirtualPad
+                    // so Game1 & SMAPI MouseWheelScrolled scroll all 3rd-party mod UIs & dropdowns natively!
+                    foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        try
+                        {
+                            Type tvpType = asm.GetType("SDViOSTouchControls.TouchVirtualPad", throwOnError: false);
+                            MethodInfo mSimMs = tvpType?.GetProperty("CurrentSimulatedMouseState", instAny)?.GetGetMethod(true);
+                            if (mSimMs != null)
+                            {
+                                TryApply("TouchVirtualPad.get_CurrentSimulatedMouseState", mSimMs, null, nameof(PostfixCurrentSimulatedMouseState));
+                                break;
+                            }
+                        }
+                        catch { }
+                    }
 
                     // 9-11. Bug #8: Hide vanilla Toolbar in-place without removing it from Game1.onScreenMenus
                     // (Preserves Toolbar Icons, UI Info Suite 2, Bigger Backpack, Experience Bars!)
@@ -2185,24 +2247,24 @@ namespace SDVMobileControls
 
                 if (!_extHarmonyPatchesInstalled)
                 {
-                    // 1. GamePad (Priority.First = 800 -> always preempts SDViOSTouchControls [400] when physical gamepad is active!)
-                    patchedNow += ApplyExtPatch(typeof(GamePad).GetMethod("GetState", any, null, new[] { typeof(PlayerIndex) }, null), nameof(PrefixExtGamePadState), 800, null, 400);
-                    patchedNow += ApplyExtPatch(typeof(InputState).GetMethod("GetGamePadState", any, null, Type.EmptyTypes, null), nameof(PrefixExtGamePadState), 800, null, 400);
+                    // 1. Hardware/Base InputState GamePad (RAW unsuppressed so SInputState.TrueUpdate tracks physical holds accurately!)
+                    patchedNow += ApplyExtPatch(typeof(GamePad).GetMethod("GetState", any, null, new[] { typeof(PlayerIndex) }, null), nameof(PrefixExtGamePadStateRaw), 800, null, 400);
+                    patchedNow += ApplyExtPatch(typeof(InputState).GetMethod("GetGamePadState", any, null, Type.EmptyTypes, null), nameof(PrefixExtGamePadStateRaw), 800, null, 400);
                     patchedNow += ApplyExtPatch(typeof(GamePad).GetMethod("SetVibration", any, null, new[] { typeof(int), typeof(float), typeof(float), typeof(float), typeof(float) }, null), nameof(PrefixExtSetVibration), 800, null, 400);
 
-                    // 2. Mouse (Priority.First = 800 -> full external mouse/hover/right-click/scroll + gamepad right-stick & menu cursor!)
-                    patchedNow += ApplyExtPatch(typeof(Mouse).GetMethod("GetState", any, null, Type.EmptyTypes, null), nameof(PrefixExtMouseState), 800, null, 400);
-                    patchedNow += ApplyExtPatch(typeof(Mouse).GetMethod("GetState", any, null, new[] { typeof(GameWindow) }, null), nameof(PrefixExtMouseState), 800, null, 400);
-                    patchedNow += ApplyExtPatch(typeof(Mouse).GetMethod("PlatformGetState", any, null, new[] { typeof(GameWindow) }, null), nameof(PrefixExtMouseState), 800, null, 400);
-                    patchedNow += ApplyExtPatch(typeof(InputState).GetMethod("GetMouseState", any, null, Type.EmptyTypes, null), nameof(PrefixExtMouseState), 800, null, 400);
+                    // 2. Hardware/Base InputState Mouse (RAW unsuppressed for SInputState.TrueUpdate!)
+                    patchedNow += ApplyExtPatch(typeof(Mouse).GetMethod("GetState", any, null, Type.EmptyTypes, null), nameof(PrefixExtMouseStateRaw), 800, null, 400);
+                    patchedNow += ApplyExtPatch(typeof(Mouse).GetMethod("GetState", any, null, new[] { typeof(GameWindow) }, null), nameof(PrefixExtMouseStateRaw), 800, null, 400);
+                    patchedNow += ApplyExtPatch(typeof(Mouse).GetMethod("PlatformGetState", any, null, new[] { typeof(GameWindow) }, null), nameof(PrefixExtMouseStateRaw), 800, null, 400);
+                    patchedNow += ApplyExtPatch(typeof(InputState).GetMethod("GetMouseState", any, null, Type.EmptyTypes, null), nameof(PrefixExtMouseStateRaw), 800, null, 400);
                     patchedNow += ApplyExtPatch(typeof(Game1).GetMethod("setMousePositionRaw", any, null, new[] { typeof(int), typeof(int) }, null), nameof(PrefixExtSetMousePositionRaw), 800, null, 400);
 
-                    // 3. Keyboard (Priority.Low = 200 Postfix -> merges physical hardware keys into ANY returned KeyboardState!)
-                    patchedNow += ApplyExtPatch(typeof(Keyboard).GetMethod("GetState", any, null, Type.EmptyTypes, null), null, 400, nameof(PostfixExtKeyboardState), 200);
+                    // 3. Keyboard: Hardware/Base InputState RAW, Game1.GetKeyboardState SMAPI-suppressed!
+                    patchedNow += ApplyExtPatch(typeof(Keyboard).GetMethod("GetState", any, null, Type.EmptyTypes, null), null, 400, nameof(PostfixExtKeyboardStateRaw), 200);
+                    patchedNow += ApplyExtPatch(typeof(InputState).GetMethod("GetKeyboardState", any, null, Type.EmptyTypes, null), null, 400, nameof(PostfixExtKeyboardStateRaw), 200);
                     patchedNow += ApplyExtPatch(typeof(Game1).GetMethod("GetKeyboardState", any, null, Type.EmptyTypes, null), null, 400, nameof(PostfixExtKeyboardState), 200);
-                    patchedNow += ApplyExtPatch(typeof(InputState).GetMethod("GetKeyboardState", any, null, Type.EmptyTypes, null), null, 400, nameof(PostfixExtKeyboardState), 200);
 
-                    // 4. SMAPI SInputState (so ALL SMAPI mods & UI Info Suite 2 receive real external Gamepad/Keyboard/Mouse!)
+                    // 4. SMAPI SInputState (applies SMAPI IInputHelper.Suppress(SButton) so mod hotkeys never fire twice!)
                     Type sInputType = null;
                     foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
                     {
@@ -2264,12 +2326,23 @@ namespace SDVMobileControls
             }
         }
 
+        private static bool PrefixExtGamePadStateRaw(ref GamePadState __result)
+        {
+            var ext = ExternalInput;
+            if (ext != null && ext.IsPhysicalGamepadActive)
+            {
+                __result = ext.GetEffectiveGamePadStateForGame(applySmapiSuppress: false);
+                return false;
+            }
+            return true;
+        }
+
         private static bool PrefixExtGamePadState(ref GamePadState __result)
         {
             var ext = ExternalInput;
             if (ext != null && ext.IsPhysicalGamepadActive)
             {
-                __result = ext.GetEffectiveGamePadStateForGame();
+                __result = ext.GetEffectiveGamePadStateForGame(applySmapiSuppress: true);
                 return false;
             }
             return true;
@@ -2287,12 +2360,23 @@ namespace SDVMobileControls
             return true;
         }
 
+        private static bool PrefixExtMouseStateRaw(ref MouseState __result)
+        {
+            var ext = ExternalInput;
+            if (ext != null && ext.ShouldPushMouseStateNow)
+            {
+                __result = ext.GetEffectiveMouseStateForGame(applySmapiSuppress: false);
+                return false;
+            }
+            return true;
+        }
+
         private static bool PrefixExtMouseState(ref MouseState __result)
         {
             var ext = ExternalInput;
             if (ext != null && ext.ShouldPushMouseStateNow)
             {
-                __result = ext.CurrentMouseState;
+                __result = ext.GetEffectiveMouseStateForGame(applySmapiSuppress: true);
                 return false;
             }
             return true;
@@ -2322,12 +2406,21 @@ namespace SDVMobileControls
             return true;
         }
 
+        private static void PostfixExtKeyboardStateRaw(ref KeyboardState __result)
+        {
+            var ext = ExternalInput;
+            if (ext != null && ext.HasPhysicalKeysPressed)
+            {
+                __result = ext.MergeKeyboardState(__result, applySmapiSuppress: false);
+            }
+        }
+
         private static void PostfixExtKeyboardState(ref KeyboardState __result)
         {
             var ext = ExternalInput;
             if (ext != null && ext.HasPhysicalKeysPressed)
             {
-                __result = ext.MergeKeyboardState(__result);
+                __result = ext.MergeKeyboardState(__result, applySmapiSuppress: true);
             }
         }
 
@@ -2345,15 +2438,15 @@ namespace SDVMobileControls
             }
 
             if (ext.ShouldPushMouseStateNow)
-                mouseState = ext.CurrentMouseState;
+                mouseState = ext.GetEffectiveMouseStateForGame(applySmapiSuppress: true);
 
             if (ext.IsPhysicalGamepadActive)
             {
                 ext.EnsureValidLocalMultiplayerWindow();
                 // Never allow stale touch-simulated WASD keys from TouchVirtualPad to leak
                 // into Game1.UpdateControlInput while a physical controller is driving movement!
-                keyboardState = ext.BuildPhysicalKeyboardState();
-                gamePadState = ext.GetEffectiveGamePadStateForGame();
+                keyboardState = ext.BuildPhysicalKeyboardState(applySmapiSuppress: true);
+                gamePadState = ext.GetEffectiveGamePadStateForGame(applySmapiSuppress: true);
                 if (!ext.SuppressGamepadAButtonThisFrame)
                     Game1.lastCursorMotionWasMouse = false;
                 // Keep cursor visible in menus AND throughout the 4-second fade window after releasing R-stick
@@ -2366,7 +2459,7 @@ namespace SDVMobileControls
             else if (ext.IsExternalMouseActive)
             {
                 if (ext.HasPhysicalKeysPressed)
-                    keyboardState = ext.MergeKeyboardState(keyboardState);
+                    keyboardState = ext.MergeKeyboardState(keyboardState, applySmapiSuppress: true);
                 gamePadState = default;
                 Game1.lastCursorMotionWasMouse = true;
                 Game1.wasMouseVisibleThisFrame = true;
@@ -2374,7 +2467,7 @@ namespace SDVMobileControls
             else
             {
                 if (ext.HasPhysicalKeysPressed)
-                    keyboardState = ext.MergeKeyboardState(keyboardState);
+                    keyboardState = ext.MergeKeyboardState(keyboardState, applySmapiSuppress: true);
                 gamePadState = default;
             }
 
@@ -2458,13 +2551,13 @@ namespace SDVMobileControls
             }
 
             if (ext.ShouldPushMouseStateNow)
-                mouseState = ext.CurrentMouseState;
+                mouseState = ext.GetEffectiveMouseStateForGame(applySmapiSuppress: true);
 
             if (ext.IsPhysicalGamepadActive)
             {
                 ext.EnsureValidLocalMultiplayerWindow();
-                keyboardState = ext.BuildPhysicalKeyboardState();
-                gamePadState = ext.GetEffectiveGamePadStateForGame();
+                keyboardState = ext.BuildPhysicalKeyboardState(applySmapiSuppress: true);
+                gamePadState = ext.GetEffectiveGamePadStateForGame(applySmapiSuppress: true);
                 if (!ext.SuppressGamepadAButtonThisFrame)
                     Game1.lastCursorMotionWasMouse = false;
                 if (Game1.activeClickableMenu != null || Game1.timerUntilMouseFade > 0 || ext.IsRightStickSteeringGameplayCursor || ext.IsRightStickMenuCursorActive)
@@ -2475,7 +2568,7 @@ namespace SDVMobileControls
             else if (ext.IsExternalMouseActive)
             {
                 if (ext.HasPhysicalKeysPressed)
-                    keyboardState = ext.MergeKeyboardState(keyboardState);
+                    keyboardState = ext.MergeKeyboardState(keyboardState, applySmapiSuppress: true);
                 gamePadState = default;
                 Game1.lastCursorMotionWasMouse = true;
                 Game1.wasMouseVisibleThisFrame = true;
@@ -2483,7 +2576,7 @@ namespace SDVMobileControls
             else
             {
                 if (ext.HasPhysicalKeysPressed)
-                    keyboardState = ext.MergeKeyboardState(keyboardState);
+                    keyboardState = ext.MergeKeyboardState(keyboardState, applySmapiSuppress: true);
                 gamePadState = default;
             }
         }
@@ -2563,6 +2656,38 @@ namespace SDVMobileControls
             return false;
         }
 
+        private static GamePadState WithGamePadButtonX(GamePadState gs)
+        {
+            Buttons mask = Buttons.X;
+            if (gs.Buttons.A == ButtonState.Pressed) mask |= Buttons.A;
+            if (gs.Buttons.B == ButtonState.Pressed) mask |= Buttons.B;
+            if (gs.Buttons.Y == ButtonState.Pressed) mask |= Buttons.Y;
+            if (gs.Buttons.LeftShoulder == ButtonState.Pressed) mask |= Buttons.LeftShoulder;
+            if (gs.Buttons.RightShoulder == ButtonState.Pressed) mask |= Buttons.RightShoulder;
+            if (gs.Buttons.Start == ButtonState.Pressed) mask |= Buttons.Start;
+            if (gs.Buttons.Back == ButtonState.Pressed) mask |= Buttons.Back;
+            if (gs.Buttons.BigButton == ButtonState.Pressed) mask |= Buttons.BigButton;
+            if (gs.Buttons.LeftStick == ButtonState.Pressed) mask |= Buttons.LeftStick;
+            if (gs.Buttons.RightStick == ButtonState.Pressed) mask |= Buttons.RightStick;
+            if (gs.DPad.Up == ButtonState.Pressed) mask |= Buttons.DPadUp;
+            if (gs.DPad.Down == ButtonState.Pressed) mask |= Buttons.DPadDown;
+            if (gs.DPad.Left == ButtonState.Pressed) mask |= Buttons.DPadLeft;
+            if (gs.DPad.Right == ButtonState.Pressed) mask |= Buttons.DPadRight;
+            if (gs.Triggers.Left > 0.35f) mask |= Buttons.LeftTrigger;
+            if (gs.Triggers.Right > 0.35f) mask |= Buttons.RightTrigger;
+            Vector2 ls = gs.ThumbSticks.Left;
+            if (ls.Y > 0.5f) mask |= Buttons.LeftThumbstickUp;
+            else if (ls.Y < -0.5f) mask |= Buttons.LeftThumbstickDown;
+            if (ls.X < -0.5f) mask |= Buttons.LeftThumbstickLeft;
+            else if (ls.X > 0.5f) mask |= Buttons.LeftThumbstickRight;
+            Vector2 rs = gs.ThumbSticks.Right;
+            if (rs.Y > 0.5f) mask |= Buttons.RightThumbstickUp;
+            else if (rs.Y < -0.5f) mask |= Buttons.RightThumbstickDown;
+            if (rs.X < -0.5f) mask |= Buttons.RightThumbstickLeft;
+            else if (rs.X > 0.5f) mask |= Buttons.RightThumbstickRight;
+            return new GamePadState(gs.ThumbSticks, gs.Triggers, new GamePadButtons(mask), gs.DPad);
+        }
+
         private sealed class GardenDelegatingModHooks : DelegatingModHooks
         {
             public GardenDelegatingModHooks(ModHooks parent) : base(parent) { }
@@ -2573,6 +2698,17 @@ namespace SDVMobileControls
                 if (ext != null && ext.IsExternalDeviceActive)
                 {
                     ApplyExternalControlInputStates(ext, ref keyboardState, ref mouseState, ref gamePadState);
+                }
+                else
+                {
+                    int sw = PadBridge.TouchScrollWheelValue;
+                    if (sw != 0 && mouseState.ScrollWheelValue == 0)
+                    {
+                        mouseState = new MouseState(
+                            mouseState.X, mouseState.Y, sw,
+                            mouseState.LeftButton, mouseState.MiddleButton, mouseState.RightButton,
+                            mouseState.XButton1, mouseState.XButton2);
+                    }
                 }
                 FishingRod activeTimingRod = Context.IsWorldReady ? (Game1.player?.CurrentTool as FishingRod) : null;
                 bool holdFishingCast = activeTimingRod != null &&
@@ -2605,11 +2741,7 @@ namespace SDVMobileControls
                     }
                     if (usedGpForCast && gamePadState.Buttons.X != ButtonState.Pressed)
                     {
-                        gamePadState = new GamePadState(
-                            gamePadState.ThumbSticks,
-                            gamePadState.Triggers,
-                            new GamePadButtons(Buttons.X),
-                            gamePadState.DPad);
+                        gamePadState = WithGamePadButtonX(gamePadState);
                     }
                 }
                 if (!holdFishingCast || action == null)
@@ -2654,11 +2786,7 @@ namespace SDVMobileControls
                                 GamePadState committedGp = Game1.input.GetGamePadState();
                                 if (committedGp.Buttons.X != ButtonState.Pressed)
                                 {
-                                    var heldGp = new GamePadState(
-                                        committedGp.ThumbSticks,
-                                        committedGp.Triggers,
-                                        new GamePadButtons(Buttons.X),
-                                        committedGp.DPad);
+                                    var heldGp = WithGamePadButtonX(committedGp);
                                     _inputCurrentGamepadStateField?.SetValue(Game1.input, heldGp);
                                     _sInputControllerStateField?.SetValue(Game1.input, heldGp);
                                 }
@@ -2762,8 +2890,10 @@ namespace SDVMobileControls
         {
             if (__instance == null || Game1.paused || Engine == null || !Engine.IsMobileModeForBobberPhysics)
                 return;
-            // Bug #10: Yield completely to external peripherals (physical controller / mouse / keyboard) and fishing mechanics mods!
-            if (_hasFishingMechanicsMod || (ExternalInput != null && ExternalInput.IsExternalDeviceActive))
+            // Bug #10 + v3.0.11: Yield completely to external peripherals, custom BobberBar subclasses, and ANY external Harmony patch on BobberBar.update!
+            if (__instance.GetType().Assembly != typeof(Game1).Assembly ||
+                HasExternalHarmonyPatches(BobberBarUpdateMethod) ||
+                (ExternalInput != null && ExternalInput.IsExternalDeviceActive))
                 return;
             if (__instance.fadeIn || __instance.fadeOut)
                 return;
@@ -2792,29 +2922,54 @@ namespace SDVMobileControls
             __instance.bobberBarSpeed = Math.Clamp(spd, -5.8f, 5.8f);
         }
 
-        private static void PrefixMineFloorDraw(GameLocation __instance)
+        public static bool ShouldSkipVanillaMineFloorText(Game1 game)
         {
-            // Bug #7: Suppress vanilla clipped top-left floor text ONLY inside MineShaft/VolcanoDungeon.drawAboveAlwaysFrontLayer
-            // so takingMapScreenshot is NEVER true during SMAPI World_AlwaysFront / RenderedWorld / HUD mod events!
-            if (Engine == null || !Context.IsWorldReady || Game1.game1 == null || Game1.game1.takingMapScreenshot)
-                return;
-            bool relocateMine = (__instance is MineShaft ms && !ms.isSideBranch()) || (__instance is VolcanoDungeon vd && vd.level.Value > 0);
+            if (game != null && game.takingMapScreenshot)
+                return true;
+            if (Engine == null || !Context.IsWorldReady)
+                return false;
+            GameLocation loc = Game1.currentLocation;
+            bool relocateMine = (loc is MineShaft ms && !ms.isSideBranch()) || (loc is VolcanoDungeon vd && vd.level.Value > 0);
             if (!relocateMine)
-                return;
-            Game1.game1.takingMapScreenshot = true;
-            _mineFloorRelocateSuppressed = true;
+                return false;
             _mineFloorPendingHudDraw = true;
+            return true;
         }
 
-        private static void PostfixMineFloorDraw()
+        private static IEnumerable<T> TranspilerMineFloorDraw<T>(IEnumerable<T> instructions)
         {
-            RestoreMineFloorRelocateIfNeeded();
+            FieldInfo fTakingShot = typeof(Game1).GetField("takingMapScreenshot", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            MethodInfo mHelper = typeof(ModEntry).GetMethod(nameof(ShouldSkipVanillaMineFloorText), BindingFlags.Static | BindingFlags.Public);
+            FieldInfo fOpcode = typeof(T).GetField("opcode", BindingFlags.Instance | BindingFlags.Public);
+            FieldInfo fOperand = typeof(T).GetField("operand", BindingFlags.Instance | BindingFlags.Public);
+            bool patched = false;
+            foreach (T ins in instructions)
+            {
+                if (!patched && ins != null && fTakingShot != null && mHelper != null && fOpcode != null && fOperand != null)
+                {
+                    if (fOpcode.GetValue(ins) is System.Reflection.Emit.OpCode op &&
+                        op == System.Reflection.Emit.OpCodes.Ldfld &&
+                        Equals(fOperand.GetValue(ins), fTakingShot))
+                    {
+                        fOpcode.SetValue(ins, System.Reflection.Emit.OpCodes.Call);
+                        fOperand.SetValue(ins, mHelper);
+                        patched = true;
+                    }
+                }
+                yield return ins;
+            }
         }
 
-        private static Exception FinalizerMineFloorDraw(Exception __exception)
+        private static void PostfixCurrentSimulatedMouseState(ref MouseState __result)
         {
-            RestoreMineFloorRelocateIfNeeded();
-            return __exception;
+            int sw = PadBridge.TouchScrollWheelValue;
+            if (sw != 0 && __result.ScrollWheelValue == 0)
+            {
+                __result = new MouseState(
+                    __result.X, __result.Y, sw,
+                    __result.LeftButton, __result.MiddleButton, __result.RightButton,
+                    __result.XButton1, __result.XButton2);
+            }
         }
 
         private static bool PrefixToolbarHide()
@@ -2943,160 +3098,6 @@ namespace SDVMobileControls
             {
                 return true;
             }
-        }
-
-        private void RunShaderDiagnostic(string phase)
-        {
-            const BindingFlags any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-            var sb = new StringBuilder();
-            sb.Append($"[ShaderDiag:{phase}] ");
-            try
-            {
-                GraphicsDevice gd = Game1.graphics?.GraphicsDevice;
-                if (gd != null)
-                {
-                    int glMaj = (int)(typeof(GraphicsDevice).GetField("glMajorVersion", any)?.GetValue(gd) ?? -1);
-                    int glMin = (int)(typeof(GraphicsDevice).GetField("glMinorVersion", any)?.GetValue(gd) ?? -1);
-                    int maxTexSlots = (int)(typeof(GraphicsDevice).GetField("MaxTextureSlots", any)?.GetValue(gd) ?? -1);
-                    int maxTexSz = (int)(typeof(GraphicsDevice).GetField("_maxTextureSize", any)?.GetValue(gd) ?? -1);
-                    object gdCaps = typeof(GraphicsDevice).GetProperty("GraphicsCapabilities", any)?.GetValue(gd);
-                    bool npot = gdCaps != null && (bool)(gdCaps.GetType().GetProperty("SupportsNonPowerOfTwo", any)?.GetValue(gdCaps) ?? false);
-
-                    string glVer = "?";
-                    string glRen = "?";
-                    try
-                    {
-                        Type glType = typeof(GraphicsDevice).Assembly.GetType("MonoGame.OpenGL.GL");
-                        MethodInfo mGetStr = glType?.GetMethod("GetString", any);
-                        if (mGetStr != null)
-                        {
-                            Type strNameEnum = mGetStr.GetParameters()[0].ParameterType;
-                            glVer = (mGetStr.Invoke(null, new[] { Enum.ToObject(strNameEnum, 0x1F02) }) as string) ?? "?";
-                            glRen = (mGetStr.Invoke(null, new[] { Enum.ToObject(strNameEnum, 0x1F01) }) as string) ?? "?";
-                        }
-                    }
-                    catch { }
-
-                    var pp = gd.PresentationParameters;
-                    var scr = Game1.game1?.screen;
-                    bool shouldBuf = false;
-                    try { shouldBuf = Game1.game1 != null && Game1.game1.ShouldDrawOnBuffer(); } catch { }
-                    sb.Append($"GL='{glVer}' Ren='{glRen}' Ver={glMaj}.{glMin} Slots={maxTexSlots} MaxTex={maxTexSz} NPOT={npot} Prof={gd.GraphicsProfile} ");
-                    sb.Append($"BB={pp?.BackBufferWidth ?? -1}x{pp?.BackBufferHeight ?? -1} VP={gd.Viewport.Width}x{gd.Viewport.Height} ");
-                    sb.Append($"Screen={(scr != null ? $"{scr.Width}x{scr.Height}" : "null")} Zoom={Game1.options?.zoomLevel ?? -1f:F2} DrawBuf={shouldBuf} ");
-                    sb.Append($"Loc={Game1.currentLocation?.Name ?? "null"}(Out={Game1.currentLocation?.IsOutdoors}) Time={Game1.timeOfDay} ");
-                }
-
-                // Reflect DynamicShader runtime state if installed
-                Assembly dsAsm = null;
-                foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
-                {
-                    if (string.Equals(asm.GetName().Name, "DynamicShader", StringComparison.OrdinalIgnoreCase))
-                    {
-                        dsAsm = asm;
-                        break;
-                    }
-                }
-
-                if (dsAsm == null)
-                {
-                    sb.Append("DS=NotLoaded");
-                }
-                else
-                {
-                    Type tRt = dsAsm.GetType("DynamicShader.Core.Rendering.RenderRuntime");
-                    object rt = tRt?.GetProperty("Active", any)?.GetValue(null);
-                    if (rt == null)
-                    {
-                        sb.Append("DS.Active=null");
-                    }
-                    else
-                    {
-                        object state = tRt.GetProperty("State", any)?.GetValue(rt);
-                        sb.Append($"DS(State={state}");
-
-                        object sm = tRt.GetProperty("ShaderManager", any)?.GetValue(rt);
-                        if (sm != null)
-                        {
-                            Type tSm = sm.GetType();
-                            bool hasEff = tSm.GetField("_shadowEffect", any)?.GetValue(sm) != null;
-                            bool shRdy = (bool)(tSm.GetProperty("IsShadowReady", any)?.GetValue(sm) ?? false);
-                            bool grRdy = (bool)(tSm.GetProperty("IsGodRayReady", any)?.GetValue(sm) ?? false);
-                            bool clRdy = (bool)(tSm.GetProperty("IsCanopyLightReady", any)?.GetValue(sm) ?? false);
-                            bool tsRdy = (bool)(tSm.GetProperty("IsTiltShiftReady", any)?.GetValue(sm) ?? false);
-                            object caps = tSm.GetProperty("Capabilities", any)?.GetValue(sm);
-                            sb.Append($" Eff={hasEff} Rdy(Sh={shRdy},GR={grRdy},CL={clRdy},TS={tsRdy}) Caps={caps}");
-                        }
-
-                        object wr = tRt.GetProperty("WaterReflectionRenderer", any)?.GetValue(rt);
-                        if (wr != null)
-                        {
-                            Type tWr = wr.GetType();
-                            bool wEff = tWr.GetField("_effect", any)?.GetValue(wr) != null;
-                            bool wFault = (bool)(tWr.GetField("_effectLoadFaulted", any)?.GetValue(wr) ?? false);
-                            object surf = tWr.GetField("_surfaceRenderer", any)?.GetValue(wr);
-                            bool sLoadF = surf != null && (bool)(surf.GetType().GetField("_loadFaulted", any)?.GetValue(surf) ?? false);
-                            bool sEffF = surf != null && (bool)(surf.GetType().GetField("_effectLoadFaulted", any)?.GetValue(surf) ?? false);
-                            bool sDrawF = surf != null && (bool)(surf.GetType().GetField("_drawFaulted", any)?.GetValue(surf) ?? false);
-                            object perScr = tWr.GetField("_screenStates", any)?.GetValue(wr);
-                            object scrSt = perScr?.GetType().GetProperty("Value", any)?.GetValue(perScr);
-                            bool wrStFault = scrSt != null && (bool)(scrSt.GetType().GetProperty("IsFaulted", any)?.GetValue(scrSt) ?? false);
-                            bool wrHasOut = scrSt != null && (bool)(scrSt.GetType().GetProperty("HasPreparedOutput", any)?.GetValue(scrSt) ?? false);
-                            sb.Append($" Water(Eff={wEff},EffFault={wFault},StFault={wrStFault},HasOut={wrHasOut},SurfFault={sLoadF}/{sEffF}/{sDrawF})");
-                        }
-
-                        Type tSs = dsAsm.GetType("DynamicShader.Core.Data.ShadowState");
-                        object ssInst = tSs?.GetProperty("Instance", any)?.GetValue(null);
-                        bool isShTime = ssInst != null && (bool)(tSs.GetProperty("IsShadowRenderingTime", any)?.GetValue(ssInst) ?? false);
-                        object sr = tRt.GetProperty("ShadowRenderer", any)?.GetValue(rt);
-                        bool shRend = sr != null && (bool)(sr.GetType().GetProperty("ShadowsRenderedThisFrame", any)?.GetValue(sr) ?? false);
-                        sb.Append($" ShTime={isShTime} ShRend={shRend})");
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                sb.Append($"DiagErr={ex.GetType().Name}:{ex.Message}");
-            }
-
-            string line = sb.ToString();
-            _monitor?.Log(line, LogLevel.Info);
-            try
-            {
-                string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-                string errDir = Path.Combine(docs, "ErrorLogs");
-                Directory.CreateDirectory(errDir);
-                string diagPath = Path.Combine(errDir, "shader-diag.log");
-                File.AppendAllText(diagPath, $"[{DateTime.Now:HH:mm:ss}] {line}\n");
-            }
-            catch { }
-        }
-
-        private static bool PrefixSoundBankExists(SoundBank __instance, string __0, ref bool __result)
-        {
-            if (__instance == null || string.IsNullOrEmpty(__0))
-            {
-                __result = false;
-                return false;
-            }
-            try
-            {
-                var f = _soundBankSoundsField ?? (_soundBankSoundsField = typeof(SoundBank).GetField("_sounds", BindingFlags.Instance | BindingFlags.NonPublic));
-                if (f?.GetValue(__instance) is System.Collections.IDictionary dict)
-                {
-                    __result = dict.Contains(__0);
-                    return false;
-                }
-            }
-            catch { }
-            __result = true;
-            return false;
-        }
-
-        private static bool PrefixSoundBankGetCueDefinition(string __0, ref CueDefinition __result)
-        {
-            __result = new CueDefinition { name = __0 ?? string.Empty };
-            return false;
         }
 
         private static void PostfixDidPlayerJustRightClick(ref bool __result)

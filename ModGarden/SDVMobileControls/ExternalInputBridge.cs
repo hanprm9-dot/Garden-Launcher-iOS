@@ -96,6 +96,7 @@ namespace SDVMobileControls
         private static bool _windowMouseMemberResolved;
         private static FieldInfo _sInputControllerField;
         private static FieldInfo _sInputMouseField;
+        private static FieldInfo _sInputCustomReleasedField;
         private static bool _sInputFieldsResolved;
 
         // Cached reflection handles for StardewValley.Rumble (100% Zero-Harmony console/Switch rumble mirror!)
@@ -408,11 +409,150 @@ namespace SDVMobileControls
             catch { }
         }
 
-        public KeyboardState BuildPhysicalKeyboardState()
+        public KeyboardState BuildPhysicalKeyboardState(bool applySmapiSuppress = false)
         {
             if (!HasPhysicalKeysPressed)
                 return default;
-            return new KeyboardState(_physicalKeys.ToArray());
+            var ks = new KeyboardState(_physicalKeys.ToArray());
+            return applySmapiSuppress ? ApplySmapiSuppressedButtons(ks) : ks;
+        }
+
+        private static HashSet<SButton> GetSmapiSuppressedButtons()
+        {
+            try
+            {
+                InputState inp = Game1.input;
+                if (inp == null) return null;
+                EnsureSInputFieldsResolved(inp);
+                var set = _sInputCustomReleasedField?.GetValue(inp) as HashSet<SButton>;
+                return (set != null && set.Count > 0) ? set : null;
+            }
+            catch { return null; }
+        }
+
+        internal static MouseState ApplySmapiSuppressedButtons(MouseState ms)
+        {
+            var sup = GetSmapiSuppressedButtons();
+            if (sup == null) return ms;
+
+            ButtonState left = (ms.LeftButton == ButtonState.Pressed && sup.Contains(SButton.MouseLeft)) ? ButtonState.Released : ms.LeftButton;
+            ButtonState mid = (ms.MiddleButton == ButtonState.Pressed && sup.Contains(SButton.MouseMiddle)) ? ButtonState.Released : ms.MiddleButton;
+            ButtonState right = (ms.RightButton == ButtonState.Pressed && sup.Contains(SButton.MouseRight)) ? ButtonState.Released : ms.RightButton;
+            ButtonState x1 = (ms.XButton1 == ButtonState.Pressed && sup.Contains(SButton.MouseX1)) ? ButtonState.Released : ms.XButton1;
+            ButtonState x2 = (ms.XButton2 == ButtonState.Pressed && sup.Contains(SButton.MouseX2)) ? ButtonState.Released : ms.XButton2;
+            if (left == ms.LeftButton && mid == ms.MiddleButton && right == ms.RightButton && x1 == ms.XButton1 && x2 == ms.XButton2)
+                return ms;
+
+            return new MouseState(ms.X, ms.Y, ms.ScrollWheelValue, left, mid, right, x1, x2);
+        }
+
+        internal static KeyboardState ApplySmapiSuppressedButtons(KeyboardState ks)
+        {
+            var sup = GetSmapiSuppressedButtons();
+            if (sup == null) return ks;
+
+            Keys[] pressed = ks.GetPressedKeys();
+            if (pressed == null || pressed.Length == 0)
+                return ks;
+
+            bool anySuppressed = false;
+            for (int i = 0; i < pressed.Length; i++)
+            {
+                if (sup.Contains(pressed[i].ToSButton()))
+                {
+                    anySuppressed = true;
+                    break;
+                }
+            }
+            if (!anySuppressed)
+                return ks;
+
+            var kept = new List<Keys>(pressed.Length);
+            for (int i = 0; i < pressed.Length; i++)
+            {
+                if (!sup.Contains(pressed[i].ToSButton()))
+                    kept.Add(pressed[i]);
+            }
+            return kept.Count > 0 ? new KeyboardState(kept.ToArray()) : default;
+        }
+
+        internal static GamePadState ApplySmapiSuppressedButtons(GamePadState gs)
+        {
+            var sup = GetSmapiSuppressedButtons();
+            if (sup == null || !gs.IsConnected)
+                return gs;
+
+            bool changed = false;
+            Buttons mask = 0;
+            void KeepBtn(ButtonState st, Buttons b, SButton sb)
+            {
+                if (st != ButtonState.Pressed) return;
+                if (sup.Contains(sb)) changed = true;
+                else mask |= b;
+            }
+
+            KeepBtn(gs.Buttons.A, Buttons.A, SButton.ControllerA);
+            KeepBtn(gs.Buttons.B, Buttons.B, SButton.ControllerB);
+            KeepBtn(gs.Buttons.X, Buttons.X, SButton.ControllerX);
+            KeepBtn(gs.Buttons.Y, Buttons.Y, SButton.ControllerY);
+            KeepBtn(gs.Buttons.LeftShoulder, Buttons.LeftShoulder, SButton.LeftShoulder);
+            KeepBtn(gs.Buttons.RightShoulder, Buttons.RightShoulder, SButton.RightShoulder);
+            KeepBtn(gs.Buttons.Start, Buttons.Start, SButton.ControllerStart);
+            KeepBtn(gs.Buttons.Back, Buttons.Back, SButton.ControllerBack);
+            KeepBtn(gs.Buttons.BigButton, Buttons.BigButton, SButton.BigButton);
+            KeepBtn(gs.Buttons.LeftStick, Buttons.LeftStick, SButton.LeftStick);
+            KeepBtn(gs.Buttons.RightStick, Buttons.RightStick, SButton.RightStick);
+
+            ButtonState dUp = gs.DPad.Up;
+            if (dUp == ButtonState.Pressed) { if (sup.Contains(SButton.DPadUp)) { dUp = ButtonState.Released; changed = true; } else mask |= Buttons.DPadUp; }
+            ButtonState dDown = gs.DPad.Down;
+            if (dDown == ButtonState.Pressed) { if (sup.Contains(SButton.DPadDown)) { dDown = ButtonState.Released; changed = true; } else mask |= Buttons.DPadDown; }
+            ButtonState dLeft = gs.DPad.Left;
+            if (dLeft == ButtonState.Pressed) { if (sup.Contains(SButton.DPadLeft)) { dLeft = ButtonState.Released; changed = true; } else mask |= Buttons.DPadLeft; }
+            ButtonState dRight = gs.DPad.Right;
+            if (dRight == ButtonState.Pressed) { if (sup.Contains(SButton.DPadRight)) { dRight = ButtonState.Released; changed = true; } else mask |= Buttons.DPadRight; }
+
+            float lt = gs.Triggers.Left;
+            if (lt > 0f && sup.Contains(SButton.LeftTrigger)) { lt = 0f; changed = true; }
+            if (lt > 0.35f) mask |= Buttons.LeftTrigger;
+            float rt = gs.Triggers.Right;
+            if (rt > 0f && sup.Contains(SButton.RightTrigger)) { rt = 0f; changed = true; }
+            if (rt > 0.35f) mask |= Buttons.RightTrigger;
+
+            Vector2 ls = gs.ThumbSticks.Left;
+            if (ls.Y > 0f && sup.Contains(SButton.LeftThumbstickUp)) { ls.Y = 0f; changed = true; }
+            if (ls.Y < 0f && sup.Contains(SButton.LeftThumbstickDown)) { ls.Y = 0f; changed = true; }
+            if (ls.X < 0f && sup.Contains(SButton.LeftThumbstickLeft)) { ls.X = 0f; changed = true; }
+            if (ls.X > 0f && sup.Contains(SButton.LeftThumbstickRight)) { ls.X = 0f; changed = true; }
+            if (ls.Y > 0.5f) mask |= Buttons.LeftThumbstickUp;
+            else if (ls.Y < -0.5f) mask |= Buttons.LeftThumbstickDown;
+            if (ls.X < -0.5f) mask |= Buttons.LeftThumbstickLeft;
+            else if (ls.X > 0.5f) mask |= Buttons.LeftThumbstickRight;
+
+            Vector2 rs = gs.ThumbSticks.Right;
+            if (rs.Y > 0f && sup.Contains(SButton.RightThumbstickUp)) { rs.Y = 0f; changed = true; }
+            if (rs.Y < 0f && sup.Contains(SButton.RightThumbstickDown)) { rs.Y = 0f; changed = true; }
+            if (rs.X < 0f && sup.Contains(SButton.RightThumbstickLeft)) { rs.X = 0f; changed = true; }
+            if (rs.X > 0f && sup.Contains(SButton.RightThumbstickRight)) { rs.X = 0f; changed = true; }
+            if (rs.Y > 0.5f) mask |= Buttons.RightThumbstickUp;
+            else if (rs.Y < -0.5f) mask |= Buttons.RightThumbstickDown;
+            if (rs.X < -0.5f) mask |= Buttons.RightThumbstickLeft;
+            else if (rs.X > 0.5f) mask |= Buttons.RightThumbstickRight;
+
+            if (!changed)
+                return gs;
+
+            return new GamePadState(
+                new GamePadThumbSticks(ls, rs),
+                new GamePadTriggers(lt, rt),
+                new GamePadButtons(mask),
+                new GamePadDPad(dUp, dDown, dLeft, dRight));
+        }
+
+        public MouseState GetEffectiveMouseStateForGame(bool applySmapiSuppress = false)
+        {
+            MouseState ms = CurrentMouseState;
+            return applySmapiSuppress ? ApplySmapiSuppressedButtons(ms) : ms;
         }
 
         public void NotifyDirectTouch(int directTouchCount)
@@ -560,7 +700,7 @@ namespace SDVMobileControls
                 gs.DPad);
         }
 
-        public GamePadState GetEffectiveGamePadStateForGame()
+        public GamePadState GetEffectiveGamePadStateForGame(bool applySmapiSuppress = false)
         {
             GamePadState gs = CurrentGamePadState;
             bool stripR = IsRightStickSteeringGameplayCursor || IsRightStickMenuCursorActive;
@@ -569,7 +709,7 @@ namespace SDVMobileControls
             bool stripSh = SuppressGamepadShoulderThisFrame;
             bool stripTr = SuppressGamepadTriggerThisFrame;
             if (!stripR && !stripA && !stripX && !stripSh && !stripTr)
-                return gs;
+                return applySmapiSuppress ? ApplySmapiSuppressedButtons(gs) : gs;
 
             Buttons mask = 0;
             if (!stripA && gs.Buttons.A == ButtonState.Pressed) mask |= Buttons.A;
@@ -605,11 +745,12 @@ namespace SDVMobileControls
             if (rs.X < -0.5f) mask |= Buttons.RightThumbstickLeft;
             else if (rs.X > 0.5f) mask |= Buttons.RightThumbstickRight;
 
-            return new GamePadState(
+            var built = new GamePadState(
                 new GamePadThumbSticks(ls, rs),
                 new GamePadTriggers(lt, rt),
                 new GamePadButtons(mask),
                 gs.DPad);
+            return applySmapiSuppress ? ApplySmapiSuppressedButtons(built) : built;
         }
 
         public static bool IsPointOnVanillaInventoryControl(GameMenu gm, Point ui)
@@ -772,7 +913,7 @@ namespace SDVMobileControls
             if (rawMenu is GameMenu gm)
             {
                 var p = gm.GetCurrentPage();
-                return p is InventoryPage || p is CraftingPage;
+                return p is InventoryPage;
             }
             return rawMenu is ItemGrabMenu || rawMenu is ForgeMenu || rawMenu is TailoringMenu || rawMenu is JunimoNoteMenu;
         }
@@ -930,9 +1071,12 @@ namespace SDVMobileControls
                 }
 
                 // 2. ItemGrabMenu (Chest / Fridge / Junimo Chest):
+                //    - Skip swallowing LB/RB/LT/RT on modded/Harmony-patched chests (Chests Anywhere, Better Chests, Expanded Storage)!
                 //    - LT / RT toggles directly between Chest slots <-> Player Backpack slots (preserving column!)
                 //    - LB / RB cycles cleanly between Chest <-> Backpack <-> Side Buttons (Fill Stacks / Organize / Color / Trash)
-                if (rawMenu is ItemGrabMenu igm && igm.GetChildMenu() == null && !igm.shippingBin && igm.ItemsToGrabMenu?.inventory != null && igm.inventory?.inventory != null)
+                if (rawMenu is ItemGrabMenu igm && igm.GetChildMenu() == null && !igm.shippingBin &&
+                    !MobileInventoryShopHelper.IsChestMenuModdedOrPatched(igm) &&
+                    igm.ItemsToGrabMenu?.inventory != null && igm.inventory?.inventory != null)
                 {
                     var chestSlots = igm.ItemsToGrabMenu.inventory;
                     var bagSlots = igm.inventory.inventory;
@@ -982,8 +1126,11 @@ namespace SDVMobileControls
                     }
                 }
 
-                // 3. ShopMenu: LB/RB or LT/RT toggles cleanly between Shop Goods list <-> Player Inventory!
-                if (rawMenu is ShopMenu sm && sm.GetChildMenu() == null && sm.forSaleButtons != null && sm.forSaleButtons.Count > 0 && sm.inventory?.inventory != null && sm.inventory.inventory.Count > 0)
+                // 3. ShopMenu: LB/RB or LT/RT toggles cleanly between Shop Goods list <-> Player Inventory
+                //    (Skip on modded/Harmony-patched shops such as Better Shop Menu so their tabs/sorting work!)
+                if (rawMenu is ShopMenu sm && sm.GetChildMenu() == null &&
+                    !MobileInventoryShopHelper.IsShopMenuModdedOrPatched(sm) &&
+                    sm.forSaleButtons != null && sm.forSaleButtons.Count > 0 && sm.inventory?.inventory != null && sm.inventory.inventory.Count > 0)
                 {
                     if (lbEdge || rbEdge) SuppressGamepadShoulderThisFrame = true;
                     if (ltEdge || rtEdge) SuppressGamepadTriggerThisFrame = true;
@@ -1197,7 +1344,7 @@ namespace SDVMobileControls
                 //    Bug #18: On 3rd-party menus, ONLY intercept A/X into mouse clicks when R-Stick cursor is actively steering
                 //    (or R3 clicked); otherwise let A/X flow natively to receiveGamePadButton (StardewUI, Better Chests, Better Crafting, GMCM)!
                 GameMenu gmMod = rawMenu as GameMenu;
-                bool isNonVanillaGameMenuSpot = gmMod != null && IsRightStickMenuCursorActive && !IsPointOnVanillaInventoryControl(gmMod, uiPt) && GetHeldItemInMenu(rawMenu) == null;
+                bool isNonVanillaGameMenuSpot = gmMod != null && gmMod.GetCurrentPage() is InventoryPage && IsRightStickMenuCursorActive && !IsPointOnVanillaInventoryControl(gmMod, uiPt) && GetHeldItemInMenu(rawMenu) == null;
                 bool thirdPartyMouseActive = isThirdPartyMenu && (IsRightStickMenuCursorActive || r3Rising || _rStickModHoldLeftDown || _rStickModHoldRightDown);
                 if (thirdPartyMouseActive || isNonVanillaGameMenuSpot)
                 {
@@ -1701,6 +1848,7 @@ namespace SDVMobileControls
                 Type t = inp.GetType();
                 _sInputControllerField = t.GetField("<ControllerState>k__BackingField", instAny);
                 _sInputMouseField = t.GetField("<MouseState>k__BackingField", instAny);
+                _sInputCustomReleasedField = t.GetField("CustomReleasedKeys", instAny);
             }
             catch { }
         }
@@ -1759,13 +1907,16 @@ namespace SDVMobileControls
 
                 if (ShouldPushMouseStateNow)
                 {
-                    MouseState ms = CurrentMouseState;
+                    // Raw unsuppressed state goes to Mouse.PrimaryWindow so next frame's SInputState.TrueUpdate sees physical holds;
+                    // SMAPI-suppressed state goes to InputState & SInputState so mod IInputHelper.Suppress(MouseLeft/Right) works!
+                    MouseState rawMs = CurrentMouseState;
+                    MouseState supMs = GetEffectiveMouseStateForGame(applySmapiSuppress: true);
                     if (inp != null)
                     {
                         if (InputCurrentMouseField != null)
-                            InputCurrentMouseField.SetValue(inp, ms);
+                            InputCurrentMouseField.SetValue(inp, supMs);
                         if (_sInputMouseField != null)
-                            _sInputMouseField.SetValue(inp, ms);
+                            _sInputMouseField.SetValue(inp, supMs);
                     }
                     if (MousePrimaryWindowField != null)
                     {
@@ -1781,9 +1932,9 @@ namespace SDVMobileControls
                                 _windowMouseStateProp = wt.GetProperty("MouseState", any);
                             }
                             if (_windowMouseStateField != null)
-                                _windowMouseStateField.SetValue(win, ms);
+                                _windowMouseStateField.SetValue(win, rawMs);
                             else if (_windowMouseStateProp != null && _windowMouseStateProp.CanWrite)
-                                _windowMouseStateProp.SetValue(win, ms);
+                                _windowMouseStateProp.SetValue(win, rawMs);
                         }
                     }
                 }
@@ -1812,7 +1963,7 @@ namespace SDVMobileControls
 
                 if (IsPhysicalGamepadActive && inp != null)
                 {
-                    GamePadState gps = GetEffectiveGamePadStateForGame();
+                    GamePadState gps = GetEffectiveGamePadStateForGame(applySmapiSuppress: true);
                     if (InputCurrentGamepadField != null)
                         InputCurrentGamepadField.SetValue(inp, gps);
                     if (_sInputControllerField != null)
@@ -2061,10 +2212,10 @@ namespace SDVMobileControls
             }
         }
 
-        public KeyboardState MergeKeyboardState(KeyboardState existing)
+        public KeyboardState MergeKeyboardState(KeyboardState existing, bool applySmapiSuppress = false)
         {
             if (!HasPhysicalKeysPressed)
-                return existing;
+                return applySmapiSuppress ? ApplySmapiSuppressedButtons(existing) : existing;
 
             _mergeScratch.Clear();
             Keys[] cur = existing.GetPressedKeys();
@@ -2079,7 +2230,8 @@ namespace SDVMobileControls
                 if (!_mergeScratch.Contains(k))
                     _mergeScratch.Add(k);
             }
-            return new KeyboardState(_mergeScratch.ToArray());
+            var merged = new KeyboardState(_mergeScratch.ToArray());
+            return applySmapiSuppress ? ApplySmapiSuppressedButtons(merged) : merged;
         }
     }
 }
