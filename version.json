@@ -1,29 +1,32 @@
 {
-  "version": "3.0.10",
-  "build": 30010,
-  "min_ipa_build": 30010,
+  "version": "3.0.11",
+  "build": 30011,
+  "min_ipa_build": 30011,
   "date": "2026-12-13",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.10",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.10/Garden-Launcher-3.0.10-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.11",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.11/Garden-Launcher-3.0.11-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "Fixed Load & Sleep Save Failure with SpaceCore on 0% JIT: Widened protected fields and methods to FamORAssem (5) / Assembly (3) instead of Public (6) in HarmonyEngine.m so XmlSerializer no longer reflects non-[XmlIgnore] protected fields (such as NPC.extraDialogueMessageToAddThisMorning), fixing both empty Load screen ('No Saved Games Found') and infinite 'Saving...' hangs.",
-    "Cleaner Console Log Filtering: Removed the 'DllNotFoundException' keyword from the LAN/Co-op LZ4 INFO log so the Console Err/Warn filter no longer flags it in red."
+    "Universal Harmony & JIT Compatibility: Moved visibility widening into DMDCecilGenerator._Generate (fixes AccessTools.FieldRefAccess/MethodDelegate on 0% JIT), added [IgnoresAccessChecksTo] support in ARM64 JIT (fixes Pintail/StardewUI), raised 0% JIT stacked detours to 64, expanded trampoline pools to 8 reusable pages, generalized mixed int/float IL sanitization, and preserved game .pdb files on import.",
+    "Zero-Conflict Mod UI, Controls & Gamepad: Respected SMAPI IInputHelper.Suppress(SButton) on external controllers/keyboards/mice, replaced hardcoded chest/shop/crafting/fishing mod lists with generic Harmony detection, pushed real MouseState.ScrollWheelValue for mod UIs/dropdowns, replaced takingMapScreenshot mine-floor hack with a clean IL transpiler, and fixed hold-A crafting & LB/RB/LT/RT on modded menus.",
+    "Audio, RAM & Launcher Stability: Protected unpooled CreateInstance() .ogg tracks & PlatformResume() from LRU eviction, kept full stereo OGG on 6+ GB devices, restricted MapRamOptimizer strictly to visited TileSheets with NPC.Portrait guard, scoped Vietnamese locale cloning & portrait conflict detection cleanly, scaled boot timeout for large modpacks (120-180s), and fixed QuickSave restore rollback."
   ],
   "summary_en": [
-    "Fixed Load & Sleep Save Failure with SpaceCore on 0% JIT: Widened protected fields and methods to FamORAssem (5) / Assembly (3) instead of Public (6) in HarmonyEngine.m so XmlSerializer no longer reflects non-[XmlIgnore] protected fields (such as NPC.extraDialogueMessageToAddThisMorning), fixing both empty Load screen ('No Saved Games Found') and infinite 'Saving...' hangs.",
-    "Cleaner Console Log Filtering: Removed the 'DllNotFoundException' keyword from the LAN/Co-op LZ4 INFO log so the Console Err/Warn filter no longer flags it in red."
+    "Universal Harmony & JIT Compatibility: Moved visibility widening into DMDCecilGenerator._Generate (fixes AccessTools.FieldRefAccess/MethodDelegate on 0% JIT), added [IgnoresAccessChecksTo] support in ARM64 JIT (fixes Pintail/StardewUI), raised 0% JIT stacked detours to 64, expanded trampoline pools to 8 reusable pages, generalized mixed int/float IL sanitization, and preserved game .pdb files on import.",
+    "Zero-Conflict Mod UI, Controls & Gamepad: Respected SMAPI IInputHelper.Suppress(SButton) on external controllers/keyboards/mice, replaced hardcoded chest/shop/crafting/fishing mod lists with generic Harmony detection, pushed real MouseState.ScrollWheelValue for mod UIs/dropdowns, replaced takingMapScreenshot mine-floor hack with a clean IL transpiler, and fixed hold-A crafting & LB/RB/LT/RT on modded menus.",
+    "Audio, RAM & Launcher Stability: Protected unpooled CreateInstance() .ogg tracks & PlatformResume() from LRU eviction, kept full stereo OGG on 6+ GB devices, restricted MapRamOptimizer strictly to visited TileSheets with NPC.Portrait guard, scoped Vietnamese locale cloning & portrait conflict detection cleanly, scaled boot timeout for large modpacks (120-180s), and fixed QuickSave restore rollback."
   ],
   "summary_vi": [
-    "Sửa triệt để lỗi không hiện/không load save & treo 'Đang lưu...' khi dùng SpaceCore trên bản 0% JIT: Giữ các trường và hàm protected ở mức FamORAssem (5) / Assembly (3) thay vì Public (6) trong HarmonyEngine.m để XmlSerializer không quét nhầm trường protected (như NPC.extraDialogueMessageToAddThisMorning), chấm dứt lỗi XmlConstructorInaccessible.",
-    "Lọc Console sạch hơn: Sửa câu log INFO của nén mạng LAN LZ4 (bỏ chữ DllNotFoundException) để bộ lọc Err/Warn không báo đỏ nhầm."
+    "Tương thích Harmony & JIT từ gốc: Mở rộng kiểm tra truy cập ngay trong DMDCecilGenerator._Generate (sửa AccessTools.FieldRefAccess/MethodDelegate trên 0% JIT), hỗ trợ [IgnoresAccessChecksTo] trên ARM64 JIT (Pintail/StardewUI), nâng xếp chồng Harmony 0% JIT lên 64 lớp, mở rộng vùng trampoline 8 trang tái sử dụng, khái quát hóa lọc IL int/float, và giữ lại tệp .pdb gốc khi nhập game.",
+    "Hết xung đột UI Mod, Cảm ứng & Tay cầm: Tôn trọng SMAPI IInputHelper.Suppress(SButton) trên tay cầm/bàn phím/chuột rời, bỏ danh sách hardcode rương/shop/chế tạo/câu cá sang kiểm tra Harmony tổng quát, đẩy cuộn chuột ScrollWheelValue thật cho mọi menu & dropdown mod, thay hack takingMapScreenshot tầng hang bằng IL transpiler sạch, và sửa giữ A chế tạo / LB-RB-LT-RT trên rương & shop mod.",
+    "Âm thanh, RAM & Launcher ổn định hơn: Bảo vệ nhạc .ogg tạo qua CreateInstance() & PlatformResume() khỏi xả nhầm LRU, giữ stereo chất lượng cao trên máy RAM >= 6 GB, giới hạn MapRamOptimizer chỉ xả đúng TileSheet đã qua kèm bảo vệ mod chân dung, chỉ chạy đồng bộ locale tiếng Việt khi cần, tăng timeout boot modpack lớn (120–180s), và sửa rollback QuickSave."
   ]
 }

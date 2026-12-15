@@ -1,12 +1,12 @@
 ﻿$ErrorActionPreference = "Stop"
-Add-Type -Path "$env:TEMP\sdv-viewport\Mono.Cecil.dll"
+Add-Type -Path (Join-Path $env:TEMP 'sdv-viewport/Mono.Cecil.dll')
 
-$srcTouch = "$env:TEMP\sdv-clean-ui\menubar-touch.dll"
-$srcHost  = "$env:TEMP\sdv-clean-ui\menubar-host.dll"
-$srcMG    = "$env:TEMP\sdv-clean-ui\MonoGame.Framework.dll"
-$outTouch = "$env:TEMP\sdv-clean-ui\v7-touch.dll"
-$outHost  = "$env:TEMP\sdv-clean-ui\v7-host.dll"
-$outMG    = "$env:TEMP\sdv-clean-ui\v7-monogame.dll"
+$srcTouch = Join-Path $env:TEMP 'sdv-clean-ui/menubar-touch.dll'
+$srcHost  = Join-Path $env:TEMP 'sdv-clean-ui/menubar-host.dll'
+$srcMG    = Join-Path $env:TEMP 'sdv-clean-ui/MonoGame.Framework.dll'
+$outTouch = Join-Path $env:TEMP 'sdv-clean-ui/v7-touch.dll'
+$outHost  = Join-Path $env:TEMP 'sdv-clean-ui/v7-host.dll'
+$outMG    = Join-Path $env:TEMP 'sdv-clean-ui/v7-monogame.dll'
 
 foreach ($f in @($srcTouch, $srcHost, $srcMG)) {
     if (!(Test-Path $f)) { throw "Missing input DLL: $f" }
@@ -2125,14 +2125,19 @@ Verify-Assembly $outHost
 Write-Host "Patching MonoGame.Framework.dll -> $outMG ..."
 $rp = New-Object Mono.Cecil.ReaderParameters
 $res = New-Object Mono.Cecil.DefaultAssemblyResolver
-# Self-healing reference extraction: ensure System.Private.CoreLib.dll, System.Runtime.InteropServices.dll & Microsoft.iOS.dll exist in $env:TEMP\sdv-clean-ui
-$baseCleanIpa = Join-Path (Split-Path $PSScriptRoot -Parent) "SVE-iOS\Stardew-Valley-Base-Clean-UI.ipa"
-if ((!(Test-Path "$env:TEMP\sdv-clean-ui\System.Private.CoreLib.dll") -or !(Test-Path "$env:TEMP\sdv-clean-ui\System.Runtime.InteropServices.dll") -or !(Test-Path "$env:TEMP\sdv-clean-ui\Microsoft.iOS.dll")) -and (Test-Path $baseCleanIpa)) {
+# .NET/Cecil do not normalize Windows separators on Unix. Share the same native paths
+# for extraction and resolution; allow the legally supplied base IPA to live elsewhere.
+$cleanUiDir = Split-Path $srcMG -Parent
+$repoParent = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$baseCleanIpa = if ($env:GARDEN_BASE_IPA) { $env:GARDEN_BASE_IPA } else { Join-Path $repoParent 'SVE-iOS/Stardew-Valley-Base-Clean-UI.ipa' }
+$requiredRefs = @('System.Private.CoreLib.dll', 'System.Runtime.InteropServices.dll', 'Microsoft.iOS.dll')
+$missingRefs = @($requiredRefs | Where-Object { !(Test-Path (Join-Path $cleanUiDir $_)) })
+if ($missingRefs.Count -gt 0 -and (Test-Path $baseCleanIpa)) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $z = [System.IO.Compression.ZipFile]::OpenRead($baseCleanIpa)
     try {
-        foreach ($needDll in @("System.Private.CoreLib.dll", "System.Runtime.InteropServices.dll", "Microsoft.iOS.dll")) {
-            $dstDll = Join-Path "$env:TEMP\sdv-clean-ui" $needDll
+        foreach ($needDll in $missingRefs) {
+            $dstDll = Join-Path $cleanUiDir $needDll
             if (!(Test-Path $dstDll)) {
                 $ze = $z.GetEntry("Payload/SDViOS.app/$needDll")
                 if ($ze) { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($ze, $dstDll, $true) }
@@ -2140,9 +2145,10 @@ if ((!(Test-Path "$env:TEMP\sdv-clean-ui\System.Private.CoreLib.dll") -or !(Test
         }
     } finally { $z.Dispose() }
 }
-$res.AddSearchDirectory("$env:TEMP\sdv-clean-ui")
-if (Test-Path "$env:TEMP\sdv-refs") {
-    $res.AddSearchDirectory("$env:TEMP\sdv-refs")
+$res.AddSearchDirectory($cleanUiDir)
+$refsDir = Join-Path $env:TEMP 'sdv-refs'
+if (Test-Path $refsDir) {
+    $res.AddSearchDirectory($refsDir)
 }
 $rp.AssemblyResolver = $res
 $mgAsm = [Mono.Cecil.AssemblyDefinition]::ReadAssembly($srcMG, $rp)

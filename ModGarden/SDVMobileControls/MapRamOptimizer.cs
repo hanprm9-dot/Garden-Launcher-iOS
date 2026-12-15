@@ -40,11 +40,6 @@ namespace SDVMobileControls
         private readonly string _pruneFlagPath;
         private readonly string _gcFlagPath;
 
-        // Track pure Pathoschild.ContentPatcher content packs (zero C# code -> safe to prune dead copies)
-        private readonly HashSet<string> _cpPackNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private readonly List<string> _cpPackDirs = new List<string>();
-        private bool _cpPacksScanned;
-
         // Track every TileSheet.ImageSource ever observed + LRU warp sequence
         private readonly HashSet<string> _knownTileSheetKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, long> _lastUsedSeq = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
@@ -63,8 +58,6 @@ namespace SDVMobileControls
         private FieldInfo _fBaseDisposables;
         private FieldInfo _fContentManagers;
         private FieldInfo _fVanillaContentMgr;
-        private FieldInfo _fModName;
-        private PropertyInfo _pFullRootDir;
         private FieldInfo _fMgLoadedAssets;
         private FieldInfo _fMgDisposableAssets;
         private FieldInfo _fTileSheetTextures;
@@ -84,12 +77,10 @@ namespace SDVMobileControls
 
         public void OnGameLaunched()
         {
-            ScanContentPatcherPacks();
         }
 
         public void OnSaveLoaded()
         {
-            ScanContentPatcherPacks();
             RecordCurrentMapTileSheets();
             EnsureCriticalTexturesIntact(Game1.currentLocation);
         }
@@ -268,6 +259,15 @@ namespace SDVMobileControls
         {
             if (!Context.IsWorldReady || Game1.content == null)
                 return 0;
+            if (reloadAll && (invalidatedNormKeys == null || invalidatedNormKeys.Count == 0))
+            {
+                MethodInfo portraitGetter = typeof(NPC).GetProperty("Portrait", BindingFlags.Instance | BindingFlags.Public)?.GetGetMethod(true);
+                if (ModEntry.HasExternalHarmonyPatches(portraitGetter))
+                {
+                    _monitor?.Log($"[PortraitSync:{reason}] Skipping bulk portrait reset (external Harmony mod patches NPC.Portrait).", LogLevel.Trace);
+                    return 0;
+                }
+            }
             if (!EnsureReflection(Game1.content) || _fNpcPortrait == null)
                 return 0;
 
@@ -469,55 +469,6 @@ namespace SDVMobileControls
             return count;
         }
 
-        private static bool IsProtectedContentPack(string uid, string name)
-        {
-            string combined = ((uid ?? "") + " " + (name ?? "")).ToLowerInvariant();
-            return combined.Contains("vietnam") ||
-                   combined.Contains("viethoa") ||
-                   combined.Contains("việt") ||
-                   combined.Contains("translation") ||
-                   combined.Contains("portrait") ||
-                   combined.Contains("anime") ||
-                   combined.Contains("seasonal") ||
-                   combined.Contains("character") ||
-                   combined.Contains("outfit") ||
-                   combined.Contains("font");
-        }
-
-        private void ScanContentPatcherPacks()
-        {
-            if (_cpPacksScanned || _helper?.ModRegistry == null)
-                return;
-            _cpPacksScanned = true;
-            try
-            {
-                foreach (IModInfo mod in _helper.ModRegistry.GetAll())
-                {
-                    if (mod == null || !mod.IsContentPack)
-                        continue;
-                    string packFor = mod.Manifest?.ContentPackFor?.UniqueID;
-                    if (!string.Equals(packFor, "Pathoschild.ContentPatcher", StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    if (IsProtectedContentPack(mod.Manifest?.UniqueID, mod.Manifest?.Name))
-                        continue;
-                    if (!string.IsNullOrEmpty(mod.Manifest.Name))
-                        _cpPackNames.Add(mod.Manifest.Name);
-                    // Also capture DirectoryPath via reflection on ModMetadata if available
-                    try
-                    {
-                        PropertyInfo pDir = mod.GetType().GetProperty("DirectoryPath", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                        string dir = pDir?.GetValue(mod) as string;
-                        if (!string.IsNullOrEmpty(dir))
-                            _cpPackDirs.Add(NormalizeDir(dir));
-                    }
-                    catch { }
-                }
-                if (_cpPackNames.Count > 0)
-                    _monitor?.Log($"[MapRamOptimizer] Ready (tracking {_cpPackNames.Count} Content Patcher packs).", LogLevel.Debug);
-            }
-            catch { }
-        }
-
         private void RecordCurrentMapTileSheets()
         {
             if (Game1.currentLocation != null)
@@ -566,7 +517,6 @@ namespace SDVMobileControls
                     _fCoordinator = bcmType.GetField("Coordinator", any);
                     _fCacheObj = bcmType.GetField("Cache", any);
                     _fBaseDisposables = bcmType.GetField("BaseDisposableReferences", any);
-                    _pFullRootDir = bcmType.GetProperty("FullRootDirectory", any);
 
                     if (_fCacheObj != null)
                         _fCacheDict = _fCacheObj.FieldType.GetField("Cache", any);
@@ -575,11 +525,6 @@ namespace SDVMobileControls
                         _fContentManagers = _fCoordinator.FieldType.GetField("ContentManagers", any);
                         _fVanillaContentMgr = _fCoordinator.FieldType.GetField("VanillaContentManager", any);
                     }
-
-                    Assembly smapiAsm = bcmType.Assembly;
-                    Type mcmType = smapiAsm.GetType("StardewModdingAPI.Framework.ContentManagers.ModContentManager");
-                    if (mcmType != null)
-                        _fModName = mcmType.GetField("ModName", any);
                 }
 
                 _fMgLoadedAssets = typeof(ContentManager).GetField("loadedAssets", any);
@@ -815,7 +760,7 @@ namespace SDVMobileControls
                         protectedTex.Add(t);
                 }
 
-                // 3. Collect final set of off-screen map/portrait Texture2Ds to evict from SMAPI caches.
+                // 3. Collect final set of off-screen map tilesheet Texture2Ds to evict from SMAPI caches.
                 //    CRITICAL iOS OpenGL ES + Shader Mod Safety (SDV-Radiance, DynamicReflections, etc.):
                 //    Never call tex.Dispose() eagerly on shared GameContentManager textures because C# rendering
                 //    mods cache Texture2D references loaded from Game1.content (e.g., ShadowRenderer._textureCache
@@ -823,10 +768,8 @@ namespace SDVMobileControls
                 //    samples as solid opaque black (0,0,0,1) blocks!
                 //    Instead: unlink them from all SMAPI/MonoGame/xTile caches so .NET GC collects unreferenced
                 //    textures and MonoGame's GraphicsResource finalizer safely calls GraphicsDevice.DisposeTexture()
-                //    ONLY once zero mods hold a reference. Pure Content Patcher (0% C# code) dead copies still
-                //    dispose immediately for instant VRAM reclamation.
+                //    ONLY once zero mods hold a reference.
                 var toUnlink = new HashSet<Texture2D>(ReferenceComparer.Instance);
-                var toImmediateDispose = new HashSet<Texture2D>(ReferenceComparer.Instance);
                 for (int i = 0; i < candidates.Count; i++)
                 {
                     var c = candidates[i];
@@ -933,8 +876,6 @@ namespace SDVMobileControls
                                         {
                                             if (ch.IsVillager && !ch.portraitOverridden)
                                                 _fNpcPortrait.SetValue(ch, null);
-                                            else
-                                                toImmediateDispose.Remove(pt);
                                         }
                                     }
                                 }
@@ -946,40 +887,23 @@ namespace SDVMobileControls
                     // Clean VanillaContentManager.loadedAssets / disposableAssets if present
                     PurgeFromMonoGameContentManager(_fVanillaContentMgr?.GetValue(coordinator), toUnlink);
 
-                    // 6. Immediately dispose ONLY pure Content Patcher dead copies (0% C# references);
-                    //    shared GameContentManager textures are freed safely via GC finalizer ONLY when
-                    //    no C# mod (e.g., SDV-Radiance / DynamicReflections) still references them!
-                    long bytesImmediate = 0;
+                    // 6. Account unlinked off-screen tilesheet textures (freed safely via MonoGame GC finalizer
+                    //    ONLY when no C# mod such as SDV-Radiance / DynamicReflections still references them).
                     long bytesGcCandidate = 0;
-                    int disposedCount = 0;
                     int unlinkedCount = 0;
                     foreach (Texture2D tex in toUnlink)
                     {
                         if (tex == null || tex.IsDisposed)
                             continue;
                         long texBytes = (long)tex.Width * tex.Height * 4L;
-                        if (toImmediateDispose.Contains(tex))
-                        {
-                            try
-                            {
-                                tex.Dispose();
-                                bytesImmediate += texBytes;
-                                disposedCount++;
-                            }
-                            catch { }
-                        }
-                        else
-                        {
-                            bytesGcCandidate += texBytes;
-                            unlinkedCount++;
-                        }
+                        bytesGcCandidate += texBytes;
+                        unlinkedCount++;
                     }
 
-                    if (disposedCount > 0 || unlinkedCount > 0)
+                    if (unlinkedCount > 0)
                     {
-                        double mbImm = bytesImmediate / (1024.0 * 1024.0);
                         double mbGc = bytesGcCandidate / (1024.0 * 1024.0);
-                        _monitor?.Log($"[MapRamOptimizer] ({reason}) Freed {disposedCount} CP textures ({mbImm:F1} MB) + unlinked {unlinkedCount} off-screen textures ({mbGc:F1} MB GC-safe).", LogLevel.Info);
+                        _monitor?.Log($"[MapRamOptimizer] ({reason}) Unlinked {unlinkedCount} off-screen tilesheet textures ({mbGc:F1} MB GC-safe).", LogLevel.Info);
 
                         if (runGc && blockingGc)
                         {
@@ -989,7 +913,7 @@ namespace SDVMobileControls
                             }
                             catch { }
                         }
-                        else if (runGc || (bytesImmediate + bytesGcCandidate) >= 24L * 1024L * 1024L)
+                        else if (runGc || bytesGcCandidate >= 24L * 1024L * 1024L)
                         {
                             try
                             {
@@ -1075,30 +999,6 @@ namespace SDVMobileControls
             catch { }
         }
 
-        private bool IsContentPatcherPackManager(object modContentMgr)
-        {
-            if (modContentMgr == null || (_cpPackNames.Count == 0 && _cpPackDirs.Count == 0))
-                return false;
-            try
-            {
-                string modName = _fModName?.GetValue(modContentMgr) as string;
-                if (!string.IsNullOrEmpty(modName) && _cpPackNames.Contains(modName))
-                    return true;
-                string rootDir = _pFullRootDir?.GetValue(modContentMgr) as string;
-                if (!string.IsNullOrEmpty(rootDir))
-                {
-                    string nd = NormalizeDir(rootDir);
-                    for (int i = 0; i < _cpPackDirs.Count; i++)
-                    {
-                        if (string.Equals(nd, _cpPackDirs[i], StringComparison.OrdinalIgnoreCase))
-                            return true;
-                    }
-                }
-            }
-            catch { }
-            return false;
-        }
-
         private bool IsEvictableAssetKey(string normKey, HashSet<string> activeKeys, HashSet<string> activeBasenames, bool prunePortraits)
         {
             if (string.IsNullOrEmpty(normKey))
@@ -1133,7 +1033,6 @@ namespace SDVMobileControls
                 normKey.IndexOf("sound", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 normKey.IndexOf("wave", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 normKey.IndexOf("music", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                normKey.IndexOf("minhhien", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 normKey.IndexOf("smallfont", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 normKey.IndexOf("dialoguefont", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 normKey.IndexOf("spritefont", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -1175,10 +1074,9 @@ namespace SDVMobileControls
                  normKey.IndexOf("_mountain", StringComparison.OrdinalIgnoreCase) >= 0))
                 return false;
 
-            // Must be a known map tilesheet or under Maps/
-            bool isMapSheet = normKey.StartsWith("maps/", StringComparison.OrdinalIgnoreCase) ||
-                              _knownTileSheetKeys.Contains(normKey);
-            if (!isMapSheet)
+            // Strictly evict ONLY verified xTile.Tiles.TileSheet keys observed on visited maps
+            // (never evict arbitrary mod UI/minimap/sprite assets merely placed under Maps/).
+            if (!_knownTileSheetKeys.Contains(normKey))
                 return false;
 
             // Never evict anything used by the current location's map!
@@ -1216,11 +1114,6 @@ namespace SDVMobileControls
             if (string.IsNullOrEmpty(norm)) return string.Empty;
             int idx = norm.LastIndexOf('/');
             return idx >= 0 ? norm.Substring(idx + 1) : norm;
-        }
-
-        private static string NormalizeDir(string dir)
-        {
-            return (dir ?? string.Empty).Replace('\\', '/').TrimEnd('/');
         }
 
         private static Type FindBaseTypeNamed(Type t, string simpleName)

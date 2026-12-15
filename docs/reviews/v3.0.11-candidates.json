@@ -1,0 +1,53 @@
+[
+  {
+    "file": "Garden-Launcher-3.0.11-JIT-iOS16-27.ipa",
+    "bytes": 27095109,
+    "sha256": "a5830ad6988eea3a3d469fb37511075bb26e8fe12f08a608c2ffbf58a83cb06e",
+    "bundle": "com.gardenlauncher.sdvios.jit",
+    "minOS": "16.0",
+    "scene": true,
+    "native_fingerprints": 0,
+    "managed_sha256": {
+      "v3-host.dll": "c12a95c917eaed7f0e3416cc8fa829bdd02f470d1b28ac9a897b4b503d35d774",
+      "v3-monogame.dll": "048179ff53d55a068e7bbfdf7b1ee05d570c274360f49814910cb23f00128c11",
+      "v3-0Harmony.dll": "2b31e3433e56a3333e8a5c3820727a597045c3d8d423113fdd572da9be5a87e2",
+      "v3-MonoMod.Common.dll": "c6b71a54ac7622d3bcd1435cb74fb569196baee964880ffbc843d24570c9b696",
+      "v3-touch.dll": "53eed3cebb6641810090af21d26b869785a43a2560b7fe50556305f7a77ddf76",
+      "SDVMobileControls.dll": "5d192fe7cb445f304f59ec66fc1c0303cc7a1a982e7c20ad0d4d461a6ad4d479"
+    }
+  },
+  {
+    "file": "Garden-Launcher-3.0.11-iOS14-15.ipa",
+    "bytes": 25544374,
+    "sha256": "1d4e10a97faf2002adc1fe4c560f4e1fcfc36eb73995e490cf5648b438018ead",
+    "bundle": "com.gardenlauncher.sdvios",
+    "minOS": "14.0",
+    "scene": false,
+    "native_fingerprints": 6,
+    "managed_sha256": {
+      "v3-host.dll": "c12a95c917eaed7f0e3416cc8fa829bdd02f470d1b28ac9a897b4b503d35d774",
+      "v3-monogame.dll": "048179ff53d55a068e7bbfdf7b1ee05d570c274360f49814910cb23f00128c11",
+      "v3-0Harmony.dll": "2b31e3433e56a3333e8a5c3820727a597045c3d8d423113fdd572da9be5a87e2",
+      "v3-MonoMod.Common.dll": "c6b71a54ac7622d3bcd1435cb74fb569196baee964880ffbc843d24570c9b696",
+      "v3-touch.dll": "53eed3cebb6641810090af21d26b869785a43a2560b7fe50556305f7a77ddf76",
+      "SDVMobileControls.dll": "5d192fe7cb445f304f59ec66fc1c0303cc7a1a982e7c20ad0d4d461a6ad4d479"
+    }
+  },
+  {
+    "file": "Garden-Launcher-3.0.11-iOS16-27.ipa",
+    "bytes": 25544402,
+    "sha256": "52c9d470b5ad130c536bd2ae8fc77c125cb59b2a9db35c10ba600ce3232e6bf0",
+    "bundle": "com.gardenlauncher.sdvios",
+    "minOS": "16.0",
+    "scene": true,
+    "native_fingerprints": 6,
+    "managed_sha256": {
+      "v3-host.dll": "c12a95c917eaed7f0e3416cc8fa829bdd02f470d1b28ac9a897b4b503d35d774",
+      "v3-monogame.dll": "048179ff53d55a068e7bbfdf7b1ee05d570c274360f49814910cb23f00128c11",
+      "v3-0Harmony.dll": "2b31e3433e56a3333e8a5c3820727a597045c3d8d423113fdd572da9be5a87e2",
+      "v3-MonoMod.Common.dll": "c6b71a54ac7622d3bcd1435cb74fb569196baee964880ffbc843d24570c9b696",
+      "v3-touch.dll": "53eed3cebb6641810090af21d26b869785a43a2560b7fe50556305f7a77ddf76",
+      "SDVMobileControls.dll": "5d192fe7cb445f304f59ec66fc1c0303cc7a1a982e7c20ad0d4d461a6ad4d479"
+    }
+  }
+]

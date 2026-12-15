@@ -687,7 +687,74 @@ namespace SDVMobileControls
             if (_fnForwardInput != null) _fnForwardInput(); else _forwardInputToGame?.Invoke(pad, null);
         }
 
-        public void ApplyInputWithMouse(object pad, Vector2 stick, bool btnX, bool btnA, bool btnMenu, Point? mousePos, bool mouseLeftDown, bool mouseRightDown = false, int rawW = 0, int rawH = 0)
+        private static bool _scrollMouseFieldsResolved;
+        private static FieldInfo _scrollInputMouseField;
+        private static FieldInfo _scrollSInputMouseField;
+        private static FieldInfo _scrollPrimaryWindowField;
+        private static FieldInfo _scrollWindowMouseField;
+        private static PropertyInfo _scrollWindowMouseProp;
+        private static bool _scrollWindowMemberResolved;
+        private static int _touchScrollWheelValue;
+
+        internal static int TouchScrollWheelValue => _touchScrollWheelValue;
+
+        public static void InjectTouchScrollWheelDelta(int scrollWheelDelta, Point? mousePos)
+        {
+            SyncTouchScrollWheelState(scrollWheelDelta, mousePos);
+        }
+
+        private static void SyncTouchScrollWheelState(int scrollWheelDelta, Point? mousePos)
+        {
+            if (scrollWheelDelta == 0 && _touchScrollWheelValue == 0)
+                return;
+            if (scrollWheelDelta != 0)
+                _touchScrollWheelValue += scrollWheelDelta;
+            try
+            {
+                var inp = StardewValley.Game1.input;
+                if (inp == null)
+                    return;
+                if (!_scrollMouseFieldsResolved)
+                {
+                    _scrollMouseFieldsResolved = true;
+                    const BindingFlags bf = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                    _scrollInputMouseField = typeof(StardewValley.InputState).GetField("_currentMouseState", bf);
+                    _scrollSInputMouseField = inp.GetType().GetField("<MouseState>k__BackingField", bf);
+                    _scrollPrimaryWindowField = typeof(Mouse).GetField("PrimaryWindow", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                }
+                MouseState cur = _scrollInputMouseField?.GetValue(inp) is MouseState cm ? cm : inp.GetMouseState();
+                int mx = mousePos.HasValue ? mousePos.Value.X : cur.X;
+                int my = mousePos.HasValue ? mousePos.Value.Y : cur.Y;
+                MouseState next = new MouseState(
+                    mx, my, _touchScrollWheelValue,
+                    cur.LeftButton, cur.MiddleButton, cur.RightButton, cur.XButton1, cur.XButton2);
+                _scrollInputMouseField?.SetValue(inp, next);
+                _scrollSInputMouseField?.SetValue(inp, next);
+
+                if (_scrollPrimaryWindowField != null)
+                {
+                    object win = _scrollPrimaryWindowField.GetValue(null);
+                    if (win != null)
+                    {
+                        if (!_scrollWindowMemberResolved)
+                        {
+                            _scrollWindowMemberResolved = true;
+                            Type wt = win.GetType();
+                            const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                            _scrollWindowMouseField = wt.GetField("MouseState", any);
+                            _scrollWindowMouseProp = wt.GetProperty("MouseState", any);
+                        }
+                        if (_scrollWindowMouseField != null)
+                            _scrollWindowMouseField.SetValue(win, next);
+                        else if (_scrollWindowMouseProp != null && _scrollWindowMouseProp.CanWrite)
+                            _scrollWindowMouseProp.SetValue(win, next);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public void ApplyInputWithMouse(object pad, Vector2 stick, bool btnX, bool btnA, bool btnMenu, Point? mousePos, bool mouseLeftDown, bool mouseRightDown = false, int rawW = 0, int rawH = 0, int scrollWheelDelta = 0)
         {
             if (pad == null) return;
             EnsurePadDelegates(pad);
@@ -713,6 +780,8 @@ namespace SDVMobileControls
                 if (_fnResetSimMouse != null) _fnResetSimMouse(); else _resetSimulatedMouse?.Invoke(pad, null);
             }
             if (_fnForwardInput != null) _fnForwardInput(); else _forwardInputToGame?.Invoke(pad, null);
+            if (scrollWheelDelta != 0 || _touchScrollWheelValue != 0)
+                SyncTouchScrollWheelState(scrollWheelDelta, mousePos);
         }
 
         public void DrawCenteredString(SpriteBatch sb, Texture2D pixel, string text, Rectangle rect, Color color, int scale)

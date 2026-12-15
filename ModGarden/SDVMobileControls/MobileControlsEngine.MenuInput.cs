@@ -2004,15 +2004,44 @@ namespace SDVMobileControls
                 return false;
             if (_modTouchState != ModTouchState.None || _simMouseLeftPulseFrames > 0 || _simMouseRightPulseFrames > 0)
                 return true;
+
+            int tabStripBottom = gm.yPositionOnScreen + 64;
+            if (gm.tabs != null && gm.tabs.Count > 0)
+            {
+                int maxTabBottom = int.MinValue;
+                for (int t = 0; t < gm.tabs.Count; t++)
+                {
+                    var tab = gm.tabs[t];
+                    if (tab != null && tab.bounds.Height > 0 && tab.bounds.Bottom > maxTabBottom)
+                        maxTabBottom = tab.bounds.Bottom;
+                }
+                if (maxTabBottom > int.MinValue)
+                    tabStripBottom = maxTabBottom;
+            }
+
             for (int i = 0; i < touches.Count; i++)
             {
                 Point ui = ViewportToUi(MapRawToViewport(touches[i].Position));
                 // Keep top tab strip & upper-right close button on vanilla GameMenu; route page interior to 3rd-party mouse bridge!
-                if (ui.Y >= gm.yPositionOnScreen + 64 &&
-                    (gm.upperRightCloseButton == null || !gm.upperRightCloseButton.containsPoint(ui.X, ui.Y)))
+                if (gm.upperRightCloseButton != null && gm.upperRightCloseButton.containsPoint(ui.X, ui.Y))
+                    continue;
+                bool onTab = false;
+                if (gm.tabs != null)
                 {
-                    return true;
+                    for (int t = 0; t < gm.tabs.Count; t++)
+                    {
+                        var tab = gm.tabs[t];
+                        if (tab != null && tab.containsPoint(ui.X, ui.Y))
+                        {
+                            onTab = true;
+                            break;
+                        }
+                    }
                 }
+                if (onTab)
+                    continue;
+                if (ui.Y >= tabStripBottom)
+                    return true;
             }
             return false;
         }
@@ -2302,13 +2331,14 @@ namespace SDVMobileControls
         /// SpaceCore, CJB Cheats/ItemSpawner, Lookup Anything, Chests Anywhere, Better Game Menu, StardewUI, etc.).
         /// Drives TouchVirtualPad.SimulatedMousePosition in EXACT RAW BackBuffer pixels (matching Game1.getMouseX = X / uiScale)
         /// and distinguishes Tap (1-frame MouseLeft pulse), Horizontal Slider/Scrollbar Drag (held MouseLeft),
-        /// Vertical Swipe Scroll (receiveScrollWheelAction + SpaceShared.UI.Dropdown scroll), and Long-Press Right-Click!
+        /// Vertical Swipe Scroll (real MouseState.ScrollWheelValue delta for Game1 &amp; SMAPI MouseWheelScrolled), and Long-Press Right-Click!
         /// </summary>
         private void UpdateThirdPartyModMenu(object pad, IClickableMenu modMenu, TouchCollection touches, double nowSec)
         {
             Point? outPos = _lastMenuMouseRaw;
             bool outLeft = false;
             bool outRight = false;
+            int outScrollWheelDelta = 0;
 
             // 1. Drain any queued 1-frame tap click pulse cleanly
             if (_simMouseLeftPulseFrames > 0)
@@ -2404,21 +2434,11 @@ namespace SDVMobileControls
                     {
                         _menuTapAccumY += dy;
                         float step = Math.Max(22f, _vpH * 0.036f);
-                        if (Math.Abs(_menuTapAccumY) >= step)
-                        {
-                            // Bug #17: Sync vanilla mouse position BEFORE calling receiveScrollWheelAction so multi-pane
-                            // mod UIs (StardewUI, GMCM, Lookup Anything) hit-test the exact finger coordinates on tick 1!
-                            SyncVanillaMouse(vp, false);
-                            try { Game1.lastCursorMotionWasMouse = true; } catch { }
-                        }
                         while (Math.Abs(_menuTapAccumY) >= step)
                         {
                             int wheel = _menuTapAccumY > 0 ? 120 : -120;
                             _menuTapAccumY -= Math.Sign(_menuTapAccumY) * step;
-                            if (!TryScrollActiveModDropdown(modMenu, wheel))
-                            {
-                                try { modMenu.receiveScrollWheelAction(wheel); } catch { }
-                            }
+                            outScrollWheelDelta += wheel;
                         }
                         outPos = rawPt;
                         outLeft = false;
@@ -2465,29 +2485,7 @@ namespace SDVMobileControls
                 // Inform Stardew & SMAPI mods that cursor is mouse-driven (so GMCM/SpaceCore/LookupAnything never snap back to gamepad!)
                 try { Game1.lastCursorMotionWasMouse = true; } catch { }
             }
-            EnsureBridge(pad)?.ApplyInputWithMouse(pad, Vector2.Zero, false, false, false, outPos, outLeft, outRight, _rawW, _rawH);
-        }
-
-        private static bool TryScrollActiveModDropdown(IClickableMenu modMenu, int wheel)
-        {
-            if (modMenu == null) return false;
-            try
-            {
-                var ddType = modMenu.GetType().Assembly.GetType("SpaceShared.UI.Dropdown", false);
-                if (ddType == null) return false;
-                const System.Reflection.BindingFlags stat = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-                object active = ddType.GetField("ActiveDropdown", stat)?.GetValue(null)
-                             ?? ddType.GetProperty("ActiveDropdown", stat)?.GetValue(null);
-                if (active == null) return false;
-                var m = ddType.GetMethod("ReceiveScrollWheelAction", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
-                if (m != null)
-                {
-                    m.Invoke(active, new object[] { wheel });
-                    return true;
-                }
-            }
-            catch { }
-            return false;
+            EnsureBridge(pad)?.ApplyInputWithMouse(pad, Vector2.Zero, false, false, false, outPos, outLeft, outRight, _rawW, _rawH, outScrollWheelDelta);
         }
 
         private static bool CanLongPressRightClick(IClickableMenu menu)
@@ -2544,6 +2542,10 @@ namespace SDVMobileControls
         private static bool TryClickExpandedChestSideButton(ItemGrabMenu grab, Point ui)
         {
             if (grab == null) return false;
+            // Never expand vanilla side-button hitboxes on modded/Harmony-patched chests (e.g. Better Chests, Chests Anywhere, Expanded Storage)
+            // so mod buttons placed adjacent to Fill Stacks / Organize / Color Picker are never stolen!
+            if (MobileInventoryShopHelper.IsChestMenuModdedOrPatched(grab))
+                return false;
             // Never steal taps meant for open Chest Color Picker swatches!
             if (grab.chestColorPicker != null && grab.chestColorPicker.visible && grab.chestColorPicker.isWithinBounds(ui.X, ui.Y))
                 return false;
@@ -2558,6 +2560,27 @@ namespace SDVMobileControls
                 grab.junimoNoteIcon,
                 grab.shippingBin ? grab.lastShippedHolder : null
             };
+            // Never hijack a tap that lands directly inside any other visible clickable component!
+            if (grab.allClickableComponents != null)
+            {
+                for (int i = 0; i < grab.allClickableComponents.Count; i++)
+                {
+                    var cc = grab.allClickableComponents[i];
+                    if (cc == null || !cc.visible || cc.bounds.Width <= 0 || cc.bounds.Height <= 0) continue;
+                    if (!cc.bounds.Contains(ui)) continue;
+                    bool isTargetBtn = false;
+                    for (int b = 0; b < btns.Length; b++)
+                    {
+                        if (ReferenceEquals(btns[b], cc))
+                        {
+                            isTargetBtn = true;
+                            break;
+                        }
+                    }
+                    if (!isTargetBtn)
+                        return false;
+                }
+            }
             ClickableComponent best = null;
             float bestDistSq = float.MaxValue;
             for (int i = 0; i < btns.Length; i++)

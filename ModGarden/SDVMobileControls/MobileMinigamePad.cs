@@ -68,18 +68,17 @@ namespace SDVMobileControls
             // Inside Fair FishingGame, if BobberBar menu is active, yield completely to BobberBar touch!
             if (Game1.activeClickableMenu is BobberBar) return ArcadeKind.None;
 
-            string name = mg.GetType().Name;
-            if (name.IndexOf("AbigailGame", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (mg is StardewValley.Minigames.AbigailGame)
                 return ArcadeKind.PrairieKing;
-            if (name.IndexOf("MineCart", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (mg is StardewValley.Minigames.MineCart)
                 return ArcadeKind.JunimoKart;
-            if (name.IndexOf("CraneGame", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (mg is StardewValley.Minigames.CraneGame)
                 return ArcadeKind.CraneGame;
-            if (name.IndexOf("TargetGame", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (mg is StardewValley.Minigames.TargetGame)
                 return ArcadeKind.TargetGame;
-            if (name.IndexOf("FishingGame", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (mg is StardewValley.Minigames.FishingGame)
                 return ArcadeKind.FishingGame;
-            if (name.IndexOf("Darts", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (mg is StardewValley.Minigames.Darts)
                 return ArcadeKind.Darts;
             return ArcadeKind.None;
         }

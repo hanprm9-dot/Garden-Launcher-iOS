@@ -953,11 +953,10 @@ namespace SDVMobileControls
                     }
                 }
 
-                // Bug #13: For 1x purchases OR custom mod shops/currencies, route through ShopMenu.receiveLeftClick
-                // so Harmony patches on ShopMenu.receiveLeftClick & custom currency handlers execute properly!
+                // Bug #13 + v3.0.11: For 1x purchases OR custom/Harmony-patched shops/currencies, route through ShopMenu.receiveLeftClick
+                // so Harmony patches on ShopMenu.receiveLeftClick / tryToPurchaseItem & custom currency handlers execute properly!
                 bool knownVanillaCurrency = IsKnownVanillaShopCurrency(shop.currency);
-                bool isVanillaShopType = shop.GetType().Assembly == typeof(Game1).Assembly;
-                bool useNativeReceiveClick = (_popupQty <= 1) || !knownVanillaCurrency || !isVanillaShopType;
+                bool useNativeReceiveClick = (_popupQty <= 1) || !knownVanillaCurrency || IsShopMenuModdedOrPatched(shop);
 
                 if (useNativeReceiveClick)
                 {
@@ -1049,6 +1048,7 @@ namespace SDVMobileControls
                     _popupCraftPage.heldItem = null;
                 }
 
+                bool useNativeCraftClick = IsCraftingPageModdedOrPatched(_popupCraftPage);
                 int craftedAny = 0;
                 for (int c = 0; c < _popupQty; c++)
                 {
@@ -1072,7 +1072,9 @@ namespace SDVMobileControls
 
                     try
                     {
-                        if (CraftClickRecipeMethod != null)
+                        if (useNativeCraftClick)
+                            _popupCraftPage.receiveLeftClick(_popupCraftBtn.bounds.Center.X, _popupCraftBtn.bounds.Center.Y, c == 0);
+                        else if (CraftClickRecipeMethod != null)
                             CraftClickRecipeMethod.Invoke(_popupCraftPage, new object[] { _popupCraftBtn, c == 0 });
                     }
                     catch { break; }
@@ -1749,31 +1751,63 @@ namespace SDVMobileControls
             try { Game1.playSound("smallSelect"); } catch { }
         }
 
-        private static bool _chestModChecked;
-        private static bool _hasBetterChestsOrStorageMod;
+        private static readonly MethodInfo ItemGrabReceiveLeftClickMethod =
+            typeof(ItemGrabMenu).GetMethod(nameof(ItemGrabMenu.receiveLeftClick), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(int), typeof(int), typeof(bool) }, null);
+        private static readonly MethodInfo ChestGrabFromInvMethod =
+            typeof(StardewValley.Objects.Chest).GetMethod(nameof(StardewValley.Objects.Chest.grabItemFromInventory), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(Item), typeof(Farmer) }, null);
+        private static readonly MethodInfo ChestGrabFromChestMethod =
+            typeof(StardewValley.Objects.Chest).GetMethod(nameof(StardewValley.Objects.Chest.grabItemFromChest), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(Item), typeof(Farmer) }, null);
+        private static readonly MethodInfo InventoryMenuLeftClickMethod =
+            typeof(InventoryMenu).GetMethod(nameof(InventoryMenu.leftClick), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(int), typeof(int), typeof(Item), typeof(bool) }, null);
+        private static readonly MethodInfo ShopReceiveLeftClickMethod =
+            typeof(ShopMenu).GetMethod(nameof(ShopMenu.receiveLeftClick), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(int), typeof(int), typeof(bool) }, null);
+        private static readonly MethodInfo CraftReceiveLeftClickMethod =
+            typeof(CraftingPage).GetMethod(nameof(CraftingPage.receiveLeftClick), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(int), typeof(int), typeof(bool) }, null);
 
-        private static bool HasChestUiMod()
+        private static bool HasExternalChestPatches() =>
+            ModEntry.HasExternalHarmonyPatches(ItemGrabReceiveLeftClickMethod) ||
+            ModEntry.HasExternalHarmonyPatches(ChestGrabFromInvMethod) ||
+            ModEntry.HasExternalHarmonyPatches(ChestGrabFromChestMethod) ||
+            ModEntry.HasExternalHarmonyPatches(InventoryMenuLeftClickMethod);
+
+        internal static bool IsChestMenuModdedOrPatched(ItemGrabMenu grab)
         {
-            if (_chestModChecked)
-                return _hasBetterChestsOrStorageMod;
-            _chestModChecked = true;
+            if (grab == null) return false;
             try
             {
-                foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies())
-                {
-                    string n = a.GetName()?.Name;
-                    if (string.IsNullOrEmpty(n)) continue;
-                    if (n.IndexOf("BetterChests", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        n.IndexOf("ExpandedStorage", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        n.IndexOf("ConvenientInventory", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        _hasBetterChestsOrStorageMod = true;
-                        break;
-                    }
-                }
+                if (grab.GetType().Assembly != typeof(Game1).Assembly)
+                    return true;
+                if (grab.ItemsToGrabMenu != null && grab.ItemsToGrabMenu.GetType().Assembly != typeof(Game1).Assembly)
+                    return true;
+                return HasExternalChestPatches();
             }
-            catch { }
-            return _hasBetterChestsOrStorageMod;
+            catch { return false; }
+        }
+
+        internal static bool IsShopMenuModdedOrPatched(ShopMenu shop)
+        {
+            if (shop == null) return false;
+            try
+            {
+                if (shop.GetType().Assembly != typeof(Game1).Assembly)
+                    return true;
+                return ModEntry.HasExternalHarmonyPatches(ShopReceiveLeftClickMethod) ||
+                       ModEntry.HasExternalHarmonyPatches(ShopTryPurchaseMethod);
+            }
+            catch { return false; }
+        }
+
+        internal static bool IsCraftingPageModdedOrPatched(CraftingPage cp)
+        {
+            if (cp == null) return false;
+            try
+            {
+                if (cp.GetType().Assembly != typeof(Game1).Assembly)
+                    return true;
+                return ModEntry.HasExternalHarmonyPatches(CraftReceiveLeftClickMethod) ||
+                       ModEntry.HasExternalHarmonyPatches(CraftClickRecipeMethod);
+            }
+            catch { return false; }
         }
 
         private static bool ShouldRouteGrabThroughNative(ItemGrabMenu grab, bool fromPlayerToChest)
@@ -1781,19 +1815,14 @@ namespace SDVMobileControls
             if (grab == null) return false;
             try
             {
-                // 1. Modded ItemGrabMenu or modded ItemsToGrabMenu subclass
-                if (grab.GetType().Assembly != typeof(Game1).Assembly)
+                // 1. Modded ItemGrabMenu / ItemsToGrabMenu subclass OR ANY external Harmony patch on chest/inventory methods
+                if (IsChestMenuModdedOrPatched(grab))
                     return true;
-                if (grab.ItemsToGrabMenu != null && grab.ItemsToGrabMenu.GetType().Assembly != typeof(Game1).Assembly)
-                    return true;
-                // 2. Better Chests / Expanded Storage / Convenient Inventory Harmony patches
-                if (HasChestUiMod())
-                    return true;
-                // 3. Non-Chest behaviorFunction (Special Order DropBox with showReceivingMenu==true, Qi bin, Mill, Enricher, mod containers!)
+                // 2. Non-Chest behaviorFunction (Special Order DropBox with showReceivingMenu==true, Qi bin, Mill, Enricher, mod containers!)
                 if (fromPlayerToChest && grab.behaviorFunction != null &&
                     grab.behaviorFunction.Method?.DeclaringType != typeof(StardewValley.Objects.Chest))
                     return true;
-                // 4. Non-Chest behaviorOnItemGrab (Special Order / Quest / Reward / Mod container withdraw callbacks!)
+                // 3. Non-Chest behaviorOnItemGrab (Special Order / Quest / Reward / Mod container withdraw callbacks!)
                 if (!fromPlayerToChest && grab.behaviorOnItemGrab != null &&
                     grab.behaviorOnItemGrab.Method?.DeclaringType != typeof(StardewValley.Objects.Chest))
                     return true;
