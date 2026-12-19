@@ -1,5 +1,5 @@
 // ============================================================================
-// Garden Launcher iOS v3.0.13 — Universal Dual Harmony Engine
+// Garden Launcher iOS v3.0.14 — Universal Dual Harmony Engine
 //   Mode 1 (0% JIT):     Mono 8.0.33 Interpreter Detour via MINT_TIER_ENTER_METHOD
 //                        + Coop GC Unsafe P/Invoke transition
 //                        + Boot-time INTERP_OPT_TIERING disable (0x1005fb248: 0x3f -> 0x2f)
@@ -371,8 +371,8 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         setenv("GARDEN_HARMONY_ENABLED", cfgOn ? "1" : "0", 1);
         setenv("GARDEN_HARMONY_MODE", cfgOn ? "jit" : "off", 1);
         sdvHarmonyLogLine(cfgOn
-            ? "[GardenHarmony v3.0.13] Detected SDViOS_JIT -> ARM64 Native 5-Tier JIT Harmony Engine ACTIVE (atomic B + Family bypass)."
-            : "[GardenHarmony v3.0.13] Detected SDViOS_JIT -> Harmony Engine DISABLED (Safe Mode).");
+            ? "[GardenHarmony v3.0.14] Detected SDViOS_JIT -> ARM64 Native 5-Tier JIT Harmony Engine ACTIVE (atomic B + Family bypass)."
+            : "[GardenHarmony v3.0.14] Detected SDViOS_JIT -> Harmony Engine DISABLED (Safe Mode).");
         return;
     }
 
@@ -433,7 +433,7 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         __atomic_store_n(&gHarmonyMode, 0, __ATOMIC_RELEASE);
         setenv("GARDEN_HARMONY_ENABLED", "0", 1);
         setenv("GARDEN_HARMONY_MODE", "unsupported", 1);
-        sdvHarmonyLogLine("[GardenHarmony v3.0.13] Binary fingerprint did not match orig 0% JIT SDViOS (waiting for JIT registration or staying safe-disabled).");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.14] Binary fingerprint did not match orig 0% JIT SDViOS (waiting for JIT registration or staying safe-disabled).");
         return;
     }
 
@@ -455,7 +455,7 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
         __atomic_store_n(&gHarmonyMode, 0, __ATOMIC_RELEASE);
         setenv("GARDEN_HARMONY_ENABLED", "0", 1);
         setenv("GARDEN_HARMONY_MODE", "off", 1);
-        sdvHarmonyLogLine("[GardenHarmony v3.0.13] 0% JIT Harmony Engine DISABLED by user (Safe Mode).");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.14] 0% JIT Harmony Engine DISABLED by user (Safe Mode).");
         return;
     }
 
@@ -493,7 +493,7 @@ static void sdvInitHarmonyEngineOnBoot(NSString *docsPath) {
 
     char buf[384];
     snprintf(buf, sizeof(buf),
-             "[GardenHarmony v3.0.13] 0%% JIT Mono Interpreter Detour Engine ACTIVE (slide=0x%llx, interp_opt=0x%x tiering=%s, Coop GC Unsafe + Family method/field parity, 0%% RX writes).",
+             "[GardenHarmony v3.0.14] 0%% JIT Mono Interpreter Detour Engine ACTIVE (slide=0x%llx, interp_opt=0x%x tiering=%s, Coop GC Unsafe + Family method/field parity, 0%% RX writes).",
              (unsigned long long)(uintptr_t)foundSlide,
              (unsigned)interpOptAfter,
              (interpOptAfter && !(interpOptAfter & SDV_INTERP_OPT_TIERING_BIT)) ? "OFF" : "ON");
@@ -661,7 +661,7 @@ static int sdvEnsureImethodTransformed(void *im, const char *role) {
         snprintf(gHarmonyLastErr, sizeof(gHarmonyLastErr), "%s transform MonoError(%u): %s",
                  role ? role : "imethod", (unsigned)errCode, (msg && msg[0]) ? msg : "unknown");
         char logBuf[640];
-        snprintf(logBuf, sizeof(logBuf), "[GardenHarmony v3.0.13] ERROR: %s", gHarmonyLastErr);
+        snprintf(logBuf, sizeof(logBuf), "[GardenHarmony v3.0.14] ERROR: %s", gHarmonyLastErr);
         sdvHarmonyLogLine(logBuf);
         if (gFnErrorCleanup) gFnErrorCleanup(errBuf);
         return -4;
@@ -727,7 +727,7 @@ int sdv_harmony_detour(void *orig_method, void *repl_method) {
     } else if (sdvImReadPtr(orig_im, SDV_IM_OFF_METHOD) != orig_method ||
                sdvImReadPtr(repl_im, SDV_IM_OFF_METHOD) != repl_method) {
         snprintf(gHarmonyLastErr, sizeof(gHarmonyLastErr), "InterpMethod ABI self-check failed");
-        sdvHarmonyLogLine("[GardenHarmony v3.0.13] ERROR: InterpMethod ABI self-check failed!");
+        sdvHarmonyLogLine("[GardenHarmony v3.0.14] ERROR: InterpMethod ABI self-check failed!");
         preErr = -5;
     } else if (sdvImReadI32(orig_im, SDV_IM_OFF_CODE_TYPE) == SDV_IM_CODE_COMPILED) {
         // Reject AOT-compiled methods (System.Private.CoreLib.aotdata.arm64) safely

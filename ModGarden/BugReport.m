@@ -596,9 +596,9 @@ static NSData *sdvBuildMultipartBody(
 
     // ---- 2-COLUMN LANDSCAPE SPLIT BODY (Left 58%: Issue Form | Right 42%: Media Grid + Diagnostics) ----
     SDVBugSplitStackView *split = [SDVBugSplitStackView new];
-    split.axis = UILayoutConstraintAxisHorizontal;
+    split.axis = UILayoutConstraintAxisVertical;
     split.spacing = 12.0;
-    split.alignment = UIStackViewAlignmentTop;
+    split.alignment = UIStackViewAlignmentFill;
 
     UIStackView *leftCol = mkVStack(10);
     UIStackView *rightCol = mkVStack(10);
@@ -656,6 +656,8 @@ static NSData *sdvBuildMultipartBody(
     pinAll(_descView, tvWrap, 0);
 
     _descPlaceholder = mkLabel(SDVL(@"Describe when the issue happens, steps to reproduce, or installed mods (min 8 chars)…", @"Ghi rõ lỗi xảy ra lúc nào, bước tái hiện hoặc mod đang dùng (tối thiểu 8 ký tự)…"), 12.5, UIFontWeightRegular, kInkTertiary);
+    _descPlaceholder.translatesAutoresizingMaskIntoConstraints = NO;
+    _descPlaceholder.lineBreakMode = NSLineBreakByWordWrapping;
     _descPlaceholder.userInteractionEnabled = NO;
     [tvWrap addSubview:_descPlaceholder];
     [NSLayoutConstraint activateConstraints:@[
@@ -713,6 +715,7 @@ static NSData *sdvBuildMultipartBody(
     [mediaCard addArrangedSubview:mediaHdr];
 
     _mediaGridRow = mkHStack(7);
+    _mediaGridRow.translatesAutoresizingMaskIntoConstraints = NO;
     _mediaGridRow.distribution = UIStackViewDistributionFillEqually;
     _mediaGridRow.alignment = UIStackViewAlignmentFill;
     [_mediaGridRow.heightAnchor constraintEqualToConstant:78.0].active = YES;
@@ -753,8 +756,8 @@ static NSData *sdvBuildMultipartBody(
     split.leftCol = leftCol;
     split.rightCol = rightCol;
     split.ratioConstraint = [leftCol.widthAnchor constraintEqualToAnchor:rightCol.widthAnchor multiplier:1.38];
-    split.ratioConstraint.priority = UILayoutPriorityDefaultHigh;
-    split.ratioConstraint.active = YES;
+    // Prefer the column ratio over intrinsic text widths when the split is horizontal.
+    split.ratioConstraint.priority = UILayoutPriorityRequired - 1;
     [pane addArrangedSubview:split];
 
     [self rebuildMediaListUI];

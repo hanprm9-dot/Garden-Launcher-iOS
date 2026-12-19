@@ -1,32 +1,32 @@
 {
-  "version": "3.0.13",
-  "build": 30013,
-  "min_ipa_build": 30013,
-  "date": "2026-12-18",
+  "version": "3.0.14",
+  "build": 30014,
+  "min_ipa_build": 30014,
+  "date": "2026-12-19",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.13",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.13/Garden-Launcher-3.0.13-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.13/Garden-Launcher-3.0.13-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.13/Garden-Launcher-3.0.13-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.13/Garden-Launcher-3.0.13-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.13/Garden-Launcher-3.0.13-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.14",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.14/Garden-Launcher-3.0.14-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.14/Garden-Launcher-3.0.14-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.14/Garden-Launcher-3.0.14-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.14/Garden-Launcher-3.0.14-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.14/Garden-Launcher-3.0.14-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "• Chest & Inventory: Fixed item duping, 0-stack ghosts, stuck cursor items, full-backpack ground drops, >72-slot InventorySlice deletion, false rightClick routing, paginated slots, and X1/1/2 mode persistence.",
-    "• ARM64 JIT Harmony IL Sanitizer: Fixed SpaceCore NPC.draw InvalidProgramException via forward ConsumerNeedsInt32 tracing, Pass 2 unary conv.i4 guard, and branch/switch/EH target protection.",
-    "• iOS 26/27 TXM & Bug Report: Multi-slab TXM Mode 5 pool (96–128 MB demand-paged) + __PAGEZERO null-write guards fixing _mono_codegen SIGSEGV; bundled jit-status.log & harmony-status.log in bug reports."
+    "• Fixed the two-column Bug Report layout on iPad.",
+    "• Fixed the invalid TileSheet reference black-screen loop on map reload.",
+    "• Enabled touch for SMAPI overlays on ItemGrabMenu, including Chests Anywhere."
   ],
   "summary_en": [
-    "• Chest & Inventory: Fixed item duping, 0-stack ghosts, stuck cursor items, full-backpack ground drops, >72-slot InventorySlice deletion, false rightClick routing, paginated slots, and X1/1/2 mode persistence.",
-    "• ARM64 JIT Harmony IL Sanitizer: Fixed SpaceCore NPC.draw InvalidProgramException via forward ConsumerNeedsInt32 tracing, Pass 2 unary conv.i4 guard, and branch/switch/EH target protection.",
-    "• iOS 26/27 TXM & Bug Report: Multi-slab TXM Mode 5 pool (96–128 MB demand-paged) + __PAGEZERO null-write guards fixing _mono_codegen SIGSEGV; bundled jit-status.log & harmony-status.log in bug reports."
+    "• Fixed the two-column Bug Report layout on iPad.",
+    "• Fixed the invalid TileSheet reference black-screen loop on map reload.",
+    "• Enabled touch for SMAPI overlays on ItemGrabMenu, including Chests Anywhere."
   ],
   "summary_vi": [
-    "• Rương & Túi đồ: Sửa nhân đôi vật phẩm, vật phẩm 0-stack ảo, kẹt con trỏ heldItem, rơi đồ khi đầy túi, mất đồ ở rương >72 ô (InventorySlice), lỗi định tuyến rightClick, phân trang ô và giữ chế độ X1/1/2.",
-    "• ARM64 JIT Harmony IL Sanitizer: Sửa lỗi SpaceCore NPC.draw InvalidProgramException bằng truy vết ngăn xếp ConsumerNeedsInt32, chặn unary conv.i4 ở Pass 2 và bảo vệ đích branch/switch/EH.",
-    "• iOS 26/27 TXM & Báo lỗi: Mở rộng TXM Mode 5 đa khối (96–128 MB demand-paged) + chặn ghi null __PAGEZERO sửa SIGSEGV _mono_codegen; đính kèm jit-status.log & harmony-status.log trong báo lỗi."
+    "• Sửa bố cục hai cột của màn hình Báo lỗi trên iPad.",
+    "• Sửa lỗi lặp màn hình đen do invalid TileSheet reference khi tải lại bản đồ.",
+    "• Hỗ trợ cảm ứng cho lớp phủ SMAPI trên ItemGrabMenu, gồm cả Chests Anywhere."
   ]
 }

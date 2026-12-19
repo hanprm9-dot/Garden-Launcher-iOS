@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.14] — 2026-12-19
+
+- Fixed the two-column Bug Report layout on iPad.
+- Fixed the invalid TileSheet reference black-screen loop on map reload.
+- Enabled touch for SMAPI overlays on ItemGrabMenu, including Chests Anywhere.
+
 ## [3.0.13] — 2026-12-18
 
 - **Chest & Inventory (`MobileInventoryShopHelper.cs`)**: Fixed item duplication, ghost 0-stack items, stuck cursor `heldItem`, ground drops when backpack is full, silent deletion on `InventorySlice` (>72-slot chests), false-positive `InventoryMenu.rightClick` native routing, paginated `cc.name` slot indexing, and `X1`/`1/2` mode persistence across `Chest.ShowMenu()`.

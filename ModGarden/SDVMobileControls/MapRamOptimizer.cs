@@ -127,7 +127,18 @@ namespace SDVMobileControls
             if (loc == null) return;
             try
             {
+                // Warped runs after doors cache tiles. Discard them without cleanup,
+                // which would write tiles from the previous map back to Buildings.
+                loc.interiorDoors?.Clear();
                 loc.reloadMap();
+                loc.interiorDoors?.Clear();
+                loc.interiorDoors?.ResetSharedState();
+                if (ReferenceEquals(loc, Game1.currentLocation))
+                    loc.interiorDoors?.ResetLocalState();
+
+                try { loc.updateWarps(); } catch { }
+                try { loc.updateDoors(); } catch { }
+                try { loc.ParentBuilding?.updateInteriorWarps(); } catch { }
                 try { loc.MakeMapModifications(force: true); } catch { }
                 try { loc.updateLayout(); } catch { }
                 if (loc is StardewValley.Locations.DecoratableLocation dl)

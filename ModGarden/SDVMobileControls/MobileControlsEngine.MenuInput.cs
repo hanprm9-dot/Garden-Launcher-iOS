@@ -339,6 +339,9 @@ namespace SDVMobileControls
             }
             if (!ReferenceEquals(cur, _lastKbSubscriber))
             {
+                // Retry rapid field switches after the keyboard cooldown.
+                if (topMenu is ItemGrabMenu && nowSec - _lastAutoKbSec < 0.45)
+                    return;
                 _lastKbSubscriber = cur;
                 // On CharacterCustomization or AnimalQueryMenu in touch mode, wait for explicit tap on the TextBox (or KEY/Rename button);
                 // Vanilla AnimalQueryMenu constructor sets Subscriber = textBox (with Selected = false), which otherwise pops up rename KB on every cow/chicken inspect!
@@ -1072,6 +1075,54 @@ namespace SDVMobileControls
             DrawCenteredGameText(sb, _pixel, br, txt, txtR, Game1.textColor, fScale, Math.Max(1, _vpH / 320));
         }
 
+        private ItemGrabMenu _grabOwner;
+        private Delegate _bagFilter, _grabFilter;
+        private bool _grabProbe, _grabFollowup, _grabGesture, _grabModal;
+
+        private bool TrackGrabOverlay(ItemGrabMenu menu)
+        {
+            if (!ReferenceEquals(menu, _grabOwner))
+            {
+                _grabOwner = menu;
+                _bagFilter = _grabFilter = null;
+                _grabProbe = _grabFollowup = _grabGesture = _grabModal = false;
+            }
+            if (menu == null)
+                return false;
+
+            // Modal overlays can temporarily disable both grids. Compare callbacks
+            // without running arbitrary filters or testing individual items.
+            _grabModal = (_grabProbe || _grabModal) && !Equals(_bagFilter, menu.inventory?.highlightMethod)
+                && !Equals(_grabFilter, menu.ItemsToGrabMenu?.highlightMethod);
+            if (_grabProbe)
+            {
+                // TrueUpdate and ButtonPressed precede the pad hook. Only the next
+                // sample can report suppression of our synthetic down edge.
+                _grabProbe = false;
+                try
+                {
+                    var input = Game1.input;
+                    var suppressed = input?.GetType().GetMethod("IsSuppressed", new[] { typeof(SButton) });
+                    // Suppression alone only warrants one follow-up, not a permanent mode.
+                    _grabFollowup = !_grabModal && suppressed?.Invoke(input, new object[] { SButton.MouseLeft }) is true;
+                }
+                catch { _grabFollowup = false; }
+            }
+            return _grabModal || _grabFollowup || Game1.keyboardDispatcher?.Subscriber != null;
+        }
+
+        private static bool HitsGrabControl(ItemGrabMenu menu, Point point)
+        {
+            bool Hit(ClickableComponent c) => c != null && c.visible && c.bounds.Contains(point);
+            return Hit(menu.okButton) || Hit(menu.upperRightCloseButton) || Hit(menu.trashCan)
+                || Hit(menu.fillStacksButton) || Hit(menu.organizeButton) || Hit(menu.colorPickerToggleButton)
+                || Hit(menu.specialButton) || Hit(menu.junimoNoteIcon) || (menu.shippingBin && Hit(menu.lastShippedHolder))
+                || (menu.chestColorPicker?.visible == true && menu.chestColorPicker.isWithinBounds(point.X, point.Y))
+                || menu.ItemsToGrabMenu?.inventory?.Exists(Hit) == true
+                || menu.inventory?.inventory?.Exists(Hit) == true
+                || menu.allClickableComponents?.Exists(Hit) == true;
+        }
+
         public bool UpdateInMenu(object pad, GameTime gameTime)
         {
             if (_editMode)
@@ -1109,6 +1160,7 @@ namespace SDVMobileControls
             // Optional crisp SKIP pixel button during skippable PC cutscenes (Game1.eventUp && activeClickableMenu == null)
             if (rawMenu == null)
             {
+                TrackGrabOverlay(null);
                 ResetMenuTapState();
                 _ctxTouchId = -1;
                 _invShop.Reset();
@@ -1213,6 +1265,7 @@ namespace SDVMobileControls
             // Handle TitleMenu cleanly WITHOUT falling back to legacy TouchVirtualPad (whose invisible bottom-left
             // joystick deadzone swallowed the GMCM gear button on iPad & iPhone, and hid CharacterCustomization keyboard!).
             IClickableMenu topMenu = GetTopmostMenu(rawMenu);
+            bool grabOverlay = TrackGrabOverlay(topMenu as ItemGrabMenu);
             bool isThirdParty = IsThirdPartyModMenu(topMenu);
             bool isRootTitleScreen = (rawMenu is TitleMenu && TitleMenu.subMenu == null);
 
@@ -1558,7 +1611,9 @@ namespace SDVMobileControls
 
             // 2. Mobile-style Shop (Buy/Sell/Dresser) & Inventory/Chest Drag-and-Drop / Tap-to-Transfer / Long-Press Split
             // NEVER let legacy PC split flags kill MobileShopAndDrag when Mobile mode is enabled!
-            if (_cfg.MobileShopAndDrag)
+            if (_menuTapTouchId < 0)
+                _grabGesture = grabOverlay;
+            if (_cfg.MobileShopAndDrag && !_grabGesture)
             {
                 if (_invShop.Update(topMenu, touches, _fnRawToVp, _fnVpToUi, _fnUiToVp, _vpW, _vpH, nowSec))
                 {
@@ -1567,12 +1622,13 @@ namespace SDVMobileControls
                     return true;
                 }
             }
-            else if (!_invShop.IsPopupOpen)
+            else if (!_cfg.MobileShopAndDrag && !_invShop.IsPopupOpen)
             {
                 _invShop.Reset();
             }
 
             _menuPadNeutralized = false;
+            int grabWheel = 0;
             // 3. Universal Direct Vanilla Menu Touch Handler with Global Mouse Sync!
             if (touches.Count == 0)
             {
@@ -1713,10 +1769,13 @@ namespace SDVMobileControls
                             {
                                 int wheel = _menuTapAccumY > 0 ? 120 : -120;
                                 _menuTapAccumY -= Math.Sign(_menuTapAccumY) * step;
-                                try { topMenu.receiveScrollWheelAction(wheel); } catch { }
+                                if (_grabGesture)
+                                    grabWheel += wheel;
+                                else
+                                    try { topMenu.receiveScrollWheelAction(wheel); } catch { }
                             }
                         }
-                        else if (totalDist < 16f && (nowSec - _menuTapStartSec) >= 0.45 && CanLongPressRightClick(topMenu))
+                        else if (totalDist < 16f && (nowSec - _menuTapStartSec) >= 0.45 && !_grabGesture && CanLongPressRightClick(topMenu))
                         {
                             _menuTapRightClicked = true;
                             SyncVanillaMouse(vp, false);
@@ -1813,7 +1872,7 @@ namespace SDVMobileControls
                             _junimoHoverMenu = null;
                             _junimoHoveredSlot = null;
                         }
-                        else if (topMenu is ItemGrabMenu grabBtn && TryClickExpandedChestSideButton(grabBtn, ui))
+                        else if (!_grabGesture && topMenu is ItemGrabMenu grabBtn && TryClickExpandedChestSideButton(grabBtn, ui))
                         {
                             // Expanded touch target for Chest side buttons (Fill Stacks, Organize, Color Picker, Junimo, Last Shipped)!
                         }
@@ -1833,11 +1892,11 @@ namespace SDVMobileControls
                         {
                             // 1-tap recovery on SkillsPage when a Level 5/10 profession bar has name == "-1" (#GL-LTQ82M)!
                         }
-                        else if (topMenu is GameMenu gmModTap && ShouldRouteGameMenuTapToSmapiMouse(gmModTap, ui))
+                        else if ((topMenu is GameMenu gmModTap && ShouldRouteGameMenuTapToSmapiMouse(gmModTap, ui))
+                            || (topMenu is ItemGrabMenu grabTap && (_grabGesture || !HitsGrabControl(grabTap, ui))))
                         {
-                            // Route non-vanilla GameMenu taps (e.g. UI Info Suite 2 Calendar & Help Wanted Quest icons
-                            // inside InventoryPage or beside GameMenu!) through a true 2-frame Simulated MouseLeft click
-                            // so SMAPI Events.Input.ButtonPressed(SButton.MouseLeft) fires cleanly just like PC!
+                            // Send a real mouse edge only. SMAPI suppression decides whether
+                            // vanilla also sees the click during its normal input processing.
                             _junimoHoverMenu = null;
                             _junimoHoveredSlot = null;
                             _dlgHoverMenu = null;
@@ -1846,7 +1905,21 @@ namespace SDVMobileControls
                             Point clickRaw = ViewportToRaw(vp);
                             _lastMenuMouseRaw = clickRaw;
                             _gameMenuModClickRawPos = clickRaw;
-                            _gameMenuModClickPulseFrames = 1;
+                            if (topMenu is ItemGrabMenu chest)
+                            {
+                                // Snapshot immediately before dispatch so pagination or a previous
+                                // inventory refresh cannot be mistaken for opening an overlay.
+                                _grabProbe = !_grabGesture;
+                                if (_grabProbe)
+                                {
+                                    _bagFilter = chest.inventory?.highlightMethod;
+                                    _grabFilter = chest.ItemsToGrabMenu?.highlightMethod;
+                                }
+                                _grabFollowup = false;
+                                _gameMenuModClickPulseFrames = 0;
+                            }
+                            else
+                                _gameMenuModClickPulseFrames = 1;
                             try { Game1.lastCursorMotionWasMouse = true; } catch { }
                             try { topMenu.performHoverAction(ui.X, ui.Y); } catch { }
                             ResetMenuTapState();
@@ -1871,7 +1944,7 @@ namespace SDVMobileControls
             }
 
             // Keep SimulatedMousePosition synced in RAW BackBuffer pixels (LeftDown=false so Game1.updateActiveMenu doesn't double-click vanilla menus!)
-            EnsureBridge(pad)?.ApplyInputWithMouse(pad, Vector2.Zero, false, false, false, _lastMenuMouseRaw, false, false, _rawW, _rawH);
+            EnsureBridge(pad)?.ApplyInputWithMouse(pad, Vector2.Zero, false, false, false, _lastMenuMouseRaw, false, false, _rawW, _rawH, grabWheel);
             return true;
         }
 
