@@ -71,7 +71,6 @@ extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
 extern void mono_setmmapjit(int flag);
 extern void mono_jit_set_aot_mode(int mode);
 extern void *mono_dl_fallback_register(MonoDlFallbackLoad load_func, MonoDlFallbackSymbol symbol_func, MonoDlFallbackClose close_func, void *user_data);
-extern void *mono_compile_method(void *method);
 extern void *mono_compile_method_checked(void *method, void *error);
 extern const char *mono_error_get_message(void *error);
 extern void mono_error_cleanup(void *error);
@@ -225,7 +224,7 @@ static int g_active_jit_mode = 0;  // 1..5
 // TXM Pre-Allocated Dual-Mapped Multi-Slab Pool state (Mode 5)
 static os_unfair_lock g_txm_pool_lock = OS_UNFAIR_LOCK_INIT;
 static sdv_txm_slab_t g_txm_slabs[SDV_TXM_MAX_SLABS];
-static volatile int   g_txm_slab_count = 0;
+static _Atomic int    g_txm_slab_count = 0;
 static uintptr_t      g_txm_rx_base = 0;    // Slab 0 RX base (compat/logging)
 static uintptr_t      g_txm_rw_base = 0;    // Slab 0 RW base (compat/logging)
 static size_t         g_txm_pool_size = 0;  // Total bytes across all slabs
@@ -348,6 +347,40 @@ static int sdv_is_in_jit_chunk_notls(uintptr_t addr) {
         atomic_thread_fence(memory_order_acquire);
         uint32_t s2 = atomic_load_explicit(&g_jit_chunks[i].seq, memory_order_relaxed);
         if (s1 == s2 && s != 0 && addr >= s && addr < e) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Cached by SDVModGarden at normal init; callable from its crash handler.
+// Bounded snapshots only: never wait for a writer interrupted by this signal,
+// and never use the normal JIT lookup's thread-local caches (TLVP_LOAD).
+__attribute__((visibility("default")))
+int sdv_jit_crash_find_rx_region(uintptr_t addr, uintptr_t *base, uintptr_t *end) {
+    int slabs = atomic_load_explicit(&g_txm_slab_count, memory_order_acquire);
+    if (slabs > SDV_TXM_MAX_SLABS) slabs = SDV_TXM_MAX_SLABS;
+    for (int i = 0; i < slabs; i++) {
+        uintptr_t s = g_txm_slabs[i].rx_base;
+        size_t len = g_txm_slabs[i].size; // Bounds immutable after slab publication.
+        if (s && addr >= s && addr - s < len) {
+            *base = s;
+            *end = s + len;
+            return 1;
+        }
+    }
+    int hi = atomic_load_explicit(&g_jit_chunk_hi, memory_order_acquire);
+    if (hi > SDV_MAX_CHUNKS) hi = SDV_MAX_CHUNKS;
+    for (int i = 0; i < hi; i++) {
+        uint32_t seq = atomic_load_explicit(&g_jit_chunks[i].seq, memory_order_acquire);
+        if (seq & 1u) continue;
+        uintptr_t s = atomic_load_explicit(&g_jit_chunks[i].start, memory_order_relaxed);
+        uintptr_t e = atomic_load_explicit(&g_jit_chunks[i].end, memory_order_relaxed);
+        atomic_thread_fence(memory_order_acquire);
+        if (seq == atomic_load_explicit(&g_jit_chunks[i].seq, memory_order_relaxed) &&
+            s && addr >= s && addr < e) {
+            *base = s;
+            *end = e;
             return 1;
         }
     }
@@ -1675,19 +1708,19 @@ static int sdv_detect_ios_txm(void) {
     g_jit_txm_iok = sdv_detect_txm_iokit();
     if (g_jit_txm_iok >= 0) return g_jit_txm_iok;
 
-    // Fallback matching StikDebug ProcessInfo+TXM.swift & Amethyst ChipID rules (iOS 26.6 / 27.0+)
-    if (g_jit_is_ios27) {
-        return (strcmp(g_jit_hw_model, "iPad8,11") != 0 && strcmp(g_jit_hw_model, "iPad8,12") != 0) ? 1 : 0;
-    }
+    // Both probes were sandbox-redacted. OS version alone cannot imply TXM:
+    // iPhone12,* (A13) and iPhone13,* (A14) remain non-TXM on iOS 27.
+    // iPhone14,2/3/4/5 are A15 iPhone 13 models and DO have TXM.
     int maj = 0, min = 0;
-    if (sscanf(g_jit_hw_model, "iPhone%d,%d", &maj, &min) == 2) {
-        return (maj > 14 || (maj == 14 && min >= 2)) ? 1 : 0;
+    char trailing;
+    if (sscanf(g_jit_hw_model, "iPhone%d,%d%c", &maj, &min, &trailing) == 2 && maj > 0 && min > 0) {
+        return (maj >= 14) ? 1 : 0;
     }
-    if (sscanf(g_jit_hw_model, "iPad%d,%d", &maj, &min) == 2) {
+    if (sscanf(g_jit_hw_model, "iPad%d,%d%c", &maj, &min, &trailing) == 2 && maj > 0 && min > 0) {
         // iPad13,* = A14/M1 (non-TXM); ALL iPad14,* = iPad mini 6 (A15) & iPad Pro M2+ (TXM on iOS 26+)
         return (maj >= 14) ? 1 : 0;
     }
-    return 0;
+    return 1; // Unknown/future hardware: retain TXM guide and guarded Mode 5 fallback.
 }
 
 static void sdv_ensure_universal_js_configured(void) {
@@ -2475,6 +2508,8 @@ static void xamarin_register_modules_impl(void) {
 }
 
 static void xamarin_register_assemblies_impl(void) {
+    // Xamarin invokes this after VM initialization on its attached RUNNING
+    // thread, never as a STATE_BLOCKING P/Invoke callback.
     GCHandle exception_gchandle = INVALID_GCHandle;
     xamarin_open_and_register("Microsoft.iOS.dll", &exception_gchandle);
     xamarin_process_managed_exception_gchandle(exception_gchandle);
@@ -2496,7 +2531,7 @@ static const char *sdv_jit_mode_name(int mode) {
 }
 
 // ============================================================================
-// GARDEN LAUNCHER v3.0.14 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
+// GARDEN LAUNCHER v3.0.15 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
 // Supports Mode 1 (MAP_JIT+APRR), Mode 2 (RWX), Mode 3 (Strict W^X),
 // Mode 4 (iOS 26 Non-TXM RW Mirror), Mode 5 (iOS 26/27 TXM Mirrored Pool)!
 // Uses hardware-atomic 4-byte ARM64 `B #imm26` whenever |repl - orig| < 128 MB
@@ -2621,6 +2656,8 @@ static int sdv_jit_ignores_access_checks_to(void *caller_method, void *target_kl
 // Hooked from method-to-ir.c.o & transform.c.o in libmonosgen-2.0-ios-jit.a (4 symbol hooks / 11 call sites).
 // Fixes Mono 8.0.33 class.c _can_access_member Family (protected) bug for Harmony wrappers, AccessTools DMDs,
 // and ANY assembly declaring [assembly: IgnoresAccessChecksTo(...)] (Pintail, StardewUI, etc.)!
+// These runtime-internal hooks inherit STATE_RUNNING from JIT/transform; they
+// are not P/Invoke entry points. Keep their access/friend-loading calls unsafe.
 __attribute__((visibility("default")))
 int sdv_jit_can_access_field(void *method, void *field) {
     if (sdv_jit_is_dmd_or_skip_vis(method)) return 1;
@@ -2646,27 +2683,21 @@ int sdv_jit_can_access_method(void *method, void *called) {
     return 0;
 }
 
-static void sdv_jit_capture_compile_error(void *method, const char *role) {
-    if (!method) return;
-    void *stackdata[2];
-    stackdata[0] = (void *)stackdata;
-    stackdata[1] = (void *)"sdv_jit_capture_compile_error";
-    void *cookie = mono_threads_enter_gc_unsafe_region_internal(stackdata);
-    uint8_t errBuf[256];
-    memset(errBuf, 0, sizeof(errBuf));
-    (void)mono_compile_method_checked(method, errBuf);
-    const char *msg = mono_error_get_message(errBuf);
-    char *fname = mono_method_full_name(method, 1);
-    snprintf(g_jit_harmony_last_err, sizeof(g_jit_harmony_last_err), "%s compile failed (%s): %s",
-             role ? role : "method",
-             (fname && fname[0]) ? fname : "?",
-             (msg && msg[0]) ? msg : "unknown MonoError");
+// Caller must be GC Unsafe and hold no patch semaphore/native mutex. Collect
+// errors locally so even concurrent failed compiles need no lock around Mono.
+static void *sdv_jit_compile_for_detour(void *method, const char *role, char *error, size_t error_len) {
+    _Alignas(8) uint8_t errBuf[256] = {0};
+    void *code = mono_compile_method_checked(method, errBuf);
+    if (!code) {
+        const char *msg = mono_error_get_message(errBuf);
+        char *fname = mono_method_full_name(method, 1);
+        snprintf(error, error_len, "%s compile failed (%s): %s", role,
+                 (fname && fname[0]) ? fname : "?",
+                 (msg && msg[0]) ? msg : "unknown MonoError");
+        if (fname) free(fname);
+    }
     mono_error_cleanup(errBuf);
-    mono_threads_exit_gc_unsafe_region_internal(cookie, stackdata);
-    if (fname) free(fname);
-    char logBuf[640];
-    snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.14] ERROR: %s", g_jit_harmony_last_err);
-    sdv_jit_harmony_log(logBuf);
+    return code;
 }
 
 __attribute__((visibility("default")))
@@ -2858,23 +2889,37 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
     if (!orig_method || !repl_method || orig_method == repl_method) return -1;
     if (!atomic_load_explicit(&g_jit_harmony_enabled, memory_order_acquire)) return -2;
 
-    // Serialize detours while in STATE_BLOCKING (GC Safe) to protect g_jit_harmony_last_err & concurrent patching
-    dispatch_semaphore_wait(sdv_jit_harmony_sem(), DISPATCH_TIME_FOREVER);
-    g_jit_harmony_last_err[0] = '\0';
-
+    // P/Invoke arrives in STATE_BLOCKING. The checked compiler and JIT metadata
+    // APIs require STATE_RUNNING (GC Unsafe), including class initialization /
+    // MonoCoopMutex paths. NEVER hold our semaphore or unfair lock across this
+    // scope: another compiler can be at a GC safepoint waiting for that lock.
+    char compile_error[sizeof(g_jit_harmony_last_err)] = {0};
+    void *stackdata[2] = { (void *)stackdata, (void *)"sdv_jit_harmony_detour" };
+    void *cookie = mono_threads_enter_gc_unsafe_region_internal(stackdata);
     // CRITICAL v3.0.1 FIX: Mark repl_method skip_visibility=1 (+0x21 bit 5 = 0x20) BEFORE JIT compilation!
     // Paired with sdv_jit_can_access_field/method hooks -> 100% resolves Family (protected) & private access in Mono 8.0.33!
     atomic_fetch_or_explicit((_Atomic uint8_t *)((uint8_t *)repl_method + 0x21u), 0x20u, memory_order_release);
 
-    void *orig_code = mono_compile_method(orig_method);
-    if (!orig_code) {
-        sdv_jit_capture_compile_error(orig_method, "orig");
-        dispatch_semaphore_signal(sdv_jit_harmony_sem());
-        return -4;
+    void *orig_code = sdv_jit_compile_for_detour(orig_method, "orig", compile_error, sizeof(compile_error));
+    void *repl_code = orig_code
+        ? sdv_jit_compile_for_detour(repl_method, "repl", compile_error, sizeof(compile_error)) : NULL;
+    int code_size = 0;
+    if (orig_code && repl_code && orig_code != repl_code) {
+        void *dom = mono_domain_get();
+        void *ji = dom ? mono_jit_info_table_find(dom, orig_code) : NULL;
+        code_size = ji ? mono_jit_info_get_code_size(ji) : 0;
     }
-    void *repl_code = mono_compile_method(repl_method);
-    if (!repl_code) {
-        sdv_jit_capture_compile_error(repl_method, "repl");
+    mono_threads_exit_gc_unsafe_region_internal(cookie, stackdata);
+
+    // Wait and patch only after restoring STATE_BLOCKING. No Mono runtime calls
+    // occur while either native serialization primitive is held.
+    dispatch_semaphore_wait(sdv_jit_harmony_sem(), DISPATCH_TIME_FOREVER);
+    g_jit_harmony_last_err[0] = '\0';
+    if (!orig_code || !repl_code) {
+        memcpy(g_jit_harmony_last_err, compile_error, sizeof(g_jit_harmony_last_err));
+        char logBuf[640];
+        snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.15] ERROR: %s", g_jit_harmony_last_err);
+        sdv_jit_harmony_log(logBuf);
         dispatch_semaphore_signal(sdv_jit_harmony_sem());
         return -4;
     }
@@ -2882,16 +2927,6 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
         snprintf(g_jit_harmony_last_err, sizeof(g_jit_harmony_last_err), "orig_code == repl_code (%p)", orig_code);
         dispatch_semaphore_signal(sdv_jit_harmony_sem());
         return -4;
-    }
-
-    int code_size = 0;
-    {
-        void *stackdata[2] = { (void *)stackdata, (void *)"sdv_jit_harmony_info" };
-        void *cookie = mono_threads_enter_gc_unsafe_region_internal(stackdata);
-        void *dom = mono_domain_get();
-        void *ji = dom ? mono_jit_info_table_find(dom, orig_code) : NULL;
-        code_size = ji ? mono_jit_info_get_code_size(ji) : 0;
-        mono_threads_exit_gc_unsafe_region_internal(cookie, stackdata);
     }
 
     os_unfair_lock_lock(&g_jit_harmony_lock);
@@ -3061,8 +3096,8 @@ static void sdv_jit_init_harmony_engine(NSString *docs) {
         regErrFn((void *)sdv_jit_harmony_last_error);
     }
     sdv_jit_harmony_log(enabled
-        ? "[GardenJIT] v3.0.14 5-Tier ARM64 Native Harmony Engine ACTIVE (atomic B #imm26 + proximity trampolines + DMDASM visibility bypass + IL sanitizer armed)."
-        : "[GardenJIT] v3.0.14 Harmony Engine DISABLED by user (Safe Mode).");
+        ? "[GardenJIT] v3.0.15 5-Tier ARM64 Native Harmony Engine ACTIVE (atomic B #imm26 + proximity trampolines + DMDASM visibility bypass + IL sanitizer armed)."
+        : "[GardenJIT] v3.0.15 Harmony Engine DISABLED by user (Safe Mode).");
 }
 
 static void xamarin_setup_impl(void) {
@@ -3070,6 +3105,8 @@ static void xamarin_setup_impl(void) {
     setenv("GARDEN_JIT_ACTIVE", "1", 1);
     setenv("GARDEN_JIT_MODE", sdv_jit_mode_name(g_active_jit_mode), 1);
 
+    // Xamarin calls setup before VM initialization / thread attachment. These
+    // are startup configuration APIs; GC transition APIs are not valid yet.
     mono_setmmapjit(g_jit_use_map_jit);
     mono_jit_set_aot_mode(MONO_AOT_MODE_NONE);
     if (atomic_load_explicit(&g_jit_harmony_enabled, memory_order_acquire)) {
@@ -3095,6 +3132,10 @@ static void xamarin_setup_impl(void) {
 }
 
 int main(int argc, char **argv) {
+    // maccat Mono otherwise defaults to HYBRID Mach suspension, which can abort
+    // under iOS / LiveContainer. All P/Invoke -> Mono boundaries above have been
+    // audited for coop and enter GC Unsafe before touching the runtime.
+    setenv("MONO_THREADS_SUSPEND", "coop", 1);
     // Ignore SIGPIPE globally (Co-op LAN sockets & LiveContainer pipes) and reset SIGTRAP for StikDebug brk #0xf00d!
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTRAP, SIG_DFL);
@@ -3114,6 +3155,12 @@ int main(int argc, char **argv) {
             NSString *p = [[docs stringByAppendingPathComponent:@"ErrorLogs"] stringByAppendingPathComponent:@"jit-status.log"];
             [[NSFileManager defaultManager] removeItemAtPath:p error:nil];
         }
+
+        const char *suspend_policy = getenv("MONO_THREADS_SUSPEND");
+        char gc_log[128];
+        snprintf(gc_log, sizeof(gc_log), "[GardenJIT] MONO_THREADS_SUSPEND=%s", suspend_policy ? suspend_policy : "unset");
+        sdv_jit_log(gc_log);
+        if (!suspend_policy || strcmp(suspend_policy, "coop") != 0) return 1;
 
         int jit_mode = sdv_probe_rwx_jit(&g_jit_use_map_jit);
         g_active_jit_mode = jit_mode;

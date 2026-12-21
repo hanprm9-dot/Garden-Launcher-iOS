@@ -1,32 +1,32 @@
 {
-  "version": "3.0.14",
-  "build": 30014,
-  "min_ipa_build": 30014,
-  "date": "2026-12-19",
+  "version": "3.0.15",
+  "build": 30015,
+  "min_ipa_build": 30015,
+  "date": "2026-12-21",
   "discord_url": "https://discord.gg/tuTKv9xQ2Z",
   "kofi_url": "https://ko-fi.com/gardenlc/",
-  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.14",
-  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.14/Garden-Launcher-3.0.14-iOS16-27.ipa",
-  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.14/Garden-Launcher-3.0.14-iOS14-15.ipa",
-  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.14/Garden-Launcher-3.0.14-iOS16-27.ipa",
-  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.14/Garden-Launcher-3.0.14-iOS16-27.ipa",
-  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.14/Garden-Launcher-3.0.14-JIT-iOS16-27.ipa",
+  "release_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/tag/v3.0.15",
+  "ipa_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.15/Garden-Launcher-3.0.15-iOS16-27.ipa",
+  "ios14_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.15/Garden-Launcher-3.0.15-iOS14-15.ipa",
+  "ios16_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.15/Garden-Launcher-3.0.15-iOS16-27.ipa",
+  "ios26_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.15/Garden-Launcher-3.0.15-iOS16-27.ipa",
+  "jit_url": "https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.15/Garden-Launcher-3.0.15-JIT-iOS16-27.ipa",
   "hotpatch_url": "",
   "hotpatch_sha256": "",
   "hotpatch_size": 0,
   "summary": [
-    "• Fixed the two-column Bug Report layout on iPad.",
-    "• Fixed the invalid TileSheet reference black-screen loop on map reload.",
-    "• Enabled touch for SMAPI overlays on ItemGrabMenu, including Chests Anywhere."
+    "• Fixed missing iOS keyboard on NumberSelectionMenu (e.g. Stardew Valley Fair wheel) with direct tap-to-type and cooldown retry.",
+    "• Fixed dropped items immediately magnetizing back into inventory by tagging DroppedByPlayerID and applying a 2.5s return cooldown.",
+    "• Enforced cooperative GC (MONO_THREADS_SUSPEND=coop) on ARM64 JIT to eliminate random SIGABRT crashes, refined A13/A14 TXM detection, and added image-relative crash offsets."
   ],
   "summary_en": [
-    "• Fixed the two-column Bug Report layout on iPad.",
-    "• Fixed the invalid TileSheet reference black-screen loop on map reload.",
-    "• Enabled touch for SMAPI overlays on ItemGrabMenu, including Chests Anywhere."
+    "• Fixed missing iOS keyboard on NumberSelectionMenu (e.g. Stardew Valley Fair wheel) with direct tap-to-type and cooldown retry.",
+    "• Fixed dropped items immediately magnetizing back into inventory by tagging DroppedByPlayerID and applying a 2.5s return cooldown.",
+    "• Enforced cooperative GC (MONO_THREADS_SUSPEND=coop) on ARM64 JIT to eliminate random SIGABRT crashes, refined A13/A14 TXM detection, and added image-relative crash offsets."
   ],
   "summary_vi": [
-    "• Sửa bố cục hai cột của màn hình Báo lỗi trên iPad.",
-    "• Sửa lỗi lặp màn hình đen do invalid TileSheet reference khi tải lại bản đồ.",
-    "• Hỗ trợ cảm ứng cho lớp phủ SMAPI trên ItemGrabMenu, gồm cả Chests Anywhere."
+    "• Sửa lỗi không hiện bàn phím iOS ở NumberSelectionMenu (vòng quay Hội chợ Stardew Valley), hỗ trợ chạm thẳng ô số và retry cooldown.",
+    "• Sửa lỗi quăng đồ bị hút lụm lại ngay bằng cách gắn DroppedByPlayerID và đặt thời gian chờ 2,5 giây.",
+    "• Bật Cooperative GC (MONO_THREADS_SUSPEND=coop) trên ARM64 JIT khắc phục văng SIGABRT ngẫu nhiên, chuẩn hóa nhận diện TXM cho A13/A14 và bổ sung offset ảnh trong crash log."
   ]
 }

@@ -46,6 +46,22 @@ static CFAbsoluteTime gSdvBootStartTime = 0;
 static time_t gSdvBootStartEpoch = 0;
 static char gSdvLastSafeAreaBuf[64] = {0};
 static volatile sig_atomic_t gSdvCrashHandled = 0;
+// Immutable after normal initialization, before installing signal handlers. Only executable
+// segments are recorded: shared-cache __LINKEDIT ranges can overlap other images' code.
+typedef struct {
+    uintptr_t start, end, base;
+    intptr_t slide;
+    size_t nameLen;
+    char name[96];
+} SdvCrashImage;
+static SdvCrashImage gSdvCrashImages[1024];
+static size_t gSdvCrashImageCount = 0;
+static intptr_t gSdvCrashMainSlide = 0;
+static uintptr_t gSdvCrashMainBase = 0;
+static uintptr_t gSdvCrashModGardenBase = 0;
+typedef int (*sdv_crash_find_jit_rx_fn)(uintptr_t addr, uintptr_t *base, uintptr_t *end);
+// Resolved once outside the handler; backend must use only lock-free global loads, no TLS.
+static sdv_crash_find_jit_rx_fn gSdvCrashFindJitRx = NULL;
 // Async-signal-safe 16-line boot/SMAPI ring buffer for native crash diagnostics (credit @Mudkip267)
 static char gSdvRecentBootLines[16][256];
 static volatile uint32_t gSdvRecentBootIdx = 0;
@@ -330,6 +346,47 @@ static void sdvSignalWriteHex(int fd, uintptr_t value) {
     (void)write(fd, hex, sizeof(hex));
 }
 
+static void sdvSignalWriteImageAddress(int fd, uintptr_t addr, const char *reg) {
+    uintptr_t base = 0, end = 0;
+    const SdvCrashImage *image = NULL;
+    int isJit = gSdvCrashFindJitRx && gSdvCrashFindJitRx(addr, &base, &end);
+    if (!isJit) {
+        for (size_t i = 0; i < gSdvCrashImageCount; i++) {
+            if (addr >= gSdvCrashImages[i].start && addr < gSdvCrashImages[i].end) {
+                image = &gSdvCrashImages[i];
+                base = image->base;
+                break;
+            }
+        }
+    }
+    (void)write(fd, reg, 2);
+    (void)write(fd, "_off=", 5);
+    if (isJit || image) {
+        (void)write(fd, "0x", 2);
+        sdvSignalWriteHex(fd, addr - base);
+    } else {
+        (void)write(fd, "unknown\n", 8);
+    }
+    (void)write(fd, reg, 2);
+    (void)write(fd, "_image=", 7);
+    if (isJit) {
+        (void)write(fd, "JIT\n", 4);
+        (void)write(fd, "JIT_RXBase=0x", 13);
+        sdvSignalWriteHex(fd, base);
+        (void)write(fd, "JIT_RXEnd=0x", 12);
+        sdvSignalWriteHex(fd, end);
+    } else if (image) {
+        (void)write(fd, image->name, image->nameLen);
+        (void)write(fd, "\n", 1);
+        // Unslid Mach-O virtual address for direct matching against nm/disassembly.
+        (void)write(fd, reg, 2);
+        (void)write(fd, "_unslid=0x", 10);
+        sdvSignalWriteHex(fd, addr - (uintptr_t)image->slide);
+    } else {
+        (void)write(fd, "unknown\n", 8);
+    }
+}
+
 static void sdvSignalCrashHandler(int sig, siginfo_t *info, void *ucontext) {
     if (gSdvCrashHandled) {
         signal(sig, SIG_DFL);
@@ -350,6 +407,12 @@ static void sdvSignalCrashHandler(int sig, siginfo_t *info, void *ucontext) {
         while (rn > 0) num[n++] = rev[--rn];
         num[n++] = '\n';
         (void)write(fd, num, (size_t)n);
+        (void)write(fd, "MainSlide=0x", 12);
+        sdvSignalWriteHex(fd, (uintptr_t)gSdvCrashMainSlide);
+        (void)write(fd, "MainBase=0x", 11);
+        sdvSignalWriteHex(fd, gSdvCrashMainBase);
+        (void)write(fd, "ModGardenBase=0x", 16);
+        sdvSignalWriteHex(fd, gSdvCrashModGardenBase);
         uint32_t ctxIdx = __atomic_load_n(&gSdvCrashJitContextIdx, __ATOMIC_ACQUIRE) & 1u;
         size_t ctxLen = __atomic_load_n(&gSdvCrashJitContextLen[ctxIdx], __ATOMIC_ACQUIRE);
         if (ctxLen > sizeof(gSdvCrashJitContext[ctxIdx])) ctxLen = sizeof(gSdvCrashJitContext[ctxIdx]);
@@ -378,6 +441,8 @@ static void sdvSignalCrashHandler(int sig, siginfo_t *info, void *ucontext) {
             sdvSignalWriteHex(fd, lr);
             (void)write(fd, "SP: 0x", 6);
             sdvSignalWriteHex(fd, sp);
+            sdvSignalWriteImageAddress(fd, pc, "PC");
+            sdvSignalWriteImageAddress(fd, lr, "LR");
         }
 #else
         (void)ucontext;
@@ -407,6 +472,48 @@ static void sdvSignalCrashHandler(int sig, siginfo_t *info, void *ucontext) {
     // instruction under SIG_DFL so Apple's .ips crash log preserves the exact faulting PC/register state!
     if (sig == SIGABRT) {
         raise(sig);
+    }
+}
+
+static void sdvCacheCrashImages(void) {
+    static int cached = 0;
+    if (cached) return;
+    cached = 1;
+    gSdvCrashMainSlide = _dyld_get_image_vmaddr_slide(0);
+    gSdvCrashMainBase = (uintptr_t)_dyld_get_image_header(0);
+    Dl_info ownInfo;
+    if (dladdr((void *)&sdvSignalCrashHandler, &ownInfo)) {
+        gSdvCrashModGardenBase = (uintptr_t)ownInfo.dli_fbase;
+    }
+    gSdvCrashFindJitRx = (sdv_crash_find_jit_rx_fn)dlsym(RTLD_DEFAULT, "sdv_jit_crash_find_rx_region");
+    uint32_t imageCount = _dyld_image_count();
+    for (uint32_t i = 0; i < imageCount; i++) {
+        const sdv_mach_header_64 *mh = (const sdv_mach_header_64 *)_dyld_get_image_header(i);
+        if (!mh || mh->magic != SDV_MH_MAGIC_64) continue;
+        intptr_t slide = _dyld_get_image_vmaddr_slide(i);
+        const char *name = _dyld_get_image_name(i);
+        const char *leaf = name ? strrchr(name, '/') : NULL;
+        name = leaf ? leaf + 1 : (name ? name : "unknown");
+        const uint8_t *cmd = (const uint8_t *)(mh + 1);
+        const uint8_t *cmdEnd = cmd + mh->sizeofcmds;
+        for (uint32_t j = 0; j < mh->ncmds && (size_t)(cmdEnd - cmd) >= sizeof(sdv_load_command); j++) {
+            const sdv_load_command *lc = (const sdv_load_command *)cmd;
+            if (lc->cmdsize < sizeof(*lc) || lc->cmdsize > (size_t)(cmdEnd - cmd)) break;
+            if (lc->cmd == SDV_LC_SEGMENT_64 && lc->cmdsize >= sizeof(sdv_segment_command_64)) {
+                const sdv_segment_command_64 *seg = (const sdv_segment_command_64 *)cmd;
+                if ((seg->initprot & 4) && seg->vmsize &&
+                    gSdvCrashImageCount < sizeof(gSdvCrashImages) / sizeof(gSdvCrashImages[0])) {
+                    SdvCrashImage *image = &gSdvCrashImages[gSdvCrashImageCount++];
+                    image->start = (uintptr_t)seg->vmaddr + (uintptr_t)slide;
+                    image->end = image->start + (uintptr_t)seg->vmsize;
+                    image->base = (uintptr_t)mh;
+                    image->slide = slide;
+                    strlcpy(image->name, name, sizeof(image->name));
+                    image->nameLen = strlen(image->name);
+                }
+            }
+            cmd += lc->cmdsize;
+        }
     }
 }
 
@@ -462,6 +569,7 @@ static void sdvInitBootAndCrashLogging(NSString *docsPath) {
 
         // Cache environment text before installing handlers; getenv/formatting are unsafe in a signal.
         sdvRefreshCrashJitContext();
+        sdvCacheCrashImages();
 
         // Install Objective-C exception + POSIX signal handlers immediately
         gPrevUncaughtHandler = NSGetUncaughtExceptionHandler();

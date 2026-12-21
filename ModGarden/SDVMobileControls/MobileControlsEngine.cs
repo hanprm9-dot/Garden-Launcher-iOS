@@ -1240,9 +1240,8 @@ namespace SDVMobileControls
             if (PollNativeKeyboardResult(pad, br))
                 return;
 
-            double nowSec = gameTime != null ? gameTime.TotalGameTime.TotalSeconds : Environment.TickCount64 / 1000.0;
             IClickableMenu topMenu = GetTopmostMenu(rawMenu);
-            if (topMenu is CharacterCustomization cc && RefreshViewport())
+            if ((topMenu is CharacterCustomization || topMenu is NumberSelectionMenu) && RefreshViewport())
             {
                 TouchCollection touches = TouchPanel.GetState();
                 for (int i = 0; i < touches.Count; i++)
@@ -1250,12 +1249,13 @@ namespace SDVMobileControls
                     if (touches[i].State == TouchLocationState.Pressed)
                     {
                         Point ui = ViewportToUi(MapRawToViewport(touches[i].Position));
-                        if (TryTapCharacterCustomizationTextBox(pad, br, cc, ui))
+                        if ((topMenu is CharacterCustomization cc && TryTapCharacterCustomizationTextBox(pad, br, cc, ui)) ||
+                            (topMenu is NumberSelectionMenu nsm && TryTapNumberSelectionTextBox(pad, br, nsm, ui)))
                             return;
                     }
                 }
             }
-            PollAutoKeyboard(pad, br, nowSec, topMenu);
+            PollAutoKeyboard(pad, br, topMenu);
         }
 
         private void ClearCustomButtonTouches()
@@ -1297,7 +1297,7 @@ namespace SDVMobileControls
 
         private bool IsTextInputMenu(IClickableMenu topMenu)
         {
-            if (topMenu is NamingMenu || topMenu is TitleTextInputMenu || topMenu is CharacterCustomization)
+            if (topMenu is NamingMenu || topMenu is TitleTextInputMenu || topMenu is CharacterCustomization || topMenu is NumberSelectionMenu)
                 return true;
             if (Game1.keyboardDispatcher != null && Game1.keyboardDispatcher.Subscriber != null)
                 return true;
@@ -1996,7 +1996,7 @@ namespace SDVMobileControls
                 ApplyToPad(pad, Vector2.Zero, false, false, false);
                 return;
             }
-            PollAutoKeyboard(pad, br, nowSec, null);
+            PollAutoKeyboard(pad, br);
             TouchCollection touches = TouchPanel.GetState();
             int activeTouches = CountActiveTouches(touches);
             PollGamepadAutoHide(activeTouches);

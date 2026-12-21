@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.15] — 2026-12-21
+
+- Fixed missing iOS keyboard on NumberSelectionMenu (e.g. Stardew Valley Fair wheel) with direct tap-to-type and cooldown retry.
+- Fixed dropped items immediately magnetizing back into inventory by tagging DroppedByPlayerID and applying a 2.5s return cooldown.
+- Enforced cooperative GC (MONO_THREADS_SUSPEND=coop) on ARM64 JIT to eliminate random SIGABRT crashes, refined A13/A14 TXM detection, and added image-relative crash offsets.
+
 ## [3.0.14] — 2026-12-19
 
 - Fixed the two-column Bug Report layout on iPad.

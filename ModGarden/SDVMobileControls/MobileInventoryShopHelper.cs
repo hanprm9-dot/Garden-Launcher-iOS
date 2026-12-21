@@ -31,6 +31,8 @@ namespace SDVMobileControls
             typeof(ShopMenu).GetMethod("setScrollBarToCurrentIndex", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
         private static readonly MethodInfo CraftClickRecipeMethod =
             typeof(CraftingPage).GetMethod("clickCraftingRecipe", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        private static readonly FieldInfo DebrisReturnCooldownField =
+            typeof(Debris).GetField("timeBeforeReturnToDroppingPlayer", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
         internal enum ChestTapMode { FullStack = 0, SingleOne = 1, HalfStack = 2 }
 
@@ -786,6 +788,24 @@ namespace SDVMobileControls
             return true;
         }
 
+        internal static Debris CreateDroppedItemDebris(Item item, Vector2 origin, int direction, GameLocation location = null, int returnCooldownMs = 2500)
+        {
+            try { item?.onDetachedFromParent(); } catch { }
+            Debris d = Game1.createItemDebris(item, origin, direction, location);
+            ConfigureDroppedItemDebris(d, returnCooldownMs);
+            return d;
+        }
+
+        internal static void ConfigureDroppedItemDebris(Debris debris, int returnCooldownMs)
+        {
+            if (debris == null) return;
+            if (Game1.player != null)
+                debris.DroppedByPlayerID.Value = Game1.player.UniqueMultiplayerID;
+            // Vanilla only applies this pickup delay to the farmer identified above.
+            if (returnCooldownMs > 0)
+                try { DebrisReturnCooldownField?.SetValue(debris, returnCooldownMs); } catch { }
+        }
+
         private static void RescueHeldItemToPlayer(Item item)
         {
             if (item == null || Game1.player == null) return;
@@ -793,7 +813,7 @@ namespace SDVMobileControls
             try { rem = Game1.player.addItemToInventory(item); } catch { rem = item; }
             if (rem != null)
             {
-                try { Game1.createItemDebris(rem, Game1.player.getStandingPosition(), Game1.player.FacingDirection); } catch { }
+                try { CreateDroppedItemDebris(rem, Game1.player.getStandingPosition(), Game1.player.FacingDirection, returnCooldownMs: 1500); } catch { }
             }
         }
 
@@ -1113,7 +1133,7 @@ namespace SDVMobileControls
                 {
                     Item rem = Game1.player.addItemToInventory(prevSellHeld);
                     if (rem != null)
-                        try { Game1.createItemDebris(rem, Game1.player.getStandingPosition(), Game1.player.FacingDirection); } catch { }
+                        try { CreateDroppedItemDebris(rem, Game1.player.getStandingPosition(), Game1.player.FacingDirection, returnCooldownMs: 1500); } catch { }
                     sellShop.heldItem = null;
                 }
                 Item cur = GetItemAt(_popupSrcInv, _popupSrcSlot);
@@ -1245,7 +1265,7 @@ namespace SDVMobileControls
                         if (selItem != null && selItem.canBeDropped() && Game1.player != null)
                         {
                             SetItemAt(_selectedBagInv, _selectedBagSlot, null);
-                            try { Game1.createItemDebris(selItem, Game1.player.getStandingPosition(), Game1.player.FacingDirection); } catch { }
+                            try { CreateDroppedItemDebris(selItem, Game1.player.getStandingPosition(), Game1.player.FacingDirection, returnCooldownMs: 2500); } catch { }
                             try { Game1.playSound("throwDownITem"); } catch { }
                         }
                         else

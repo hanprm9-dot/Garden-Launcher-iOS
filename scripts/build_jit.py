@@ -65,9 +65,9 @@ HARM_DLL = CLEAN_UI / "v3-0Harmony.dll"
 MM_DLL = CLEAN_UI / "v3-MonoMod.Common.dll"
 MG_DLL = CLEAN_UI / "v3-monogame.dll"
 LID_DLL = CLEAN_UI / "Lidgren.Network.dll"
-OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v3.0.14")))
+OUT_DIR = Path(os.environ.get("GARDEN_JIT_OUT_DIR", str(REPO.parent / "Release-v3.0.15")))
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-OUT_IPA = OUT_DIR / "Garden-Launcher-3.0.14-JIT-iOS16-27.ipa"
+OUT_IPA = OUT_DIR / "Garden-Launcher-3.0.15-JIT-iOS16-27.ipa"
 
 # Official StikDebug / StikJIT universal.js protocol for iOS 26 / iOS 27 TXM devices
 JIT_SRC_DIR = Path(__file__).resolve().parent / 'jit'
@@ -526,7 +526,7 @@ def main():
                 dst = smapi_dir / "smapi-internal" / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(original.read(item.filename))
-        # Deploy real v3.0.14 patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/!
+        # Deploy real v3.0.15 patched 0Harmony.dll & MonoMod.Common.dll in BOTH app root AND BundledSMAPI/smapi-internal/!
         (app / "0Harmony.dll").write_bytes(harm_bytes)
         (app / "MonoMod.Common.dll").write_bytes(mm_bytes)
         (smapi_dir / "smapi-internal" / "0Harmony.dll").write_bytes(harm_bytes)
@@ -542,7 +542,7 @@ def main():
         (fw / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleExecutable=FRAMEWORK, CFBundleName=FRAMEWORK,
             CFBundleIdentifier="dev.stardewmobile.gardenkit.jit",
-            CFBundlePackageType="FMWK", CFBundleVersion="30014", CFBundleShortVersionString="3.0.14",
+            CFBundlePackageType="FMWK", CFBundleVersion="30015", CFBundleShortVersionString="3.0.15",
             MinimumOSVersion="16.0", CFBundleSupportedPlatforms=["iPhoneOS"],
         )))
 
@@ -578,11 +578,12 @@ def main():
         info = plistlib.loads((app / "Info.plist").read_bytes())
         ls_env = dict(info.get("LSEnvironment") or {})
         ls_env["MONO_GC_PARAMS"] = "nursery-size=4m,evacuation-threshold=66"
+        ls_env["MONO_THREADS_SUSPEND"] = "coop"
         info.update(
             UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
             UIApplicationSupportsIndirectInputEvents=True,
             LSEnvironment=ls_env,
-            CFBundleVersion="30014", CFBundleShortVersionString="3.0.14", MinimumOSVersion="16.0",
+            CFBundleVersion="30015", CFBundleShortVersionString="3.0.15", MinimumOSVersion="16.0",
             CFBundleDisplayName="Garden JIT", CFBundleName="Garden JIT",
             CFBundleIdentifier="com.gardenlauncher.sdvios.jit",
             NSLocalNetworkUsageDescription="Garden JIT uses Local Network access to host and join Stardew Valley Co-op sessions over LAN or direct IP.",
@@ -645,7 +646,7 @@ def main():
             assert hashlib.sha256(res.read(APP + f"Frameworks/{FRAMEWORK}.framework/BundledSMAPI/smapi-internal/MonoMod.Common.dll")).digest() == hashlib.sha256(mm_bytes).digest()
         os.replace(pending, OUT_IPA)
         sha = hashlib.sha256(OUT_IPA.read_bytes()).hexdigest()
-        print(f"\n=== BUILD & VERIFY UNIVERSAL ARM64 JIT + HARMONY v3.0.14 IPA 100% PASSED ===")
+        print(f"\n=== BUILD & VERIFY UNIVERSAL ARM64 JIT + HARMONY v3.0.15 IPA 100% PASSED ===")
         print(f"File: {OUT_IPA} ({OUT_IPA.stat().st_size/(1024*1024):.2f} MB) | SHA256: {sha}")
 
 

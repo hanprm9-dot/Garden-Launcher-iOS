@@ -961,7 +961,7 @@ namespace SDVMobileControls
                         toDrop = cur;
                         Game1.player.CursorSlotItem = null;
                     }
-                    Game1.createItemDebris(toDrop, Game1.player.getStandingPosition(), Game1.player.FacingDirection);
+                    MobileInventoryShopHelper.CreateDroppedItemDebris(toDrop, Game1.player.getStandingPosition(), Game1.player.FacingDirection, returnCooldownMs: 2500);
                     Game1.playSound("throwDownITem");
                     return true;
                 }
@@ -981,7 +981,7 @@ namespace SDVMobileControls
                         toDrop = cur;
                         CraftingPageHeldItemField.SetValue(cp, null);
                     }
-                    Game1.createItemDebris(toDrop, Game1.player.getStandingPosition(), Game1.player.FacingDirection);
+                    MobileInventoryShopHelper.CreateDroppedItemDebris(toDrop, Game1.player.getStandingPosition(), Game1.player.FacingDirection, returnCooldownMs: 2500);
                     Game1.playSound("throwDownITem");
                     return true;
                 }
@@ -994,13 +994,22 @@ namespace SDVMobileControls
                         int dropDir = (rawMenu is ItemGrabMenu igmMus && igmMus.context is StardewValley.Locations.LibraryMuseum)
                             ? 2
                             : Game1.player.FacingDirection;
-                        Game1.createItemDebris(one, Game1.player.getStandingPosition(), dropDir);
+                        MobileInventoryShopHelper.CreateDroppedItemDebris(one, Game1.player.getStandingPosition(), dropDir, returnCooldownMs: 2500);
                         Game1.playSound("throwDownITem");
                     }
                     else
                     {
                         // Note: MenuWithInventory.DropHeldItem() already plays "throwDownITem" internally!
+                        var debris = Game1.currentLocation?.debris;
+                        int debrisCount = debris?.Count ?? 0;
+                        try { mwi.heldItem?.onDetachedFromParent(); } catch { }
+                        // Keep vanilla/mod hooks, then protect only the debris they appended.
                         mwi.DropHeldItem();
+                        if (debris != null)
+                        {
+                            for (int i = debrisCount; i < debris.Count; i++)
+                                MobileInventoryShopHelper.ConfigureDroppedItemDebris(debris[i], returnCooldownMs: 2500);
+                        }
                     }
                     return true;
                 }

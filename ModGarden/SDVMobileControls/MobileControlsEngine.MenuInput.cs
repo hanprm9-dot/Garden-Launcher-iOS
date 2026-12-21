@@ -21,6 +21,16 @@ namespace SDVMobileControls
     {
         private static bool _geodePendingReturnHeld;
         private static Point _geodePendingReturnUi;
+        private static readonly FieldInfo NumberSelectionBoxField =
+            typeof(NumberSelectionMenu).GetField("numberSelectedBox", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo NumberSelectionCurrentValueField =
+            typeof(NumberSelectionMenu).GetField("currentValue", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo NumberSelectionMinValueField =
+            typeof(NumberSelectionMenu).GetField("minValue", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo NumberSelectionMaxValueField =
+            typeof(NumberSelectionMenu).GetField("maxValue", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo NumberSelectionMessageField =
+            typeof(NumberSelectionMenu).GetField("message", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
         private static bool EnsureNativeKbResolved()
         {
@@ -74,6 +84,16 @@ namespace SDVMobileControls
 
         private static string GuessKeyboardPromptTitle(IKeyboardSubscriber sub, IClickableMenu topMenu)
         {
+            if (topMenu is NumberSelectionMenu nsm)
+            {
+                try
+                {
+                    if (NumberSelectionMessageField?.GetValue(nsm) is string message && !string.IsNullOrWhiteSpace(message))
+                        return message;
+                }
+                catch { }
+                return GardenLang.L("Enter Number", "Nhập số");
+            }
             if (sub is TextBox tb)
             {
                 if (topMenu is CharacterCustomization cc)
@@ -96,6 +116,20 @@ namespace SDVMobileControls
         private void TriggerKeyboardSmart(object pad, PadBridge br, IKeyboardSubscriber explicitSub = null, IClickableMenu topMenu = null)
         {
             IKeyboardSubscriber target = explicitSub ?? Game1.keyboardDispatcher?.Subscriber;
+
+            if (target == null && topMenu is NumberSelectionMenu nsm)
+            {
+                try
+                {
+                    if (NumberSelectionBoxField?.GetValue(nsm) is TextBox box)
+                    {
+                        box.SelectMe();
+                        if (Game1.keyboardDispatcher != null) Game1.keyboardDispatcher.Subscriber = box;
+                        target = box;
+                    }
+                }
+                catch { }
+            }
 
             // On CharacterCustomization, if user tapped the manual KEY pill before tapping a field, pick first empty box (or nameBox)!
             if (target == null && topMenu is CharacterCustomization cc)
@@ -225,6 +259,22 @@ namespace SDVMobileControls
                         sanitized = sanitized.Substring(0, tb.textLimit);
                     }
                     tb.Text = sanitized;
+                    try
+                    {
+                        if (GetTopmostMenu(Game1.activeClickableMenu) is NumberSelectionMenu nsm &&
+                            ReferenceEquals(tb, NumberSelectionBoxField?.GetValue(nsm)) &&
+                            NumberSelectionMinValueField?.GetValue(nsm) is int minValue &&
+                            NumberSelectionMaxValueField?.GetValue(nsm) is int maxValue)
+                        {
+                            // Vanilla update() parses Text, but OK reads the cached value and only clamps on its first click.
+                            // Sync both now so the next OK tap confirms the native result, even before another update().
+                            int.TryParse(tb.Text, out int value);
+                            value = Math.Max(minValue, Math.Min(maxValue, value));
+                            NumberSelectionCurrentValueField?.SetValue(nsm, value);
+                            tb.Text = value.ToString();
+                        }
+                    }
+                    catch { }
                     tb.Selected = false;
                     if (Game1.keyboardDispatcher != null && ReferenceEquals(Game1.keyboardDispatcher.Subscriber, tb))
                         Game1.keyboardDispatcher.Subscriber = null;
@@ -260,6 +310,30 @@ namespace SDVMobileControls
                 }
             }
             catch { }
+        }
+
+        private bool TryTapNumberSelectionTextBox(object pad, PadBridge br, NumberSelectionMenu nsm, Point uiPt)
+        {
+            if (nsm == null) return false;
+            try
+            {
+                if (NumberSelectionBoxField?.GetValue(nsm) is not TextBox box)
+                    return false;
+                // Keep the expanded target clear of the adjacent decrement/increment buttons.
+                if (nsm.leftButton?.containsPoint(uiPt.X, uiPt.Y) == true ||
+                    nsm.rightButton?.containsPoint(uiPt.X, uiPt.Y) == true)
+                    return false;
+                Rectangle bounds = new Rectangle(box.X - 16, box.Y - 16, box.Width + 32, box.Height + 32);
+                if (!bounds.Contains(uiPt)) return false;
+
+                box.SelectMe();
+                if (Game1.keyboardDispatcher != null) Game1.keyboardDispatcher.Subscriber = box;
+                try { Game1.playSound("smallSelect"); } catch { }
+                TriggerKeyboardSmart(pad, br, box, nsm);
+                return true;
+            }
+            catch { }
+            return false;
         }
 
         private bool TryTapCharacterCustomizationTextBox(object pad, PadBridge br, CharacterCustomization cc, Point uiPt)
@@ -323,7 +397,7 @@ namespace SDVMobileControls
             _ccColorBar = null;
         }
 
-        private void PollAutoKeyboard(object pad, PadBridge br, double nowSec, IClickableMenu topMenu = null)
+        private void PollAutoKeyboard(object pad, PadBridge br, IClickableMenu topMenu = null)
         {
             if (PollNativeKeyboardResult(pad, br))
                 return;
@@ -339,8 +413,10 @@ namespace SDVMobileControls
             }
             if (!ReferenceEquals(cur, _lastKbSubscriber))
             {
+                // Match PollNativeKeyboardResult's monotonic clock; game time can pause while the keyboard is open.
+                double nowSec = Environment.TickCount64 / 1000.0;
                 // Retry rapid field switches after the keyboard cooldown.
-                if (topMenu is ItemGrabMenu && nowSec - _lastAutoKbSec < 0.45)
+                if (nowSec - _lastAutoKbSec < 0.45)
                     return;
                 _lastKbSubscriber = cur;
                 // On CharacterCustomization or AnimalQueryMenu in touch mode, wait for explicit tap on the TextBox (or KEY/Rename button);
@@ -489,7 +565,9 @@ namespace SDVMobileControls
                 }
                 if (mwi.heldItem != null && Game1.player != null)
                 {
-                    Game1.createItemDebris(mwi.heldItem, Game1.player.getStandingPosition(), Game1.player.FacingDirection, Game1.currentLocation);
+                    var d = Game1.createItemDebris(mwi.heldItem, Game1.player.getStandingPosition(), Game1.player.FacingDirection, Game1.currentLocation);
+                    if (d != null && Game1.player != null)
+                        d.DroppedByPlayerID.Value = Game1.player.UniqueMultiplayerID;
                     mwi.heldItem = null;
                 }
             }
@@ -724,7 +802,9 @@ namespace SDVMobileControls
                         jnm.receiveLeftClick(ui.X, ui.Y, false);
                     if (jnm.heldItem != null && Game1.player != null)
                     {
-                        Game1.createItemDebris(jnm.heldItem, Game1.player.getStandingPosition(), Game1.player.FacingDirection, Game1.currentLocation);
+                        var d = Game1.createItemDebris(jnm.heldItem, Game1.player.getStandingPosition(), Game1.player.FacingDirection, Game1.currentLocation);
+                        if (d != null && Game1.player != null)
+                            d.DroppedByPlayerID.Value = Game1.player.UniqueMultiplayerID;
                         jnm.heldItem = null;
                     }
                 }
@@ -1311,7 +1391,7 @@ namespace SDVMobileControls
                 ApplyToPad(pad, Vector2.Zero, false, false, false);
                 return true;
             }
-            PollAutoKeyboard(pad, br, nowSec, topMenu);
+            PollAutoKeyboard(pad, br, topMenu);
             if (ModEntry.ExternalInput != null && ModEntry.ExternalInput.IsExternalDeviceActive && activeMenuTouches == 0)
             {
                 ResetMenuTapState();
@@ -1883,6 +1963,10 @@ namespace SDVMobileControls
                         else if (topMenu is CharacterCustomization ccTap && TryTapCharacterCustomizationTextBox(pad, br, ccTap, ui))
                         {
                             // Direct tap on Name / Farm Name / Favorite Thing box -> select & open native iOS 14-27 keyboard immediately!
+                        }
+                        else if (topMenu is NumberSelectionMenu nsmTap && TryTapNumberSelectionTextBox(pad, br, nsmTap, ui))
+                        {
+                            // Reopen the number keyboard on every textbox tap, including after Cancel or Done.
                         }
                         else if (_cfg.SafeDialogueAndTooltip && topMenu is DialogueBox db && db.isQuestion && !db.transitioning && db.safetyTimer <= 0 && db.responseCC != null && db.responseCC.Count > 0 && TrySafeDialogueResponseTap(db, ui))
                         {
