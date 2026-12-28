@@ -34,9 +34,12 @@ namespace SDVMobileControls
         private ArcadeKind _kind = ArcadeKind.None;
         private readonly HashSet<Keys> _activeKeys = new HashSet<Keys>();
         private int _escPulseFrames;
+        private bool _escJustPressed;
         private int _pausePulseFrames;
         private bool _mouseLeftDown;
         private Point? _mousePos;
+        private Point? _rawMousePos;
+        private Point? _lastDartsRawPos;
 
         // Left joystick (WASD)
         private int _joyTouchId = -1;
@@ -60,6 +63,21 @@ namespace SDVMobileControls
 
         public bool MouseLeftDown => _mouseLeftDown;
         public Point? MousePos => _mousePos;
+        public Point? RawMousePos => _rawMousePos;
+
+        public bool ConsumeEscPressed()
+        {
+            if (!_escJustPressed) return false;
+            _escJustPressed = false;
+            return true;
+        }
+
+        public void GetActiveKeys(List<Keys> dst)
+        {
+            if (dst == null) return;
+            dst.Clear();
+            PopulateKeysList(dst);
+        }
 
         public static ArcadeKind DetectCurrentArcadeMinigame()
         {
@@ -88,9 +106,12 @@ namespace SDVMobileControls
             _kind = ArcadeKind.None;
             _activeKeys.Clear();
             _escPulseFrames = 0;
+            _escJustPressed = false;
             _pausePulseFrames = 0;
             _mouseLeftDown = false;
             _mousePos = null;
+            _rawMousePos = null;
+            _lastDartsRawPos = null;
             _joyTouchId = -1;
             _aimTouchId = -1;
             _shootTouchId = -1;
@@ -129,6 +150,8 @@ namespace SDVMobileControls
             _activeKeys.Clear();
             _mouseLeftDown = false;
             _mousePos = null;
+            _rawMousePos = null;
+            _escJustPressed = false;
             if (_escPulseFrames > 0) _escPulseFrames--;
             if (_pausePulseFrames > 0) _pausePulseFrames--;
 
@@ -144,10 +167,13 @@ namespace SDVMobileControls
                 bool active = tl.State == TouchLocationState.Pressed || tl.State == TouchLocationState.Moved;
                 Vector2 vp = rawToVp(tl.Position);
                 Point pt = new Point((int)vp.X, (int)vp.Y);
+                Point rawPt = new Point((int)Math.Round(tl.Position.X), (int)Math.Round(tl.Position.Y));
 
-                if (tl.State == TouchLocationState.Pressed && _escBtnRect.Contains(pt))
+                Rectangle escHit = new Rectangle(_escBtnRect.X - 16, _escBtnRect.Y - 12, _escBtnRect.Width + 32, _escBtnRect.Height + 24);
+                if (tl.State == TouchLocationState.Pressed && escHit.Contains(pt))
                 {
                     _escPulseFrames = 2;
+                    _escJustPressed = true;
                     continue;
                 }
                 if (hasPauseBtn && tl.State == TouchLocationState.Pressed && _pauseBtnRect.Contains(pt))
@@ -160,9 +186,11 @@ namespace SDVMobileControls
                 {
                     if ((_kind == ArcadeKind.Darts || _kind == ArcadeKind.TargetGame) && tl.Id == _aimTouchId)
                     {
-                        // Preserve exact release coordinates so releaseLeftClick shoots/throws accurately!
+                        // Preserve exact release coordinates so releaseLeftClick / WasButtonHeld()==false throws accurately!
                         _aimVp = vp;
                         _mousePos = pt;
+                        _rawMousePos = rawPt;
+                        if (_kind == ArcadeKind.Darts) _lastDartsRawPos = rawPt;
                         _aimTouchId = -1;
                     }
                     if (tl.Id == _shootTouchId)
@@ -185,12 +213,15 @@ namespace SDVMobileControls
                 if (_kind == ArcadeKind.Darts)
                 {
                     // Direct hold & drag anywhere on dartboard to aim, release to throw!
+                    // Keep exact BackBuffer raw coordinates so UIScale / Zoom never misaligns the dart cursor.
                     if (tl.Id == _aimTouchId || _aimTouchId < 0)
                     {
                         _aimTouchId = tl.Id;
                         sawAim = true;
                         _aimVp = vp;
                         _mousePos = pt;
+                        _rawMousePos = rawPt;
+                        _lastDartsRawPos = rawPt;
                         _mouseLeftDown = true;
                     }
                     continue;
@@ -289,6 +320,8 @@ namespace SDVMobileControls
             if (!sawAim)
             {
                 _aimTouchId = -1;
+                if (_kind == ArcadeKind.Darts && !_rawMousePos.HasValue && _lastDartsRawPos.HasValue)
+                    _rawMousePos = _lastDartsRawPos;
             }
             if (!sawShoot)
             {

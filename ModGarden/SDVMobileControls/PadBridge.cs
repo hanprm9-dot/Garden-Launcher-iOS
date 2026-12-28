@@ -671,6 +671,27 @@ namespace SDVMobileControls
             catch { }
         }
 
+        public void SyncSInputKeyboardKeys(IReadOnlyList<Keys> keys)
+        {
+            try
+            {
+                object inp = _inputInstanceField?.GetValue(null) ?? StardewValley.Game1.input;
+                if (inp == null) return;
+                KeyboardState ks = (keys != null && keys.Count > 0)
+                    ? new KeyboardState(keys is Keys[] arr ? arr : new List<Keys>(keys).ToArray())
+                    : default;
+                if (_currentKeyboardStateFieldInfo?.GetValue(null) is FieldInfo curKbFld)
+                    curKbFld.SetValue(inp, ks);
+                if (!_sInputKbResolved)
+                {
+                    _sInputKbResolved = true;
+                    _cachedSInputKbField = inp.GetType().GetField("<KeyboardState>k__BackingField", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                }
+                _cachedSInputKbField?.SetValue(inp, ks);
+            }
+            catch { }
+        }
+
         public void ApplyPhysicalGamePad(object pad, Vector2 stick, bool btnX, bool btnA, bool btnB, bool btnY, bool btnLT, bool btnRT, bool btnMenu)
         {
             if (pad == null) return;

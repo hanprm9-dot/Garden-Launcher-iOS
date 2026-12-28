@@ -2531,7 +2531,7 @@ static const char *sdv_jit_mode_name(int mode) {
 }
 
 // ============================================================================
-// GARDEN LAUNCHER v3.0.15 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
+// GARDEN LAUNCHER v3.0.16 — 5-TIER ARM64 NATIVE JIT HARMONY ENGINE
 // Supports Mode 1 (MAP_JIT+APRR), Mode 2 (RWX), Mode 3 (Strict W^X),
 // Mode 4 (iOS 26 Non-TXM RW Mirror), Mode 5 (iOS 26/27 TXM Mirrored Pool)!
 // Uses hardware-atomic 4-byte ARM64 `B #imm26` whenever |repl - orig| < 128 MB
@@ -2918,7 +2918,7 @@ int sdv_jit_harmony_detour(void *orig_method, void *repl_method) {
     if (!orig_code || !repl_code) {
         memcpy(g_jit_harmony_last_err, compile_error, sizeof(g_jit_harmony_last_err));
         char logBuf[640];
-        snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.15] ERROR: %s", g_jit_harmony_last_err);
+        snprintf(logBuf, sizeof(logBuf), "[GardenJIT Harmony v3.0.16] ERROR: %s", g_jit_harmony_last_err);
         sdv_jit_harmony_log(logBuf);
         dispatch_semaphore_signal(sdv_jit_harmony_sem());
         return -4;
@@ -3096,8 +3096,8 @@ static void sdv_jit_init_harmony_engine(NSString *docs) {
         regErrFn((void *)sdv_jit_harmony_last_error);
     }
     sdv_jit_harmony_log(enabled
-        ? "[GardenJIT] v3.0.15 5-Tier ARM64 Native Harmony Engine ACTIVE (atomic B #imm26 + proximity trampolines + DMDASM visibility bypass + IL sanitizer armed)."
-        : "[GardenJIT] v3.0.15 Harmony Engine DISABLED by user (Safe Mode).");
+        ? "[GardenJIT] v3.0.16 5-Tier ARM64 Native Harmony Engine ACTIVE (atomic B #imm26 + proximity trampolines + DMDASM visibility bypass + IL sanitizer armed)."
+        : "[GardenJIT] v3.0.16 Harmony Engine DISABLED by user (Safe Mode).");
 }
 
 static void xamarin_setup_impl(void) {

@@ -25,6 +25,9 @@ namespace SDVMobileControls
         private readonly LanCoopHelper _lanCoop;
         private readonly MobileInventoryShopHelper _invShop = new MobileInventoryShopHelper();
         private readonly MobileMinigamePad _minigamePad = new MobileMinigamePad();
+        private readonly List<Keys> _minigameKeysScratch = new List<Keys>(8);
+        private int _lastMinigameDrawVpW, _lastMinigameDrawVpH;
+        private int _lastMinigameSafeL, _lastMinigameSafeT, _lastMinigameSafeR;
         private readonly VerticalToolbar _verticalToolbar = new VerticalToolbar();
         private PadBridge _bridge;
         private bool _loggedFirstIntercept;
@@ -850,9 +853,20 @@ namespace SDVMobileControls
             // Overlay input and drawing must keep running while the overlay owns the pause.
             if (_editMode || _saveMenuOpen)
                 return true;
-            if (Game1.activeClickableMenu != null || IsBlockingCutsceneActive() || Game1.dialogueUp || Game1.paused)
+            if (Game1.activeClickableMenu != null || Game1.paused)
                 return false;
-            if (Game1.currentMinigame != null && MobileMinigamePad.DetectCurrentArcadeMinigame() == MobileMinigamePad.ArcadeKind.None)
+            var curArcade = MobileMinigamePad.DetectCurrentArcadeMinigame();
+            if (curArcade != MobileMinigamePad.ArcadeKind.None)
+            {
+                var mgBr = EnsureBridge(pad);
+                if (mgBr == null) return false;
+                mgBr.CloseHotkeyDrawer(pad);
+                if (mgBr.IsFullScreenModalOpen(pad) || mgBr.IsQuickSaveReloading()) return false;
+                return true;
+            }
+            if (IsBlockingCutsceneActive() || Game1.dialogueUp)
+                return false;
+            if (Game1.currentMinigame != null)
                 return false;
             var br = EnsureBridge(pad);
             if (br == null)
@@ -1961,18 +1975,51 @@ namespace SDVMobileControls
                     br?.ResetVirtualPad(pad);
                     return;
                 }
-                // Bug #23: Pass live Safe Area Insets so ESC/PAUSE/joystick never overlap notch or Dynamic Island!
-                Vector2 mgStick = _minigamePad.Update(arcadeKind, mgTouches, _fnRawToVp, _vpW, _vpH,
-                    ComputeSafeLeftPx(), ComputeSafeTopPx(), ComputeSafeRightPx());
-                Point? mgMouseRaw = null;
-                if (_minigamePad.MousePos.HasValue)
-                    mgMouseRaw = ViewportToRaw(new Vector2(_minigamePad.MousePos.Value.X, _minigamePad.MousePos.Value.Y));
-                else if (_minigamePad.MouseLeftDown)
+                // Bug #23 + #GL-8EGRNH: Align Update hit-testing viewport with Display.Rendered (uiScreen) when UIScale != 1.0!
+                int mgVpW = _lastMinigameDrawVpW > 0 ? _lastMinigameDrawVpW : _vpW;
+                int mgVpH = _lastMinigameDrawVpH > 0 ? _lastMinigameDrawVpH : _vpH;
+                Func<Vector2, Vector2> mgRawToVp = (_rawW > 0 && _rawH > 0 && mgVpW > 0 && mgVpH > 0)
+                    ? (raw => new Vector2(raw.X / _rawW * mgVpW, raw.Y / _rawH * mgVpH))
+                    : _fnRawToVp;
+                int mgSafeL = _lastMinigameDrawVpW > 0 ? _lastMinigameSafeL : ComputeSafeLeftPx();
+                int mgSafeT = _lastMinigameDrawVpW > 0 ? _lastMinigameSafeT : ComputeSafeTopPx();
+                int mgSafeR = _lastMinigameDrawVpW > 0 ? _lastMinigameSafeR : ComputeSafeRightPx();
+
+                Vector2 mgStick = _minigamePad.Update(arcadeKind, mgTouches, mgRawToVp, mgVpW, mgVpH, mgSafeL, mgSafeT, mgSafeR);
+                Point? mgMouseRaw = _minigamePad.RawMousePos;
+                if (!mgMouseRaw.HasValue && _minigamePad.MousePos.HasValue)
+                {
+                    if (_rawW > 0 && _rawH > 0 && mgVpW > 0 && mgVpH > 0)
+                    {
+                        mgMouseRaw = new Point(
+                            Math.Clamp((int)Math.Round(_minigamePad.MousePos.Value.X * (float)_rawW / mgVpW), 0, _rawW - 1),
+                            Math.Clamp((int)Math.Round(_minigamePad.MousePos.Value.Y * (float)_rawH / mgVpH), 0, _rawH - 1));
+                    }
+                    else
+                    {
+                        mgMouseRaw = ViewportToRaw(new Vector2(_minigamePad.MousePos.Value.X, _minigamePad.MousePos.Value.Y));
+                    }
+                }
+                else if (!mgMouseRaw.HasValue && _minigamePad.MouseLeftDown)
+                {
                     mgMouseRaw = new Point(_rawW / 2, _rawH / 2);
-                EnsureBridge(pad)?.ApplyInputWithMouse(pad, mgStick, false, false, false, mgMouseRaw, _minigamePad.MouseLeftDown, false, _rawW, _rawH);
+                }
+
+                // Direct ESC dispatch + SInputState.<KeyboardState> sync because Game1._update skips UpdateControlInput during minigames!
+                bool escTapped = _minigamePad.ConsumeEscPressed();
+                var mgBridge = EnsureBridge(pad);
+                mgBridge?.ApplyInputWithMouse(pad, mgStick, false, false, false, mgMouseRaw, _minigamePad.MouseLeftDown, false, _rawW, _rawH);
+                _minigamePad.GetActiveKeys(_minigameKeysScratch);
+                mgBridge?.SyncSInputKeyboardKeys(_minigameKeysScratch);
+                if (escTapped && arcadeKind == MobileMinigamePad.ArcadeKind.Darts && Game1.currentMinigame != null)
+                {
+                    try { Game1.currentMinigame.receiveKeyPress(Keys.Escape); } catch { }
+                }
                 return;
             }
             _wasInArcadeMinigame = false;
+            _lastMinigameDrawVpW = 0;
+            _lastMinigameDrawVpH = 0;
             _minigamePad.Reset();
 
             TickCustomButtonPulses();
@@ -3834,9 +3881,14 @@ namespace SDVMobileControls
 
             if (!_saveMenuOpen && MobileMinigamePad.DetectCurrentArcadeMinigame() != MobileMinigamePad.ArcadeKind.None)
             {
+                _lastMinigameDrawVpW = _vpW;
+                _lastMinigameDrawVpH = _vpH;
+                _lastMinigameSafeL = ComputeSafeLeftPx();
+                _lastMinigameSafeT = ComputeSafeTopPx();
+                _lastMinigameSafeR = ComputeSafeRightPx();
                 if (!_gamepadHideHud)
                     _minigamePad.Draw(sb, _pixel, _circle, _ring, _bridge, _vpW, _vpH,
-                        ComputeSafeLeftPx(), ComputeSafeTopPx(), ComputeSafeRightPx());
+                        _lastMinigameSafeL, _lastMinigameSafeT, _lastMinigameSafeR);
                 return;
             }
 

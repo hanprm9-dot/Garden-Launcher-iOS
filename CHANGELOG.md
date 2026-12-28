@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [3.0.16] — 2026-12-28
+
+- Fixed Professor Snail's Island Field Office (FieldOfficeMenu) touch donations so 1-tap auto-donates fossils cleanly without snapping them back to the backpack.
+- Fixed Ginger Island Pirate Cove Darts minigame touch controls: aligned uiScreen ESC hit-testing, synced SInputState keyboard/ESC quit, and preserved exact BackBuffer dart aim.
+- Guarded OALSoundBuffer.BindDataBuffer against DivideByZeroException when background audio cue mods load .ogg tracks before OpenAL buffer state is ready.
+
+---
+
 ## [3.0.15] — 2026-12-21
 
 - Fixed missing iOS keyboard on NumberSelectionMenu (e.g. Stardew Valley Fair wheel) with direct tap-to-type and cooldown retry.

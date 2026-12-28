@@ -758,8 +758,36 @@ namespace SDVMobileControls
                 try
                 {
                     fom.receiveLeftClick(ui.X, ui.Y, true);
+                    if (fom.heldItem != null && fom.pieceHolders != null)
+                    {
+                        string qid = fom.heldItem.QualifiedItemId;
+                        int pieceIdx = FieldOfficeMenu.getPieceIndexForDonationItem(qid);
+                        if (pieceIdx >= 0)
+                        {
+                            int[] candidates = qid == "(O)823"
+                                ? new[] { 0, 2 }
+                                : (qid == "(O)826" ? new[] { 7, 6 } : new[] { pieceIdx });
+                            for (int i = 0; i < candidates.Length && fom.heldItem != null; i++)
+                            {
+                                int c = candidates[i];
+                                if (c < 0 || c >= fom.pieceHolders.Count) continue;
+                                var holder = fom.pieceHolders[c];
+                                if (holder != null && holder.item == null)
+                                {
+                                    fom.receiveLeftClick(holder.bounds.Center.X, holder.bounds.Center.Y, true);
+                                    if (holder.item != null)
+                                        break;
+                                }
+                            }
+                        }
+                    }
+                    // Never leave non-fossil, already-donated, or leftover stacked items stuck on cursor
                     if (fom.heldItem != null)
-                        fom.receiveLeftClick(ui.X, ui.Y, true); // Never stick non-fossil items on cursor
+                    {
+                        fom.receiveLeftClick(ui.X, ui.Y, false);
+                        if (fom.heldItem != null && Game1.player != null && Game1.player.addItemToInventoryBool(fom.heldItem))
+                            fom.heldItem = null;
+                    }
                     return true;
                 }
                 catch { }

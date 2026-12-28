@@ -6515,6 +6515,59 @@ namespace PatchHarmonyV3
                 il.Emit(OpCodes.Ret);
             }
 
+            // 5e. Guard OALSoundBuffer.BindDataBuffer against DivideByZeroException when AL.GetBuffer returns bits=0 or channels=0
+            //     (e.g., parallel background audio cue loading from SinZational Speedy Solutions before OpenAL context is current).
+            {
+                var mSetDur = tOalBuf.Methods.FirstOrDefault(m => m.Name == "set_Duration" && m.Parameters.Count == 1);
+                if (mOalBind.HasBody && mSetDur != null)
+                {
+                    ExpandShortBranches(mOalBind);
+                    var ins = mOalBind.Body.Instructions;
+                    int divIdx = -1;
+                    for (int i = 5; i < ins.Count; i++)
+                    {
+                        if (ins[i].OpCode == OpCodes.Div &&
+                            ins[i - 1].OpCode == OpCodes.Mul &&
+                            ins[i - 3].OpCode == OpCodes.Div &&
+                            ins[i - 4].OpCode == OpCodes.Ldc_I4_8)
+                        {
+                            divIdx = i;
+                            break;
+                        }
+                    }
+                    if (divIdx >= 0)
+                    {
+                        var vDenom = new VariableDefinition(tInt32);
+                        mOalBind.Body.Variables.Add(vDenom);
+                        mOalBind.Body.InitLocals = true;
+                        var bil = mOalBind.Body.GetILProcessor();
+                        var divOp = ins[divIdx];
+                        // Stack at divOp: [this, bufSize, bytesPerFrame]
+                        // Store bytesPerFrame -> vDenom; if vDenom <= 0 || sampleRate <= 0 -> pop bufSize, set_Duration(0.0), ret
+                        var lblNormal = bil.Create(OpCodes.Ldloc, vDenom);
+                        var lblZero = bil.Create(OpCodes.Pop);
+                        bil.InsertBefore(divOp, bil.Create(OpCodes.Stloc, vDenom));
+                        bil.InsertBefore(divOp, bil.Create(OpCodes.Ldloc, vDenom));
+                        bil.InsertBefore(divOp, bil.Create(OpCodes.Ldc_I4_0));
+                        bil.InsertBefore(divOp, bil.Create(OpCodes.Ble, lblZero));
+                        bil.InsertBefore(divOp, bil.Create(OpCodes.Ldarg_S, mOalBind.Parameters[3])); // sampleRate
+                        bil.InsertBefore(divOp, bil.Create(OpCodes.Ldc_I4_0));
+                        bil.InsertBefore(divOp, bil.Create(OpCodes.Ble, lblZero));
+                        bil.InsertBefore(divOp, bil.Create(OpCodes.Br, lblNormal));
+                        bil.InsertBefore(divOp, lblZero); // pops bufSize, leaving [this]
+                        bil.InsertBefore(divOp, bil.Create(OpCodes.Ldc_R8, 0.0));
+                        bil.InsertBefore(divOp, bil.Create(OpCodes.Call, mSetDur));
+                        bil.InsertBefore(divOp, bil.Create(OpCodes.Ret));
+                        bil.InsertBefore(divOp, lblNormal);
+                        Console.WriteLine("  - Guarded OALSoundBuffer.BindDataBuffer against DivideByZeroException (bits/channels/sampleRate <= 0).");
+                    }
+                    else
+                    {
+                        throw new Exception("Could not locate duration division pattern in OALSoundBuffer.BindDataBuffer!");
+                    }
+                }
+            }
+
             PatchMonoGameCompatibility(mod);
             asm.Write(outMg);
             Console.WriteLine("  - Wired Lazy OggStreamSoundEffect (6-track LRU + StopPooledInstances) + PlatformPlay@IL_0000 + FromStream(OggS/RIFF) -> native stb_vorbis.");
